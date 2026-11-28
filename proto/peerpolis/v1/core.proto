@@ -1,0 +1,185 @@
+syntax = "proto3";
+
+package peerpolis.v1;
+
+option go_package = "github.com/peerpolis/peerpolis/pkg/protocol/v1;pbv1";
+
+// ==========================================
+// 1. IDENTITY & DELEGATION
+// ==========================================
+
+message DeviceCertificate {
+  bytes user_pub_key = 1;       // Ed25519 32 bytes
+  bytes node_pub_key = 2;       // Ed25519 32 bytes (libp2p PeerID key)
+  string device_name = 3;
+  int64 issued_at = 4;          // Unix timestamp (seconds)
+  int64 expires_at = 5;         // 0 = no expiration
+  bytes user_signature = 6;     // Signature by user_pub_key over fields 1-5
+}
+
+// ==========================================
+// 2. GROUPS & ACCESS CONTROL
+// ==========================================
+
+enum GroupTier {
+  GROUP_TIER_UNSPECIFIED = 0;
+  GROUP_TIER_SELF = 1;          // Tier 0: Same UserID across own devices (personal backup/sync)
+  GROUP_TIER_DYADIC = 2;        // Tier 1: Strictly 2 UserIDs
+  GROUP_TIER_PRIVATE = 3;       // Tier N: Invite-only / ACL controlled collective
+  GROUP_TIER_PUBLIC = 4;        // Global open group
+}
+
+enum GroupRole {
+  GROUP_ROLE_UNSPECIFIED = 0;
+  GROUP_ROLE_ADMIN = 1;         // Manage members, rotate keys, update contracts
+  GROUP_ROLE_PUBLISHER = 2;     // Publish to channels and initiate Push-to-Pool seeding
+  GROUP_ROLE_MEMBER = 3;        // Search, download, share own mounts, donate collective pool
+}
+
+message GroupMember {
+  bytes user_pub_key = 1;
+  GroupRole role = 2;
+  int64 joined_at = 3;
+  bool contract_accepted = 4;
+  bytes contract_signature = 5; // Signature over active GroupContract hash
+}
+
+// ==========================================
+// 3. AUTONOMOUS GROUP CONTRACTS (SLAs)
+// ==========================================
+
+enum RatioPolicy {
+  RATIO_POLICY_FREELEECH = 0;        // No enforcement (Self, Family, Enterprise)
+  RATIO_POLICY_SOFT_RECIPROCITY = 1; // Upload queue priority scaled by collective credit
+  RATIO_POLICY_STRICT_RATIO = 2;     // Hard threshold on bandwidth ratio or donated pool quota
+}
+
+enum PoolEvictionPolicy {
+  POOL_EVICTION_TTL_THEN_LRU = 0;    // Evict expired items first, then least-recently-served
+  POOL_EVICTION_TTL_THEN_OLDEST = 1; // Evict expired items first, then oldest published
+  POOL_EVICTION_LOWEST_DEMAND = 2;   // Evict items with lowest request/seed activity
+}
+
+message GroupContract {
+  string contract_id = 1;
+  string group_id = 2;
+  uint64 version = 3;
+  int64 effective_at = 4;
+
+  // Collective Storage Pool & Proactive Seeding (Push-to-Pool)
+  uint64 min_pool_storage_bytes = 5;       // Minimum disk quota each member donates to the group pool
+  bool allow_proactive_push = 6;           // Enables publisher-initiated immediate seeding into the pool
+  uint32 proactive_seed_target = 7;        // Initial seed count targeted upon release/push (e.g., 5 peers)
+  uint64 max_proactive_push_bytes = 8;     // Maximum size of a single item eligible for proactive seeding
+
+  // Swarm Health & Self-Healing Redundancy
+  uint32 target_redundancy_factor = 9;     // Minimum active full seeds maintained for group-pinned items
+  uint32 redundancy_window_hours = 10;     // Grace period before idle pool peers auto-heal redundancy
+
+  // Bandwidth & Collective Reciprocity
+  RatioPolicy ratio_policy = 11;
+  float min_ratio_required = 12;           // e.g., 0.8 (ignored if FREELEECH)
+  float pool_storage_credit_weight = 13;   // Credit conversion: GB-hours seeded in pool -> upload credit
+
+  // Pool Retention & Garbage Collection
+  uint64 default_retention_seconds = 14;   // Default TTL for proactively seeded items (0 = quota-bound only)
+  uint32 max_pooled_releases_per_channel = 15;
+  PoolEvictionPolicy eviction_policy = 16;
+
+  // Light Proof-of-Storage Auditing (Verifies honest collective seeding)
+  bool enable_storage_audits = 17;
+  uint32 audit_interval_seconds = 18;      // e.g., 3600 (1 hour)
+  uint32 max_missed_audits = 19;           // Strike limit before peer credit degradation
+
+  bytes admin_signature = 20;
+}
+
+// ==========================================
+// 4. CONTENT MANIFESTS & CHANNELS
+// ==========================================
+
+message FileEntry {
+  string relative_path = 1;     // POSIX-normalized path inside share tree
+  uint64 size_bytes = 2;
+  bytes pieces_root = 3;        // BEP 52 SHA-256 Merkle root (32 bytes)
+  string mime_type = 4;
+  map<string, string> tags = 5; // Optional metadata (artist, album, title, duration_ms)
+}
+
+message ContentManifest {
+  string manifest_id = 1;       // SHA-256 of canonical manifest body
+  bytes owner_user_key = 2;
+  bytes info_hash_v2 = 3;       // BEP 52 infohash (32 bytes)
+  uint32 piece_length = 4;      // Power of 2, >= 16384 bytes
+  string title = 5;
+  bool is_directory = 6;
+  bool request_proactive_seed = 7; // Publisher requests immediate seeding in group storage pool
+  uint64 total_size_bytes = 8;
+  repeated FileEntry files = 9;
+  int64 created_at = 10;
+  bytes owner_signature = 11;
+}
+
+message Channel {
+  string channel_id = 1;
+  string name = 2;
+  string description = 3;
+  repeated string bound_group_ids = 4;
+  repeated bytes maintainer_pub_keys = 5; // Multi-author support
+  uint64 version = 6;
+  bytes signature = 7;
+}
+
+message ChannelReleaseEvent {
+  string release_id = 1;
+  string channel_id = 2;
+  uint64 sequence_number = 3;
+  ContentManifest manifest = 4;
+  string release_notes = 5;
+  bool request_proactive_seed = 6; // Triggers Push-to-Pool seeding on eligible group peers
+  int64 published_at = 7;
+  bytes maintainer_pub_key = 8;
+  bytes maintainer_signature = 9;
+}
+
+// ==========================================
+// 5. CONTROL PLANE EVENT LOG (MERKLE-DAG)
+// ==========================================
+
+message GroupEvent {
+  string event_id = 1;          // SHA-256 of fields 2-8
+  string group_id = 2;
+  uint64 key_epoch = 3;
+  repeated string parent_event_ids = 4; // Causal DAG links (CRDT-compatible)
+  bytes author_user_key = 5;
+  int64 timestamp = 6;
+  string event_type = 7;        // "CONTRACT_UPDATE", "MANIFEST_PUBLISH", "MANIFEST_REVOKE",
+                                // "CHANNEL_UPSERT", "CHANNEL_RELEASE", "MEMBER_UPDATE"
+  bytes payload = 8;            // Serialized Protobuf corresponding to event_type
+  bytes signature = 9;
+}
+
+// ==========================================
+// 6. WIRE ENVELOPE & AUDIT MESSAGES
+// ==========================================
+
+message EncryptedGroupEnvelope {
+  string group_id = 1;
+  uint64 key_epoch = 2;
+  bytes nonce = 3;              // 24 bytes for XChaCha20-Poly1305
+  bytes ciphertext = 4;         // Encrypts GroupEvent, SearchQuery, or PrivatePEX
+}
+
+message StorageAuditChallenge {
+  string challenge_id = 1;
+  string group_id = 2;
+  bytes pieces_root = 3;        // File Merkle root being audited in the collective pool
+  uint32 block_index = 4;       // Random 16 KiB block index
+  bytes nonce = 5;              // 32-byte random challenge nonce
+}
+
+message StorageAuditResponse {
+  string challenge_id = 1;
+  bytes proof_hash = 2;         // SHA256(nonce || raw_16KiB_block_bytes)
+  bytes responder_signature = 3;
+}

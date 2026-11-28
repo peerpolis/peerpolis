@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package peerpolis.v1;
+
+option go_package = "github.com/peerpolis/peerpolis/pkg/protocol/v1;pbv1";
+
+import "peerpolis/v1/core.proto";
+
+// DaemonService defines the local gRPC Control API exposed by peerpolisd.
+// Additional domain RPCs (groups, shares, search, channels, contracts) will be
+// added incrementally in Milestones 1 through 5.
+service DaemonService {
+  rpc Ping(PingRequest) returns (PingResponse);
+  rpc GetIdentity(GetIdentityRequest) returns (GetIdentityResponse);
+}
+
+message PingRequest {}
+
+message PingResponse {
+  string version = 1;
+  int64 uptime_seconds = 2;
+}
+
+message GetIdentityRequest {}
+
+message GetIdentityResponse {
+  string user_id = 1;
+  string node_peer_id = 2;
+  DeviceCertificate device_certificate = 3;
+}

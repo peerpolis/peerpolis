@@ -1,0 +1,47 @@
+# Compiled binaries
+/bin/
+/peerpolisd
+/peerpolis-cli
+*.exe
+*.out
+*.test
+
+# Coverage & profiling artifacts
+*.prof
+coverage.txt
+coverage.html
+
+# Cryptographic keys & certificates (NEVER commit)
+*.key
+*.key.enc
+*.cert.pb
+*.pem
+
+# SQLite databases and runtime artifacts
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Local data/runtime directories
+.peerpolis/
+group_pool/
+stream_cache/
+
+# Large media files
+*.flac
+*.mp3
+*.opus
+*.ogg
+*.wav
+*.mkv
+*.mp4
+
+# Editor & OS files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
