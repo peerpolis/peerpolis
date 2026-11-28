@@ -1,0 +1,818 @@
+# PeerPolis Technical Specification (`SPEC.md`)
+
+**Version:** 1.1.0-draft
+
+**Status:** Architecture & Implementation Baseline
+
+**Target Stack:** Go 1.23+ (Daemon / Core Engine), Protocol Buffers v3, SQLite (FTS5), `go-libp2p`, `anacrolix/torrent`
+
+---
+
+## 1. Executive Summary & Design Philosophy
+
+**PeerPolis** is a hybrid peer-to-peer (P2P) distributed cloud storage, file-sharing, and content distribution protocol. It bridges the gap between high-throughput public swarm networks (BitTorrent, IPFS) and trust-based private networks (RetroShare, Syncthing) by enforcing a strict separation between two architectural layers:
+
+1. **The Control Plane (`go-libp2p`):** Manages cryptographic identity, hierarchical trust circles (Groups), autonomous Service Level Agreements (Contracts), fine-grained access control lists (ACLs), distributed search (Pull), and multi-author publication feeds (Push Channels).
+2. **The Data Plane (Isolated BitTorrent v2 / BEP 52):** Handles all bulk file and directory-tree transfers using BitTorrent v2 swarms, featuring SHA-256 Merkle block deduplication, cryptographic swarm isolation, and sequential piece prioritization for low-latency media streaming.
+
+### 1.1. Core Architectural Pillars
+
+* **The Collective Benefit Principle (No Private Free-Riding):** Every individual donation of storage or bandwidth to a multi-user group exists strictly to benefit the collective. Donated disk space is used exclusively to host **readable, group-shared content**, automatically turning receiving peers into active seeders for the group. Personal backups of private, unreadable files are never offloaded onto other people's resources—personal backup and synchronization occur strictly within **Tier 0 (Self-Group)** across a user's own devices.
+* **Unified Group Topology (Trust Circles):** Every sharing scope—from personal multi-device backup to the global internet—is modeled by the same primitive: a `Group`.
+* **Tier 0 (Self-Group):** A single user's own devices syncing and backing up personal files automatically under one master identity.
+* **Tier 1 (Dyadic / 1-to-1):** Direct, private sharing between two peers.
+* **Tier N (Private Communities / Organizations):** Groups of arbitrary size (e.g., `company`, `creative_team`, `family`, `music_club`) with role-based permissions and shared resource pools.
+* **Tier Global (Public Group):** A well-known universal `GroupID` open to the entire network (opt-in).
+
+
+* **Publisher-Initiated Distribution (Push-to-Pool Seeding):** Peers donate a contracted disk quota to a group's **Collective Storage Pool**. When a publisher releases new content (via a Channel or a group share), peers with available pool capacity proactively pull and seed the content *before* individual users manually download it for personal consumption. Distribution becomes an immediate, publisher-driven swarm boost rather than waiting on organic demand.
+* **Autonomous Group Contracts (SLAs):** Cryptographically signed agreements governing collective storage pool quotas, proactive seeding targets, minimum swarm redundancy, bandwidth reciprocity/ratios, cache eviction policies, and lightweight storage audits.
+* **Dual Distribution Model (Pull & Push):**
+* **Pull (On-Demand Search):** Federated and local queries scoped strictly to the groups a peer belongs to.
+* **Push (Channels & Proactive Pool Seeding):** Multi-maintainer broadcast channels bound to one or more groups (modeled after the Account-to-Channel relationship), supporting feed notifications and contract-driven proactive seeding.
+
+
+
+### 1.2. Positioning Against Prior Art
+
+| Protocol / Network | Adopted Concept | Limitation Addressed by PeerPolis |
+| --- | --- | --- |
+| **BitTorrent (v1/v2, DHT, BEP 44/46)** | High-throughput tit-for-tat swarms; BEP 52 per-file Merkle trees; mutable DHT items. | Adds native identity, group ACLs, distributed search, channels, and proactive contract-enforced seeding. |
+| **IPFS / libp2p** | Content-addressed Merkle DAGs; modular transport (`QUIC`, NAT traversal, GossipSub). | Replaces global public-by-default DHT announcements with encrypted group scopes and automated solidarity pooling. |
+| **RetroShare / Fopnu** | Friend-to-Friend (F2F) trust circles, granular folder sharing, built-in search/chat. | Replaces slow direct/turtle routing with isolated BitTorrent v2 swarms and collective storage pool contracts. |
+| **Tribler / WebTorrent** | Social BitTorrent channels, reputation credits, sequential media streaming. | Extends beyond public swarms to hierarchical private groups (Tier 0 to Tier N) with proactive publisher-driven seeding. |
+| **ZeroNet / LBRY** | Cryptographically signed multi-author channels and push updates over P2P. | Eliminates heavy blockchain dependencies while adding private group isolation, quota pools, and TTL eviction. |
+| **Perfect Dark / Winny / Hyphanet** | Mandatory donated disk cache shared across network peers to sustain availability. | Replaces opaque/uncontrolled global ciphertext caches with explicit **Group Collective Storage Pools** where donated storage only holds readable, shared group content. |
+| **Gnutella2 / eDonkey / Kad / FastTrack** | Ultrapeer query routing, Bloom-filter index summaries, persistent file hashes. | Modernizes discovery with authenticated group-scoped FTS5 indexes and end-to-end group encryption. |
+| **OnionShare** | Simple private sharing without centralized cloud intermediaries. | Persists content beyond the publisher's uptime via collective pool seeding and swarm redundancy healing. |
+
+---
+
+## 2. Cryptographic & Identity Layer
+
+All primitives use standard, audited algorithms from Go's standard library and `golang.org/x/crypto`.
+
+### 2.1. Identity Hierarchy (User vs. Device)
+
+* **Master Identity (`UserKey`):** An `Ed25519` keypair representing a person. `UserID = multihash(SHA256(UserPubKey))`.
+* **Device Identity (`NodeKey`):** Each physical device (laptop, phone, NAS, home server) generates its own `Ed25519` keypair (`PeerID` in `libp2p`).
+* **Delegation (`DeviceCertificate`):** The `UserKey` signs a certificate binding `NodePubKey` to `UserID` with an issuance timestamp and optional expiration. Any two nodes presenting valid `DeviceCertificate`s signed by the same `UserPubKey` automatically authenticate into **Tier 0 (Self-Group)** for personal multi-device backup and sync.
+
+### 2.2. Group Cryptography & Key Rotation
+
+* **`GroupID`:** Derived from the `Ed25519` public key generated at group creation (or a deterministic constant for the Public Group).
+* **`GroupSecret` (Epoch Key):** A 32-byte symmetric key used with **AEAD (`XChaCha20-Poly1305`)** to encrypt all Control Plane messages, manifest catalogs, and index summaries within the group.
+* **Key Rotation & Revocation:** Every `GroupSecret` is tagged with an incrementing `key_epoch` (`uint64`). When a member is expelled, an Admin generates a new `GroupSecret` (`epoch + 1`) and distributes it via pairwise **X25519 ECDH** encrypted envelopes to all remaining authorized members.
+* **Obfuscated DHT Rendezvous:** To prevent external DHT observers from enumerating group membership, peers locate each other on the Kademlia DHT using a rotating rendezvous key:
+
+$$\text{RendezvousKey} = \text{HMAC-SHA256}(\text{GroupSecret}, \text{GroupID} \parallel \text{UTC\_Day\_Bucket})$$
+
+
+
+### 2.3. Swarm Isolation & Group-Readable Confidentiality
+
+1. **Private Swarm Token (`SwarmAuthToken`):**
+Before exchanging BitTorrent handshakes for a private group content item, peers derive:
+
+$$\text{SwarmAuthToken} = \text{HMAC-SHA256}(\text{GroupSecret}, \text{InfoHashV2})$$
+
+
+
+Non-members cannot authenticate into the swarm even if the `InfoHashV2` leaks.
+2. **Group-Readable Data Protection:**
+* All content placed in a group (whether shared on-demand or pushed into the Collective Storage Pool) is **readable by every authorized member of that group**.
+* In transit, data is protected by transport encryption (QUIC/TLS 1.3, Noise, or MSE) and swarm admission control via `SwarmAuthToken`.
+* Files are hashed directly into standard BEP 52 SHA-256 Merkle trees. Because plaintext block hashes remain consistent across groups, a peer belonging to multiple groups that share the same file deduplicates it once on disk and can serve blocks across swarms without duplicating storage.
+* For **Tier 0 (Self-Group)** personal backups, the user's devices share a private `GroupSecret` known only to that single user, ensuring personal backups never leave the user's own hardware.
+
+
+
+---
+
+## 3. Domain Model & Wire Schemas (Protobuf v3)
+
+Place canonical definitions in `proto/peerpolis/v1/`.
+
+```protobuf
+syntax = "proto3";
+
+package peerpolis.v1;
+
+option go_package = "github.com/peerpolis/peerpolis/pkg/protocol/v1;pbv1";
+
+// ==========================================
+// 1. IDENTITY & DELEGATION
+// ==========================================
+
+message DeviceCertificate {
+  bytes user_pub_key = 1;       // Ed25519 32 bytes
+  bytes node_pub_key = 2;       // Ed25519 32 bytes (libp2p PeerID key)
+  string device_name = 3;
+  int64 issued_at = 4;          // Unix timestamp (seconds)
+  int64 expires_at = 5;         // 0 = no expiration
+  bytes user_signature = 6;     // Signature by user_pub_key over fields 1-5
+}
+
+// ==========================================
+// 2. GROUPS & ACCESS CONTROL
+// ==========================================
+
+enum GroupTier {
+  GROUP_TIER_UNSPECIFIED = 0;
+  GROUP_TIER_SELF = 1;          // Tier 0: Same UserID across own devices (personal backup/sync)
+  GROUP_TIER_DYADIC = 2;        // Tier 1: Strictly 2 UserIDs
+  GROUP_TIER_PRIVATE = 3;       // Tier N: Invite-only / ACL controlled collective
+  GROUP_TIER_PUBLIC = 4;        // Global open group
+}
+
+enum GroupRole {
+  GROUP_ROLE_UNSPECIFIED = 0;
+  GROUP_ROLE_ADMIN = 1;         // Manage members, rotate keys, update contracts
+  GROUP_ROLE_PUBLISHER = 2;     // Publish to channels and initiate Push-to-Pool seeding
+  GROUP_ROLE_MEMBER = 3;        // Search, download, share own mounts, donate collective pool
+}
+
+message GroupMember {
+  bytes user_pub_key = 1;
+  GroupRole role = 2;
+  int64 joined_at = 3;
+  bool contract_accepted = 4;
+  bytes contract_signature = 5; // Signature over active GroupContract hash
+}
+
+// ==========================================
+// 3. AUTONOMOUS GROUP CONTRACTS (SLAs)
+// ==========================================
+
+enum RatioPolicy {
+  RATIO_POLICY_FREELEECH = 0;        // No enforcement (Self, Family, Enterprise)
+  RATIO_POLICY_SOFT_RECIPROCITY = 1; // Upload queue priority scaled by collective credit
+  RATIO_POLICY_STRICT_RATIO = 2;     // Hard threshold on bandwidth ratio or donated pool quota
+}
+
+enum PoolEvictionPolicy {
+  POOL_EVICTION_TTL_THEN_LRU = 0;    // Evict expired items first, then least-recently-served
+  POOL_EVICTION_TTL_THEN_OLDEST = 1; // Evict expired items first, then oldest published
+  POOL_EVICTION_LOWEST_DEMAND = 2;   // Evict items with lowest request/seed activity
+}
+
+message GroupContract {
+  string contract_id = 1;
+  string group_id = 2;
+  uint64 version = 3;
+  int64 effective_at = 4;
+
+  // Collective Storage Pool & Proactive Seeding (Push-to-Pool)
+  uint64 min_pool_storage_bytes = 5;       // Minimum disk quota each member donates to the group pool
+  bool allow_proactive_push = 6;           // Enables publisher-initiated immediate seeding into the pool
+  uint32 proactive_seed_target = 7;        // Initial seed count targeted upon release/push (e.g., 5 peers)
+  uint64 max_proactive_push_bytes = 8;     // Maximum size of a single item eligible for proactive seeding
+
+  // Swarm Health & Self-Healing Redundancy
+  uint32 target_redundancy_factor = 9;     // Minimum active full seeds maintained for group-pinned items
+  uint32 redundancy_window_hours = 10;     // Grace period before idle pool peers auto-heal redundancy
+
+  // Bandwidth & Collective Reciprocity
+  RatioPolicy ratio_policy = 11;
+  float min_ratio_required = 12;           // e.g., 0.8 (ignored if FREELEECH)
+  float pool_storage_credit_weight = 13;   // Credit conversion: GB-hours seeded in pool -> upload credit
+
+  // Pool Retention & Garbage Collection
+  uint64 default_retention_seconds = 14;   // Default TTL for proactively seeded items (0 = quota-bound only)
+  uint32 max_pooled_releases_per_channel = 15;
+  PoolEvictionPolicy eviction_policy = 16;
+
+  // Light Proof-of-Storage Auditing (Verifies honest collective seeding)
+  bool enable_storage_audits = 17;
+  uint32 audit_interval_seconds = 18;      // e.g., 3600 (1 hour)
+  uint32 max_missed_audits = 19;           // Strike limit before peer credit degradation
+
+  bytes admin_signature = 20;
+}
+
+// ==========================================
+// 4. CONTENT MANIFESTS & CHANNELS
+// ==========================================
+
+message FileEntry {
+  string relative_path = 1;     // POSIX-normalized path inside share tree
+  uint64 size_bytes = 2;
+  bytes pieces_root = 3;        // BEP 52 SHA-256 Merkle root (32 bytes)
+  string mime_type = 4;
+  map<string, string> tags = 5; // Optional metadata (artist, album, title, duration_ms)
+}
+
+message ContentManifest {
+  string manifest_id = 1;       // SHA-256 of canonical manifest body
+  bytes owner_user_key = 2;
+  bytes info_hash_v2 = 3;       // BEP 52 infohash (32 bytes)
+  uint32 piece_length = 4;      // Power of 2, >= 16384 bytes
+  string title = 5;
+  bool is_directory = 6;
+  bool request_proactive_seed = 7; // Publisher requests immediate seeding in group storage pool
+  uint64 total_size_bytes = 8;
+  repeated FileEntry files = 9;
+  int64 created_at = 10;
+  bytes owner_signature = 11;
+}
+
+message Channel {
+  string channel_id = 1;
+  string name = 2;
+  string description = 3;
+  repeated string bound_group_ids = 4;
+  repeated bytes maintainer_pub_keys = 5; // Multi-author support
+  uint64 version = 6;
+  bytes signature = 7;
+}
+
+message ChannelReleaseEvent {
+  string release_id = 1;
+  string channel_id = 2;
+  uint64 sequence_number = 3;
+  ContentManifest manifest = 4;
+  string release_notes = 5;
+  bool request_proactive_seed = 6; // Triggers Push-to-Pool seeding on eligible group peers
+  int64 published_at = 7;
+  bytes maintainer_pub_key = 8;
+  bytes maintainer_signature = 9;
+}
+
+// ==========================================
+// 5. CONTROL PLANE EVENT LOG (MERKLE-DAG)
+// ==========================================
+
+message GroupEvent {
+  string event_id = 1;          // SHA-256 of fields 2-8
+  string group_id = 2;
+  uint64 key_epoch = 3;
+  repeated string parent_event_ids = 4; // Causal DAG links (CRDT-compatible)
+  bytes author_user_key = 5;
+  int64 timestamp = 6;
+  string event_type = 7;        // "CONTRACT_UPDATE", "MANIFEST_PUBLISH", "MANIFEST_REVOKE",
+                                // "CHANNEL_UPSERT", "CHANNEL_RELEASE", "MEMBER_UPDATE"
+  bytes payload = 8;            // Serialized Protobuf corresponding to event_type
+  bytes signature = 9;
+}
+
+// ==========================================
+// 6. WIRE ENVELOPE & AUDIT MESSAGES
+// ==========================================
+
+message EncryptedGroupEnvelope {
+  string group_id = 1;
+  uint64 key_epoch = 2;
+  bytes nonce = 3;              // 24 bytes for XChaCha20-Poly1305
+  bytes ciphertext = 4;         // Encrypts GroupEvent, SearchQuery, or PrivatePEX
+}
+
+message StorageAuditChallenge {
+  string challenge_id = 1;
+  string group_id = 2;
+  bytes pieces_root = 3;        // File Merkle root being audited in the collective pool
+  uint32 block_index = 4;       // Random 16 KiB block index
+  bytes nonce = 5;              // 32-byte random challenge nonce
+}
+
+message StorageAuditResponse {
+  string challenge_id = 1;
+  bytes proof_hash = 2;         // SHA256(nonce || raw_16KiB_block_bytes)
+  bytes responder_signature = 3;
+}
+
+```
+
+---
+
+## 4. Communication Protocols
+
+### 4.1. Control Plane (`go-libp2p`)
+
+The Control Plane runs inside a single `libp2p.Host` instance per daemon.
+
+* **Transport & Security:** `QUIC` (preferred for low-latency multiplexed streams and NAT traversal) with `TCP + Noise` fallback.
+* **NAT Traversal:** Enabled out of the box via `libp2p` AutoNAT, Circuit Relay v2, and DCUtR (Direct Connection Upgrade through Relay / hole punching).
+* **Peer Discovery:**
+* **LAN / Tier 0:** `mDNS` discovers local devices instantly without internet traffic.
+* **WAN:** Kademlia DHT (`go-libp2p-kad-dht`) using the rotating `RendezvousKey` for each group.
+
+
+* **Real-Time Propagation (GossipSub):**
+* Each group subscribes to topic `/peerpolis/group/<hex(RendezvousKey)>`.
+* All GossipSub payloads are wrapped in `EncryptedGroupEnvelope`.
+
+
+* **Offline Catch-Up (DAG Delta Sync):**
+* Custom libp2p stream protocol: `/peerpolis/sync/1.0.0`.
+* When a peer reconnects after being offline, peers exchange their latest Merkle-DAG frontier (`[]event_id` heads). Missing `GroupEvent` nodes are streamed directly over libp2p. Periodic compacted snapshots are distributed as a mutable BitTorrent v2 micro-torrent when logs grow large.
+
+
+
+### 4.2. Search Protocol (Pull)
+
+1. **Private & Medium Groups (Zero-Latency Local Search):**
+Every `MANIFEST_PUBLISH` and `CHANNEL_RELEASE` event received via GossipSub or DAG Sync is immediately indexed into the peer's local **SQLite FTS5** database, tagged with `group_id`. A user search across "All Groups" or specific groups executes locally in milliseconds.
+2. **Large & Public Groups (Federated Query Routing):**
+To avoid replicating millions of public manifests on every laptop, the Public Group (and private groups exceeding 5,000 active peers) switches to **Ultrapeer Search** over `/peerpolis/search/1.0.0`:
+* High-uptime nodes act as Ultrapeers holding Bloom filters (or token summaries) of connected leaf peers.
+* Queries carry a `TTL` (default `3`), `query_id` (deduplication), and keyword/tag filters, returning signed `ContentManifest` stubs.
+
+
+
+### 4.3. Data Plane (Isolated BitTorrent v2 / BEP 52)
+
+The Data Plane embeds `anacrolix/torrent` configured for BEP 52 (v2) compatibility and cross-swarm storage deduplication.
+
+* **Swarm Isolation & NAT Tunneling:**
+`anacrolix/torrent` is wired with a **Custom Dialer & Listener**:
+1. **Direct Transport (uTP/TCP) with Auth Preamble:** When direct endpoints are reachable, the first 64 bytes exchanged before the BitTorrent protocol header (`\x13BitTorrent protocol`) consist of `SwarmAuthToken` (32 bytes) + random challenge/HMAC verification. Invalid peers are dropped immediately.
+2. **libp2p Stream Transport (`/peerpolis/bt/1.0.0`):** For peers behind symmetric NATs, `anacrolix/torrent` dials a virtual `net.Conn` backed by an authenticated `libp2p` stream. Because the peer is already authenticated inside the group's Control Plane, swarm isolation is enforced automatically.
+
+
+* **Trackerless Private PEX:**
+Traditional HTTP/UDP trackers are disabled for private groups. Peers advertise active `info_hash_v2` availability via lightweight `PrivatePEX` messages inside the encrypted group GossipSub topic (or direct sync streams).
+* **Cross-Swarm Block Deduplication:**
+A custom `storage.ClientImpl` adapter for `anacrolix/torrent` addresses completed 16 KiB blocks and files by their **BEP 52 SHA-256 `pieces_root**`. If file `X` appears in `/work` (shared with `company`) and `/work/projects` (shared with `creative_team`), or is both proactively pooled and locally played, it is stored once on disk and served to each authorized swarm independently according to each group's ACL and ratio policy.
+
+### 4.4. Contract Enforcement Engine & Collective Storage Pool
+
+A background reconciliation loop (`ContractEngine`) runs every 60 seconds per active group, enforcing the **Collective Benefit Principle**:
+
+1. **Publisher-Initiated Proactive Seeding (Push-to-Pool):**
+When an authorized publisher emits a `MANIFEST_PUBLISH` or `CHANNEL_RELEASE` with `request_proactive_seed == true`:
+* Each peer checks whether `allow_proactive_push` is enabled in the group's active `GroupContract`, whether the content fits within `max_proactive_push_bytes`, and whether the peer has available capacity inside its donated collective pool (`min_pool_storage_bytes` or higher user-configured donation).
+* To avoid thundering-herd over-replication in large groups, peers compute a **deterministic Rendezvous Hash (HRW — Highest Random Weight)** over `(info_hash_v2, peer_user_id)` across currently online group members. The top `proactive_seed_target` peers (plus any peer that explicitly enabled *Channel Auto-Seed*) immediately pull the content into their `group_pool/` directory and begin seeding it to the swarm.
+* **Result:** Within minutes of publication—and *before* any user manually downloads or streams the content—the release already has a healthy multi-seed swarm distributed across the group.
+
+
+2. **Tier 0 (Self-Group) Personal Backup:**
+In a `GROUP_TIER_SELF` group, all devices belong to the same `UserID`. The Contract Engine permits full or selective mirror policies across the user's own devices (e.g., laptop automatically replicates `~/Documents` to the user's home NAS and desktop) without involving external peers.
+3. **Swarm Redundancy Healer:**
+Periodically checks active seed counts via `PrivatePEX`. If a group-pooled item drops below `target_redundancy_factor` for longer than `redundancy_window_hours`, the next highest-ranked eligible peer in the Rendezvous Hash ring with free pool quota pulls the torrent and joins the swarm as a seeder.
+4. **Pool Eviction & TTL Garbage Collector:**
+When a peer's donated group pool reaches its configured ceiling or an item exceeds `default_retention_seconds` / `max_pooled_releases_per_channel`, the GC unpins and deletes old pooled replicas according to `eviction_policy` (`TTL_THEN_LRU`, `TTL_THEN_OLDEST`, or `LOWEST_DEMAND`), preserving locally owned files (`ShareMounts`) and explicit user pins.
+5. **Collective Reciprocity & Ratio Accounting:**
+Tracks `bytes_uploaded`, `bytes_downloaded`, and `gb_hours_seeded` (time-weighted storage contributed to the group's collective pool) per `UserID` within each group.
+* Under `SOFT_RECIPROCITY`, peers contributing more bandwidth and collective pool seeding receive unchoke priority in `anacrolix/torrent`.
+* Under `STRICT_RATIO`, peers below `min_ratio_required` who are not fulfilling their `min_pool_storage_bytes` collective contribution are deprioritized or choked until they seed or donate pool capacity.
+
+
+6. **Light Proof-of-Storage Audit (`/peerpolis/audit/1.0.0`):**
+Prevents free-riders from claiming pool storage credits while deleting group files locally. Periodically, a group member or publisher sends a `StorageAuditChallenge` for a random 16 KiB block index of a file the peer claims to host in its collective pool. The peer must reply within 5 seconds with `SHA256(nonce || block_bytes)`. Exceeding `max_missed_audits` revokes the peer's pool storage credit and triggers the Redundancy Healer to reassign the replica.
+
+### 4.5. Local Daemon IPC & Streaming API
+
+The daemon (`peerpolisd`) exposes two local interfaces bound to `127.0.0.1` or a Unix Domain Socket (`$XDG_RUNTIME_DIR/peerpolis.sock`):
+
+1. **Control API (gRPC):** Manage identities, create/join groups, configure donated storage quotas per group, edit folder mounts, accept contracts, execute FTS5 searches, publish to channels, and inspect swarm/pool telemetry.
+2. **Media Streaming Proxy (Local HTTP/1.1):**
+* Endpoint: `GET [http://127.0.0.1:17420/stream/](http://127.0.0.1:17420/stream/){group_id}/{pieces_root_hex}`
+* Backed directly by `anacrolix/torrent`'s `File.NewReader()` (`io.ReadSeeker`) passed to Go's `http.ServeContent`.
+* Supports full HTTP `Range` headers (instant scrubbing/seeking in audio/video players) and dynamically sets **Head/Tail Priority** (first 512 KiB + last 128 KiB urgent) plus a **2 MiB sliding sequential read-ahead window** ahead of the current read offset.
+
+
+
+---
+
+## 5. Local Persistence Architecture
+
+### 5.1. Filesystem Layout (XDG-Compliant)
+
+```text
+~/.local/share/peerpolis/
+├── identity/
+│   ├── user.key.enc            # Encrypted Ed25519 UserKey (Argon2id + XChaCha20)
+│   ├── node.key                # Device Ed25519 NodeKey
+│   └── device.cert.pb          # Signed DeviceCertificate
+├── db/
+│   └── peerpolis.db            # SQLite3 (WAL mode) + FTS5 Search Index
+├── storage/
+│   ├── manifests/              # Raw .torrent (BEP 52) & ContentManifest blobs
+│   ├── group_pool/             # Donated collective storage pool (proactively seeded group files)
+│   └── stream_cache/           # Ephemeral streaming read-ahead cache (TTL-managed)
+└── config.toml                 # Listen ports, per-group storage caps, bandwidth limits, UI bindings
+
+```
+
+*(User-owned shared folders—e.g., `~/work`, `~/Music`—remain in their original filesystem paths and are read in-place without duplication.)*
+
+### 5.2. SQLite3 Schema (`internal/storage/migrations/001_init.sql`)
+
+Uses pure-Go `modernc.org/sqlite` (zero CGo dependency) with `PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;`.
+
+```sql
+-- Identities & Trusted Peers
+CREATE TABLE peers (
+    user_id         TEXT PRIMARY KEY,       -- Base58/Hex multihash of UserPubKey
+    user_pub_key    BLOB NOT NULL UNIQUE,
+    display_name    TEXT NOT NULL DEFAULT '',
+    first_seen_at   INTEGER NOT NULL,
+    last_seen_at    INTEGER NOT NULL
+);
+
+-- Groups (Trust Circles: Tier 0, 1, N, Public)
+CREATE TABLE groups (
+    group_id              TEXT PRIMARY KEY,
+    name                  TEXT NOT NULL,
+    tier                  INTEGER NOT NULL, -- 1=SELF, 2=DYADIC, 3=PRIVATE, 4=PUBLIC
+    key_epoch             INTEGER NOT NULL DEFAULT 1,
+    group_secret          BLOB,             -- NULL for Public group
+    local_pool_cap_bytes  INTEGER NOT NULL DEFAULT 0, -- Local peer's donated storage limit for this group
+    created_at            INTEGER NOT NULL
+);
+
+CREATE TABLE group_members (
+    group_id           TEXT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
+    user_id            TEXT NOT NULL REFERENCES peers(user_id),
+    role               INTEGER NOT NULL,
+    contract_accepted  INTEGER NOT NULL DEFAULT 0,
+    joined_at          INTEGER NOT NULL,
+    PRIMARY KEY (group_id, user_id)
+);
+
+-- Active & Historical Group Contracts
+CREATE TABLE group_contracts (
+    contract_id               TEXT PRIMARY KEY,
+    group_id                  TEXT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
+    version                   INTEGER NOT NULL,
+    raw_protobuf              BLOB NOT NULL,
+    min_pool_storage_bytes    INTEGER NOT NULL,
+    allow_proactive_push      INTEGER NOT NULL,
+    proactive_seed_target     INTEGER NOT NULL,
+    max_proactive_push_bytes  INTEGER NOT NULL,
+    redundancy_factor         INTEGER NOT NULL,
+    ratio_policy              INTEGER NOT NULL,
+    default_retention_seconds INTEGER NOT NULL,
+    eviction_policy           INTEGER NOT NULL,
+    is_active                 INTEGER NOT NULL DEFAULT 1,
+    effective_at              INTEGER NOT NULL
+);
+
+-- Merkle-DAG Event Log (Control Plane State Sync)
+CREATE TABLE group_events (
+    event_id        TEXT PRIMARY KEY,
+    group_id        TEXT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
+    key_epoch       INTEGER NOT NULL,
+    author_user_id  TEXT NOT NULL,
+    event_type      TEXT NOT NULL,
+    timestamp       INTEGER NOT NULL,
+    raw_protobuf    BLOB NOT NULL,
+    is_head         INTEGER NOT NULL DEFAULT 1 -- Tracks DAG frontier tips
+);
+CREATE INDEX idx_group_events_group_head ON group_events(group_id, is_head);
+
+-- Local Shared Directories (Owner ACL Mapping)
+CREATE TABLE share_mounts (
+    mount_id               TEXT PRIMARY KEY,
+    local_path             TEXT NOT NULL,
+    group_id               TEXT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
+    request_proactive_seed INTEGER NOT NULL DEFAULT 0, -- Push newly added files to group pool
+    info_hash_v2           BLOB,
+    last_indexed_at        INTEGER NOT NULL,
+    UNIQUE(local_path, group_id)
+);
+
+-- Content Catalog (Readable Files Discovered Across All Joined Groups)
+CREATE TABLE files_catalog (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    manifest_id     TEXT NOT NULL,
+    group_id        TEXT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
+    owner_user_id   TEXT NOT NULL,
+    info_hash_v2    BLOB NOT NULL,
+    pieces_root     BLOB NOT NULL,          -- BEP 52 file root (cross-swarm dedup key)
+    relative_path   TEXT NOT NULL,
+    file_name       TEXT NOT NULL,
+    size_bytes      INTEGER NOT NULL,
+    mime_type       TEXT NOT NULL DEFAULT '',
+    tags_json       TEXT NOT NULL DEFAULT '{}', -- Artist, Album, Title, Genre, etc.
+    created_at      INTEGER NOT NULL,
+    UNIQUE(group_id, manifest_id, relative_path)
+);
+CREATE INDEX idx_files_pieces_root ON files_catalog(pieces_root);
+CREATE INDEX idx_files_group ON files_catalog(group_id);
+
+-- Full-Text Search (Pull Queries)
+CREATE VIRTUAL TABLE files_fts USING fts5(
+    file_name,
+    relative_path,
+    tags_json,
+    content='files_catalog',
+    content_rowid='id',
+    tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER files_catalog_ai AFTER INSERT ON files_catalog BEGIN
+    INSERT INTO files_fts(rowid, file_name, relative_path, tags_json)
+    VALUES (new.id, new.file_name, new.relative_path, new.tags_json);
+END;
+
+CREATE TRIGGER files_catalog_ad AFTER DELETE ON files_catalog BEGIN
+    INSERT INTO files_fts(files_fts, rowid, file_name, relative_path, tags_json)
+    VALUES ('delete', old.id, old.file_name, old.relative_path, old.tags_json);
+END;
+
+-- Push Channels & Releases
+CREATE TABLE channels (
+    channel_id      TEXT PRIMARY KEY,
+    name            TEXT NOT NULL,
+    description     TEXT NOT NULL DEFAULT '',
+    version         INTEGER NOT NULL,
+    subscribed      INTEGER NOT NULL DEFAULT 0,
+    auto_seed       INTEGER NOT NULL DEFAULT 0, -- Always seed channel pushes regardless of HRW rank
+    raw_protobuf    BLOB NOT NULL
+);
+
+CREATE TABLE channel_releases (
+    release_id      TEXT PRIMARY KEY,
+    channel_id      TEXT NOT NULL REFERENCES channels(channel_id) ON DELETE CASCADE,
+    group_id        TEXT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
+    manifest_id     TEXT NOT NULL,
+    sequence_num    INTEGER NOT NULL,
+    published_at    INTEGER NOT NULL,
+    expires_at      INTEGER NOT NULL DEFAULT 0, -- Driven by GroupContract TTL
+    raw_protobuf    BLOB NOT NULL
+);
+
+-- Collective Storage Pool Allocations & Leases (Proactive Seeding / Healing / Self-Backup)
+CREATE TABLE storage_leases (
+    lease_id        TEXT PRIMARY KEY,
+    group_id        TEXT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
+    info_hash_v2    BLOB NOT NULL,
+    pieces_root     BLOB NOT NULL,
+    lease_type      INTEGER NOT NULL, -- 0=USER_PIN, 1=PROACTIVE_POOL, 2=REDUNDANCY_HEAL, 3=CHANNEL_AUTO_SEED, 4=SELF_BACKUP
+    size_bytes      INTEGER NOT NULL,
+    local_disk_path TEXT NOT NULL,
+    created_at      INTEGER NOT NULL,
+    expires_at      INTEGER NOT NULL DEFAULT 0,
+    last_served_at  INTEGER NOT NULL  -- Updated on upload activity for LRU eviction
+);
+CREATE INDEX idx_leases_group_type ON storage_leases(group_id, lease_type);
+
+-- Collective Reciprocity Accounting
+CREATE TABLE peer_accounting (
+    group_id         TEXT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
+    user_id          TEXT NOT NULL REFERENCES peers(user_id),
+    bytes_uploaded   INTEGER NOT NULL DEFAULT 0,
+    bytes_downloaded INTEGER NOT NULL DEFAULT 0,
+    gb_hours_seeded  REAL NOT NULL DEFAULT 0.0,
+    missed_audits    INTEGER NOT NULL DEFAULT 0,
+    updated_at       INTEGER NOT NULL,
+    PRIMARY KEY (group_id, user_id)
+);
+
+```
+
+---
+
+## 6. Go Project Layout & Core Interfaces
+
+### 6.1. Repository Directory Structure
+
+```text
+peerpolis/
+├── SPEC.md                         # This technical specification
+├── go.mod
+├── go.sum
+├── Makefile                        # Protobuf codegen, build, test, lint
+├── proto/
+│   └── peerpolis/v1/
+│       ├── core.proto              # Wire schemas (Identity, Groups, Contracts, Channels)
+│       └── api.proto               # Local gRPC Daemon API
+├── pkg/
+│   └── protocol/v1/                # Generated Go Protobuf & gRPC stubs
+├── cmd/
+│   ├── peerpolisd/                 # Background P2P daemon entrypoint
+│   │   └── main.go
+│   └── peerpolis-cli/              # Developer & power-user CLI client
+│       └── main.go
+└── internal/
+    ├── config/                     # XDG paths & TOML config loader
+    ├── crypto/                     # Ed25519, DeviceCert, XChaCha20, HMAC tokens, HRW ranking
+    ├── storage/                    # SQLite repository, migrations, FTS5 search, Pool file manager
+    ├── control/
+    │   ├── host.go                 # go-libp2p Host, DHT, mDNS, NAT/Relay setup
+    │   ├── group_manager.go        # Trust circles, GossipSub topics, Key rotation
+    │   ├── dag_sync.go             # Merkle-DAG event sync (/peerpolis/sync/1.0.0)
+    │   └── channel_service.go      # Multi-author channel publishing & subscription
+    ├── contract/
+    │   ├── engine.go               # Reconciliation loop, Push-to-Pool, Redundancy healer, GC
+    │   ├── placement.go            # Rendezvous Hashing (HRW) peer selector for proactive seeding
+    │   ├── accounting.go           # Ratio & GB-hour collective credit ledger
+    │   └── auditor.go              # Proof-of-Storage challenge/response (/peerpolis/audit/1.0.0)
+    ├── data/
+    │   ├── swarm_engine.go         # anacrolix/torrent wrapper + BEP 52 indexer
+    │   ├── auth_transport.go       # SwarmAuthToken dialer & libp2p stream bridge
+    │   ├── dedup_store.go          # Cross-swarm SHA-256 pieces_root storage backend
+    │   └── streamer.go             # Sequential head/tail prioritizer & HTTP Range handler
+    ├── search/
+    │   ├── local_fts.go            # Multi-group SQLite FTS5 query executor
+    │   └── ultrapeer.go            # Federated query routing for large/Public groups
+    ├── indexer/
+    │   ├── watcher.go              # fsnotify directory watcher & ShareMount scanner
+    │   └── media_tags.go           # Audio/media tag extractor (FLAC/MP3/Opus/Ogg)
+    └── api/
+        ├── grpc_server.go          # Local gRPC control server
+        └── http_stream.go          # Local HTTP streaming server (127.0.0.1:17420)
+
+```
+
+### 6.2. Core Go Interfaces
+
+Strict package boundaries allow every subsystem to be unit-tested in isolation and swapped without altering the wire protocol.
+
+```go
+package core
+
+import (
+	"context"
+	"io"
+
+	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
+)
+
+// IdentityProvider manages local UserKey/NodeKey signing and peer verification.
+type IdentityProvider interface {
+	UserID() string
+	NodePeerID() string
+	DeviceCertificate() *pbv1.DeviceCertificate
+	SignAsUser(payload []byte) ([]byte, error)
+	VerifyUserSignature(pubKey, payload, sig []byte) bool
+	DeriveSwarmAuthToken(groupSecret, infoHashV2 []byte) []byte
+	DeriveRendezvousKey(groupSecret []byte, groupID string, dayBucket int64) []byte
+}
+
+// GroupManager handles group lifecycle, membership ACLs, GossipSub topics, and DAG sync.
+type GroupManager interface {
+	CreateGroup(ctx context.Context, name string, tier pbv1.GroupTier, contract *pbv1.GroupContract) (string, error)
+	JoinGroupWithInvite(ctx context.Context, inviteToken []byte) error
+	RotateGroupKey(ctx context.Context, groupID string, revokedUserID string) error
+	PublishEvent(ctx context.Context, groupID string, eventType string, payload []byte) (*pbv1.GroupEvent, error)
+	SubscribeEvents(ctx context.Context, groupID string) (<-chan *pbv1.GroupEvent, error)
+	ActiveGroupPeers(ctx context.Context, groupID string) ([]string, error)
+	ListGroups(ctx context.Context) ([]*GroupSummary, error)
+}
+
+// ChannelService manages multi-author Push Channels bound to one or more groups.
+type ChannelService interface {
+	CreateChannel(ctx context.Context, name string, groupIDs []string, maintainers [][]byte) (*pbv1.Channel, error)
+	PublishRelease(ctx context.Context, channelID string, localPath string, notes string, proactiveSeed bool) (*pbv1.ChannelReleaseEvent, error)
+	SetSubscription(ctx context.Context, channelID string, subscribed bool, autoSeed bool) error
+}
+
+// SwarmEngine abstracts the BEP 52 BitTorrent Data Plane.
+type SwarmEngine interface {
+	// IndexAndSeed hashes a local file/directory into a BEP 52 manifest and starts seeding in-place.
+	IndexAndSeed(ctx context.Context, req IndexRequest) (*pbv1.ContentManifest, error)
+
+	// EnsureSwarm joins an isolated group swarm using SwarmAuthToken to download and seed into destDir.
+	EnsureSwarm(ctx context.Context, groupID string, manifest *pbv1.ContentManifest, destDir string) (SwarmHandle, error)
+
+	// OpenStream returns a seekable sequential reader configured with Head/Tail + Read-Ahead priority.
+	OpenStream(ctx context.Context, groupID string, piecesRoot []byte) (io.ReadSeekCloser, FileMeta, error)
+
+	// DropSwarm stops seeding and optionally removes pooled/cached blocks from disk.
+	DropSwarm(ctx context.Context, groupID string, infoHashV2 []byte, deleteData bool) error
+
+	// SwarmHealth returns active seed/leech counts for the Contract Engine.
+	SwarmHealth(ctx context.Context, groupID string, infoHashV2 []byte) (SwarmStats, error)
+}
+
+// ContractEngine enforces collective pool quotas, proactive Push-to-Pool seeding, redundancy, ratios, and eviction.
+type ContractEngine interface {
+	Start(ctx context.Context) error
+	ValidateDownloadAllowed(ctx context.Context, groupID string, requesterUserID string) (bool, error)
+
+	// EvaluateProactivePush decides (via HRW ranking, channel auto-seed, and pool quota)
+	// whether the local peer should immediately pull and seed a newly published item.
+	EvaluateProactivePush(ctx context.Context, groupID string, manifest *pbv1.ContentManifest, channelID string) (shouldPoolSeed bool, err error)
+
+	RunRedundancyHealCycle(ctx context.Context, groupID string) error
+	RunAuditCycle(ctx context.Context, groupID string) error
+	EnforcePoolQuotas(ctx context.Context, groupID string) (reclaimedBytes uint64, err error)
+}
+
+// SearchIndex executes Pull queries across local group catalogs and Ultrapeer networks.
+type SearchIndex interface {
+	IndexManifest(ctx context.Context, groupID string, manifest *pbv1.ContentManifest) error
+	RemoveManifest(ctx context.Context, groupID string, manifestID string) error
+	Query(ctx context.Context, req SearchRequest) ([]SearchHit, error)
+}
+
+```
+
+---
+
+## 7. Reference Application PoC: Social P2P Audio Streaming ("PeerPolis Music")
+
+To validate both the **Control Plane** (groups, channels, search, collective contracts) and the **Data Plane** (low-latency BEP 52 streaming), the flagship reference client is a social P2P music player communicating with `peerpolisd`:
+
+1. **Zero-Config Collective Libraries:** Users mount `~/Music` to specific groups (e.g., `jazz_collectors`, `close_friends`, or `public`). `internal/indexer/media_tags.go` extracts Artist, Album, Track Title, Genre, Duration, and Cover Art hashes into `FileEntry.tags`, making the entire group's collective library immediately searchable via SQLite FTS5.
+2. **Bands & Curators as Multi-Author Push Channels:**
+* An independent band or collective creates a `Channel` with all members listed in `maintainer_pub_keys`.
+* When they release an album with `request_proactive_seed = true`, the group's **Collective Storage Pool** springs into action: peers donating pool storage to that group (or fans with *Channel Auto-Seed* enabled) automatically download and start seeding the album within minutes—**before a single listener even opens the app to press Play**.
+* Even if the band shuts down their studio computer right after publishing, the release stays immediately available at full swarm speed, and every resource donor gets direct listening access and collective reciprocity credits in return.
+
+
+3. **Sub-Second Playback over BitTorrent:**
+* Clicking *Play* instructs the UI audio engine (HTML5 Audio, MPV, or GStreamer) to open `[http://127.0.0.1:17420/stream/](http://127.0.0.1:17420/stream/){group_id}/{pieces_root}`.
+* `internal/data/streamer.go` prioritizes the initial container header pieces (first 512 KiB) and trailing metadata/seek table pieces (last 128 KiB), followed by strict sequential pieces ahead of the read cursor.
+* Because proactive pool seeders already hold the release, playback starts almost instantaneously, and listeners automatically contribute additional upload bandwidth while listening.
+
+
+
+---
+
+## 8. Implementation Roadmap (Milestones)
+
+Development is structured into seven incremental milestones. Each milestone produces a runnable, testable artifact before adding the next layer of complexity.
+
+### Milestone 0: Workspace, Tooling & Cryptography Foundation
+
+* **Goal:** Reproducible repository setup, Protobuf compilation, and verified cryptographic primitives.
+* **Packages:** `proto/`, `pkg/protocol/v1`, `internal/config`, `internal/crypto`, `internal/storage` (SQLite schema + migrations).
+* **Deliverables:**
+* `Makefile` generating Go code from `core.proto` and `api.proto`.
+* Key generation (`UserKey`, `NodeKey`, `DeviceCertificate` signing/verification).
+* `XChaCha20-Poly1305` group envelope encryption, `SwarmAuthToken` derivation, and deterministic Rendezvous Hashing (HRW).
+* Unit tests covering key derivation, envelope encryption, HRW peer selection, and SQLite FTS5 triggers.
+
+
+
+### Milestone 1: Control Plane MVP — Identity & Trust Circles (Tier 0 & Tier N)
+
+* **Goal:** Two or more `peerpolisd` instances discover each other, form an encrypted private group, and synchronize events even across restarts.
+* **Packages:** `internal/control`, `cmd/peerpolisd`, `cmd/peerpolis-cli`.
+* **Deliverables:**
+* `go-libp2p` host with QUIC, mDNS (LAN), Kademlia DHT (rotating `RendezvousKey`), and GossipSub.
+* Invite generation/redemption flow via CLI (`peerpolis-cli group create`, `group invite`, `group join`).
+* Merkle-DAG `GroupEvent` synchronization (`/peerpolis/sync/1.0.0`) allowing an offline peer to catch up upon reconnecting.
+* **Verification:** Start Node A and Node B on separate ports/machines, form a group, stop Node B, emit 5 events on Node A, restart Node B, and confirm deterministic state convergence in SQLite.
+
+
+
+### Milestone 2: Data Plane Bridge — Isolated BitTorrent v2 Transfers
+
+* **Goal:** Share a local directory with a specific group and transfer files over an isolated BEP 52 swarm without a central tracker.
+* **Packages:** `internal/data`, `internal/indexer`.
+* **Deliverables:**
+* BEP 52 file/directory indexer producing `ContentManifest` and publishing `MANIFEST_PUBLISH` events.
+* `anacrolix/torrent` integration with custom `SwarmAuthToken` authentication and `/peerpolis/bt/1.0.0` libp2p stream dialer.
+* Private PEX peer announcements inside the encrypted group topic.
+* **Verification:** Node A shares `/tmp/work` with Group 1 and `/tmp/work/projects` with Group 2. Node B (in Group 1 only) downloads `/tmp/work` successfully, while an unauthorized Node C holding the raw `info_hash_v2` is rejected at handshake.
+
+
+
+### Milestone 3: Multi-Group Search (Pull) & Multi-Author Channels (Push)
+
+* **Goal:** Instant cross-group search and YouTube-style multi-maintainer release broadcasting.
+* **Packages:** `internal/search`, `internal/control/channel_service.go`, `internal/indexer/media_tags.go`.
+* **Deliverables:**
+* Automatic audio/file tag extraction and SQLite FTS5 indexing across all joined groups.
+* CLI search across specific or all groups (`peerpolis-cli search "Miles Davis"`).
+* `Channel` creation with multiple maintainer keys and `ChannelReleaseEvent` broadcasting.
+* Subscription management (`peerpolis-cli channel subscribe --auto-seed`).
+
+
+
+### Milestone 4: Collective Storage Pool, Proactive Seeding & Contract Engine
+
+* **Goal:** Turn groups into proactive, self-healing, quota-enforced collective clouds, while keeping personal backups cleanly scoped to Tier 0.
+* **Packages:** `internal/contract`, `internal/data/dedup_store.go`.
+* **Deliverables:**
+* **Push-to-Pool Pipeline:** When Node A publishes a new release to a group with `request_proactive_seed = true`, eligible peers selected by HRW automatically pull the content into `group_pool/` and become active seeders before any human user downloads it.
+* **Tier 0 Personal Sync/Backup:** Automated replication of mounted personal folders strictly across devices sharing the same `UserKey`.
+* **Redundancy Healer & Pool GC:** Automatic re-seeding when swarm health drops below `target_redundancy_factor`, plus `TTL_THEN_LRU` eviction when a peer's donated pool hits `local_pool_cap_bytes`.
+* **Reciprocity & Audits:** Bandwidth + GB-hour collective credit ledger and `/peerpolis/audit/1.0.0` Proof-of-Storage challenge/response verifier.
+* **Verification:** Publish a 50 MB directory on Node A in a 4-node group with `proactive_seed_target = 2`, wait for pool seeding to complete, shut down Node A completely, and verify Node D can immediately download the full directory from the collective pool seeders at full speed.
+
+
+
+### Milestone 5: Local gRPC API & Sequential Media Streaming Proxy
+
+* **Goal:** Expose clean local IPC so external UIs (Web, Desktop, or Python clients) can drive `peerpolisd` and stream audio/video smoothly.
+* **Packages:** `internal/api`, `internal/data/streamer.go`.
+* **Deliverables:**
+* Full gRPC server over Unix socket / loopback covering groups, donated pool settings, shares, search, channels, and contract metrics.
+* Local HTTP Range streaming server (`127.0.0.1:17420/stream/...`) with Head/Tail piece prioritization and sequential read-ahead buffer.
+* **Verification:** Stream a 40 MB FLAC track proactively seeded in a group directly into `mpv` or a browser on a peer that does not hold the file locally, with playback starting in under 2 seconds and working seek bar.
+
+
+
+### Milestone 6: Reference PoC UI ("PeerPolis Music") & Public Group Ultrapeers
+
+* **Goal:** End-to-end user experience and large-scale Public Group search.
+* **Packages:** `internal/search/ultrapeer.go`, external UI client repository (Tauri/Web or Python/Qt consuming the gRPC + HTTP Stream APIs).
+* **Deliverables:**
+* Spotify-inspired desktop client showing Group Libraries, Subscribed Push Channels, per-group storage pool donation sliders, and real-time swarm telemetry.
+* Ultrapeer Bloom-filter search routing for the Public Group.
+
+
+
+---
+
+## 9. Immediate Engineering Conventions for Contributors
+
+* **Error Handling & Context:** All network, storage, and swarm methods must accept `context.Context` as their first argument and return wrapped errors (`fmt.Errorf("action: %w", err)`).
+* **Zero CGo Policy:** Keep `CGO_ENABLED=0` compatible across Linux, macOS, and Windows (use `modernc.org/sqlite` and pure-Go crypto/networking libraries) to guarantee single-binary cross-compilation.
+* **Deterministic Serialization:** Whenever computing a cryptographic signature or `event_id` over a Protobuf message, serialize with `proto.MarshalOptions{Deterministic: true}` and zero out the `signature` field before hashing.
+* **Concurrency Discipline:** Use `errgroup.Group` for lifecycle management of daemon subsystems (`libp2p`, `anacrolix/torrent`, `ContractEngine`, `gRPC/HTTP` servers) so `SIGINT`/`SIGTERM` triggers clean SQLite WAL checkpoints and graceful swarm shutdowns.
