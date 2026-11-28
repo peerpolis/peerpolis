@@ -1,0 +1,357 @@
+package control
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/libp2p/go-libp2p"
+	dht "github.com/libp2p/go-libp2p-kad-dht"
+	pubsub "github.com/libp2p/go-libp2p-pubsub"
+	libp2pcrypto "github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/libp2p/go-libp2p/core/network"
+	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/protocol"
+	"github.com/libp2p/go-libp2p/p2p/discovery/mdns"
+	"github.com/libp2p/go-libp2p/p2p/discovery/routing"
+	"github.com/libp2p/go-libp2p/p2p/muxer/yamux"
+	"github.com/libp2p/go-libp2p/p2p/security/noise"
+	libp2pquic "github.com/libp2p/go-libp2p/p2p/transport/quic"
+	"github.com/libp2p/go-libp2p/p2p/transport/tcp"
+	ma "github.com/multiformats/go-multiaddr"
+	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
+	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
+)
+
+const (
+	// SyncProtocolID is the canonical libp2p stream protocol for Merkle-DAG GroupEvent sync.
+	SyncProtocolID protocol.ID = "/peerpolis/sync/1.0.0"
+	// MDNSServiceTag identifies PeerPolis nodes on the local network (LAN / Tier 0).
+	MDNSServiceTag = "peerpolis-mdns"
+	// DHTProtocolPrefix namespaces PeerPolis Kademlia DHT traffic.
+	DHTProtocolPrefix protocol.ID = "/peerpolis"
+)
+
+// HostConfig configures the Control Plane go-libp2p host.
+type HostConfig struct {
+	ListenAddrs    []string
+	EnableMDNS     bool
+	EnableDHT      bool
+	DHTMode        dht.ModeOpt
+	EnableNAT      bool
+	BootstrapPeers []string
+	Logger         *slog.Logger
+}
+
+// Host encapsulates the single go-libp2p host, Kademlia DHT, mDNS, and GossipSub instance per daemon.
+type Host struct {
+	identity    *ppcrypto.Identity
+	raw         host.Host
+	kadDHT      *dht.IpfsDHT
+	routingDisc *routing.RoutingDiscovery
+	pubsub      *pubsub.PubSub
+	mdnsSvc     mdns.Service
+	logger      *slog.Logger
+
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	mu              sync.RWMutex
+	onPeerConnected func(peer.ID)
+	closed          bool
+}
+
+// NewHost initializes a pure-Go (CGO_ENABLED=0) libp2p host with QUIC + TCP/Noise transports,
+// optional NAT traversal, mDNS LAN discovery, Kademlia DHT, and GossipSub.
+func NewHost(ctx context.Context, id *ppcrypto.Identity, cfg HostConfig) (*Host, error) {
+	if id == nil {
+		return nil, errors.New("new host: nil identity")
+	}
+
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	privKey, err := libp2pcrypto.UnmarshalEd25519PrivateKey(id.NodePrivateKey())
+	if err != nil {
+		return nil, fmt.Errorf("new host: convert ed25519 node key: %w", err)
+	}
+
+	listenAddrs := cfg.ListenAddrs
+	if len(listenAddrs) == 0 {
+		listenAddrs = []string{
+			"/ip4/0.0.0.0/udp/0/quic-v1",
+			"/ip4/0.0.0.0/tcp/0",
+		}
+	}
+
+	opts := []libp2p.Option{
+		libp2p.Identity(privKey),
+		libp2p.ListenAddrStrings(listenAddrs...),
+		libp2p.Transport(libp2pquic.NewTransport),
+		libp2p.Transport(tcp.NewTCPTransport),
+		libp2p.Security(noise.ID, noise.New),
+		libp2p.Muxer(yamux.ID, yamux.DefaultTransport),
+	}
+	if cfg.EnableNAT {
+		opts = append(opts,
+			libp2p.EnableNATService(),
+			libp2p.EnableHolePunching(),
+			libp2p.EnableRelay(),
+		)
+	}
+
+	rawHost, err := libp2p.New(opts...)
+	if err != nil {
+		return nil, fmt.Errorf("new host: create libp2p host: %w", err)
+	}
+
+	hostCtx, cancel := context.WithCancel(context.Background())
+
+	ps, err := pubsub.NewGossipSub(hostCtx, rawHost, pubsub.WithFloodPublish(true))
+	if err != nil {
+		cancel()
+		_ = rawHost.Close()
+		return nil, fmt.Errorf("new host: init gossipsub: %w", err)
+	}
+
+	h := &Host{
+		identity: id,
+		raw:      rawHost,
+		pubsub:   ps,
+		logger:   logger,
+		ctx:      hostCtx,
+		cancel:   cancel,
+	}
+
+	rawHost.Network().Notify(&network.NotifyBundle{
+		ConnectedF: func(_ network.Network, conn network.Conn) {
+			remote := conn.RemotePeer()
+			if remote == rawHost.ID() {
+				return
+			}
+			h.mu.RLock()
+			cb := h.onPeerConnected
+			closed := h.closed
+			h.mu.RUnlock()
+			if cb != nil && !closed {
+				go cb(remote)
+			}
+		},
+	})
+
+	if cfg.EnableDHT {
+		mode := cfg.DHTMode
+		if mode == 0 {
+			mode = dht.ModeAuto
+		}
+		var bootstrapInfos []peer.AddrInfo
+		for _, addrStr := range cfg.BootstrapPeers {
+			ai, perr := ParsePeerAddrInfo(addrStr)
+			if perr != nil {
+				logger.Warn("ignoring invalid DHT bootstrap multiaddr", "addr", addrStr, "err", perr)
+				continue
+			}
+			bootstrapInfos = append(bootstrapInfos, *ai)
+		}
+
+		dhtOpts := []dht.Option{
+			dht.ProtocolPrefix(DHTProtocolPrefix),
+			dht.Mode(mode),
+		}
+		if len(bootstrapInfos) > 0 {
+			dhtOpts = append(dhtOpts, dht.BootstrapPeers(bootstrapInfos...))
+		}
+
+		kad, err := dht.New(rawHost, dhtOpts...)
+		if err != nil {
+			cancel()
+			_ = rawHost.Close()
+			return nil, fmt.Errorf("new host: init kademlia dht: %w", err)
+		}
+		if err := kad.Bootstrap(ctx); err != nil {
+			logger.Warn("kademlia dht bootstrap returned error", "err", err)
+		}
+		h.kadDHT = kad
+		h.routingDisc = routing.NewRoutingDiscovery(kad)
+	}
+
+	if cfg.EnableMDNS {
+		svc := mdns.NewMdnsService(rawHost, MDNSServiceTag, &mdnsNotifee{host: h})
+		if err := svc.Start(); err != nil {
+			logger.Warn("failed to start mDNS discovery; continuing without LAN mDNS", "err", err)
+		} else {
+			h.mdnsSvc = svc
+		}
+	}
+
+	return h, nil
+}
+
+type mdnsNotifee struct {
+	host *Host
+}
+
+func (n *mdnsNotifee) HandlePeerFound(pi peer.AddrInfo) {
+	if pi.ID == n.host.raw.ID() {
+		return
+	}
+	go func() {
+		dialCtx, cancel := context.WithTimeout(n.host.ctx, 5*time.Second)
+		defer cancel()
+		if err := n.host.raw.Connect(dialCtx, pi); err != nil {
+			n.host.logger.Debug("mdns peer connect failed", "peer_id", pi.ID.String(), "err", err)
+		}
+	}()
+}
+
+// Raw returns the underlying libp2p host.Host.
+func (h *Host) Raw() host.Host {
+	return h.raw
+}
+
+// PubSub returns the host's GossipSub router.
+func (h *Host) PubSub() *pubsub.PubSub {
+	return h.pubsub
+}
+
+// Identity returns the local cryptographic Identity backing this host.
+func (h *Host) Identity() *ppcrypto.Identity {
+	return h.identity
+}
+
+// PeerID returns the libp2p PeerID derived from NodeKey.
+func (h *Host) PeerID() peer.ID {
+	return h.raw.ID()
+}
+
+// FullAddrs returns all listen multiaddrs suffixed with /p2p/<PeerID>.
+func (h *Host) FullAddrs() []string {
+	addrs := h.raw.Addrs()
+	out := make([]string, 0, len(addrs))
+	p2pSuffix := "/p2p/" + h.raw.ID().String()
+	for _, a := range addrs {
+		out = append(out, a.String()+p2pSuffix)
+	}
+	return out
+}
+
+// SetOnPeerConnected registers a callback invoked asynchronously whenever a remote peer connects.
+func (h *Host) SetOnPeerConnected(fn func(peer.ID)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.onPeerConnected = fn
+}
+
+// ConnectMultiaddr parses a full /p2p/<PeerID> multiaddr and dials the peer.
+func (h *Host) ConnectMultiaddr(ctx context.Context, addrStr string) (peer.ID, error) {
+	ai, err := ParsePeerAddrInfo(addrStr)
+	if err != nil {
+		return "", err
+	}
+	if ai.ID == h.raw.ID() {
+		return ai.ID, nil
+	}
+	if err := h.raw.Connect(ctx, *ai); err != nil {
+		return "", fmt.Errorf("connect peer %s: %w", ai.ID.String(), err)
+	}
+	return ai.ID, nil
+}
+
+// AdvertiseRendezvous announces this node on the Kademlia DHT under the rotating RendezvousKey hex string.
+func (h *Host) AdvertiseRendezvous(ctx context.Context, rendezvousHex string) error {
+	if h.routingDisc == nil {
+		return nil
+	}
+	if _, err := h.routingDisc.Advertise(ctx, rendezvousHex); err != nil {
+		return fmt.Errorf("dht advertise %s: %w", rendezvousHex, err)
+	}
+	return nil
+}
+
+// FindRendezvousPeers queries the Kademlia DHT for peers advertising rendezvousHex.
+func (h *Host) FindRendezvousPeers(ctx context.Context, rendezvousHex string) ([]peer.AddrInfo, error) {
+	if h.routingDisc == nil {
+		return nil, nil
+	}
+	ch, err := h.routingDisc.FindPeers(ctx, rendezvousHex)
+	if err != nil {
+		return nil, fmt.Errorf("dht find peers %s: %w", rendezvousHex, err)
+	}
+	var out []peer.AddrInfo
+	for pi := range ch {
+		if pi.ID == "" || pi.ID == h.raw.ID() {
+			continue
+		}
+		out = append(out, pi)
+	}
+	return out, nil
+}
+
+// Close shuts down mDNS, DHT, and the libp2p host cleanly.
+func (h *Host) Close() error {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return nil
+	}
+	h.closed = true
+	h.onPeerConnected = nil
+	h.mu.Unlock()
+
+	h.cancel()
+
+	var errs []error
+	if h.mdnsSvc != nil {
+		if err := h.mdnsSvc.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close mdns: %w", err))
+		}
+	}
+	if h.kadDHT != nil {
+		if err := h.kadDHT.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close dht: %w", err))
+		}
+	}
+	if err := h.raw.Close(); err != nil {
+		errs = append(errs, fmt.Errorf("close libp2p host: %w", err))
+	}
+	return errors.Join(errs...)
+}
+
+// ParsePeerAddrInfo parses a multiaddr string containing a /p2p/<PeerID> component.
+func ParsePeerAddrInfo(addrStr string) (*peer.AddrInfo, error) {
+	maddr, err := ma.NewMultiaddr(addrStr)
+	if err != nil {
+		return nil, fmt.Errorf("parse multiaddr %q: %w", addrStr, err)
+	}
+	ai, err := peer.AddrInfoFromP2pAddr(maddr)
+	if err != nil {
+		return nil, fmt.Errorf("extract peer info from %q: %w", addrStr, err)
+	}
+	return ai, nil
+}
+
+// VerifyDeviceCertMatchesPeer verifies that cert is valid at now and that its NodePubKey
+// corresponds cryptographically to remotePeer.
+func VerifyDeviceCertMatchesPeer(cert *pbv1.DeviceCertificate, remotePeer peer.ID, now time.Time) error {
+	if err := ppcrypto.VerifyDeviceCertificate(cert, now); err != nil {
+		return fmt.Errorf("verify peer cert: %w", err)
+	}
+	pub, err := libp2pcrypto.UnmarshalEd25519PublicKey(cert.NodePubKey)
+	if err != nil {
+		return fmt.Errorf("verify peer cert: unmarshal node_pub_key: %w", err)
+	}
+	derivedID, err := peer.IDFromPublicKey(pub)
+	if err != nil {
+		return fmt.Errorf("verify peer cert: derive peer id: %w", err)
+	}
+	if derivedID != remotePeer {
+		return fmt.Errorf("verify peer cert: node_pub_key peer id %s does not match remote peer %s", derivedID, remotePeer)
+	}
+	return nil
+}

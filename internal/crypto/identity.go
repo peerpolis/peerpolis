@@ -3,6 +3,7 @@ package crypto
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -220,6 +221,80 @@ func (id *Identity) UserPublicKey() ed25519.PublicKey {
 func (id *Identity) NodePublicKey() ed25519.PublicKey {
 	pub := id.nodePriv.Public().(ed25519.PublicKey)
 	return append(ed25519.PublicKey(nil), pub...)
+}
+
+// NodePrivateKey returns a copy of the device's Ed25519 NodePrivKey for libp2p host identity wiring.
+func (id *Identity) NodePrivateKey() ed25519.PrivateKey {
+	return append(ed25519.PrivateKey(nil), id.nodePriv...)
+}
+
+// SignGroupEvent populates ev.AuthorUserKey, ev.EventId, and ev.Signature using the master UserKey.
+func (id *Identity) SignGroupEvent(ev *pbv1.GroupEvent) error {
+	return SignGroupEvent(id.userPriv, ev)
+}
+
+// SignGroupContract signs c deterministically using the master UserKey.
+func (id *Identity) SignGroupContract(c *pbv1.GroupContract) error {
+	return SignGroupContract(id.userPriv, c)
+}
+
+// DeriveDeviceIdentity mints a new device NodeKey and signed DeviceCertificate under the same UserKey.
+// Two devices created from the same UserKey automatically authenticate into Tier 0 (Self-Group).
+func (id *Identity) DeriveDeviceIdentity(deviceName string, now time.Time, ttl time.Duration) (*Identity, error) {
+	if deviceName == "" {
+		return nil, errors.New("derive device identity: device name must not be empty")
+	}
+	nodePub, nodePriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("derive device identity: generate node key: %w", err)
+	}
+	issuedAt := now.UTC().Unix()
+	var expiresAt int64
+	if ttl > 0 {
+		expiresAt = now.UTC().Add(ttl).Unix()
+	}
+	cert, err := NewDeviceCertificate(id.userPriv, nodePub, deviceName, issuedAt, expiresAt)
+	if err != nil {
+		return nil, fmt.Errorf("derive device identity: %w", err)
+	}
+	return newIdentityFromKeys(id.userPriv, nodePriv, cert)
+}
+
+// DeriveSelfGroupID deterministically computes the Tier 0 (Self-Group) GroupID for userPubKey.
+func DeriveSelfGroupID(userPubKey ed25519.PublicKey) (string, error) {
+	if len(userPubKey) != ed25519.PublicKeySize {
+		return "", fmt.Errorf("derive self group id: invalid ed25519 public key length %d", len(userPubKey))
+	}
+	const domain = "peerpolis:self-group:v1:"
+	buf := make([]byte, 0, len(domain)+len(userPubKey))
+	buf = append(buf, domain...)
+	buf = append(buf, userPubKey...)
+	return hex.EncodeToString(MultihashSHA256(buf)), nil
+}
+
+// SelfGroupID returns the deterministic Tier 0 GroupID for this identity.
+func (id *Identity) SelfGroupID() (string, error) {
+	return DeriveSelfGroupID(id.UserPublicKey())
+}
+
+// DeriveSelfGroupSecret deterministically derives the 32-byte Tier 0 GroupSecret from the UserKey seed.
+// Only devices holding the user's private UserKey can compute this secret.
+func (id *Identity) DeriveSelfGroupSecret() ([]byte, error) {
+	if len(id.userPriv) != ed25519.PrivateKeySize {
+		return nil, errors.New("derive self group secret: invalid user private key")
+	}
+	mac := hmac.New(sha256.New, id.userPriv.Seed())
+	_, _ = mac.Write([]byte("peerpolis:self-group-secret:v1"))
+	return mac.Sum(nil), nil
+}
+
+// GenerateGroupID derives a fresh GroupID from a newly generated Ed25519 public key per SPEC.md Section 2.2.
+func GenerateGroupID() (string, error) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", fmt.Errorf("generate group id: %w", err)
+	}
+	return hex.EncodeToString(MultihashSHA256(pub)), nil
 }
 
 // DeviceCertificate returns a defensive clone of the signed DeviceCertificate.

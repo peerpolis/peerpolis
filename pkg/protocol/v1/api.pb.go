@@ -150,6 +150,7 @@ type GetIdentityResponse struct {
 	UserId            string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	NodePeerId        string                 `protobuf:"bytes,2,opt,name=node_peer_id,json=nodePeerId,proto3" json:"node_peer_id,omitempty"`
 	DeviceCertificate *DeviceCertificate     `protobuf:"bytes,3,opt,name=device_certificate,json=deviceCertificate,proto3" json:"device_certificate,omitempty"`
+	ListenAddrs       []string               `protobuf:"bytes,4,rep,name=listen_addrs,json=listenAddrs,proto3" json:"listen_addrs,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -205,6 +206,889 @@ func (x *GetIdentityResponse) GetDeviceCertificate() *DeviceCertificate {
 	return nil
 }
 
+func (x *GetIdentityResponse) GetListenAddrs() []string {
+	if x != nil {
+		return x.ListenAddrs
+	}
+	return nil
+}
+
+type GroupInvite struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Version           uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	GroupId           string                 `protobuf:"bytes,2,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	GroupName         string                 `protobuf:"bytes,3,opt,name=group_name,json=groupName,proto3" json:"group_name,omitempty"`
+	Tier              GroupTier              `protobuf:"varint,4,opt,name=tier,proto3,enum=peerpolis.v1.GroupTier" json:"tier,omitempty"`
+	KeyEpoch          uint64                 `protobuf:"varint,5,opt,name=key_epoch,json=keyEpoch,proto3" json:"key_epoch,omitempty"`
+	GroupSecret       []byte                 `protobuf:"bytes,6,opt,name=group_secret,json=groupSecret,proto3" json:"group_secret,omitempty"`
+	BootstrapAddrs    []string               `protobuf:"bytes,7,rep,name=bootstrap_addrs,json=bootstrapAddrs,proto3" json:"bootstrap_addrs,omitempty"`
+	InviterUserPubKey []byte                 `protobuf:"bytes,8,opt,name=inviter_user_pub_key,json=inviterUserPubKey,proto3" json:"inviter_user_pub_key,omitempty"`
+	IssuedAt          int64                  `protobuf:"varint,9,opt,name=issued_at,json=issuedAt,proto3" json:"issued_at,omitempty"`
+	ExpiresAt         int64                  `protobuf:"varint,10,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	InviterSignature  []byte                 `protobuf:"bytes,11,opt,name=inviter_signature,json=inviterSignature,proto3" json:"inviter_signature,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *GroupInvite) Reset() {
+	*x = GroupInvite{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GroupInvite) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GroupInvite) ProtoMessage() {}
+
+func (x *GroupInvite) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GroupInvite.ProtoReflect.Descriptor instead.
+func (*GroupInvite) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *GroupInvite) GetVersion() uint32 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *GroupInvite) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *GroupInvite) GetGroupName() string {
+	if x != nil {
+		return x.GroupName
+	}
+	return ""
+}
+
+func (x *GroupInvite) GetTier() GroupTier {
+	if x != nil {
+		return x.Tier
+	}
+	return GroupTier_GROUP_TIER_UNSPECIFIED
+}
+
+func (x *GroupInvite) GetKeyEpoch() uint64 {
+	if x != nil {
+		return x.KeyEpoch
+	}
+	return 0
+}
+
+func (x *GroupInvite) GetGroupSecret() []byte {
+	if x != nil {
+		return x.GroupSecret
+	}
+	return nil
+}
+
+func (x *GroupInvite) GetBootstrapAddrs() []string {
+	if x != nil {
+		return x.BootstrapAddrs
+	}
+	return nil
+}
+
+func (x *GroupInvite) GetInviterUserPubKey() []byte {
+	if x != nil {
+		return x.InviterUserPubKey
+	}
+	return nil
+}
+
+func (x *GroupInvite) GetIssuedAt() int64 {
+	if x != nil {
+		return x.IssuedAt
+	}
+	return 0
+}
+
+func (x *GroupInvite) GetExpiresAt() int64 {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return 0
+}
+
+func (x *GroupInvite) GetInviterSignature() []byte {
+	if x != nil {
+		return x.InviterSignature
+	}
+	return nil
+}
+
+type GroupSummary struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	GroupId           string                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	Name              string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Tier              GroupTier              `protobuf:"varint,3,opt,name=tier,proto3,enum=peerpolis.v1.GroupTier" json:"tier,omitempty"`
+	KeyEpoch          uint64                 `protobuf:"varint,4,opt,name=key_epoch,json=keyEpoch,proto3" json:"key_epoch,omitempty"`
+	LocalPoolCapBytes uint64                 `protobuf:"varint,5,opt,name=local_pool_cap_bytes,json=localPoolCapBytes,proto3" json:"local_pool_cap_bytes,omitempty"`
+	MemberCount       uint32                 `protobuf:"varint,6,opt,name=member_count,json=memberCount,proto3" json:"member_count,omitempty"`
+	EventCount        uint32                 `protobuf:"varint,7,opt,name=event_count,json=eventCount,proto3" json:"event_count,omitempty"`
+	ActivePeerCount   uint32                 `protobuf:"varint,8,opt,name=active_peer_count,json=activePeerCount,proto3" json:"active_peer_count,omitempty"`
+	CreatedAt         int64                  `protobuf:"varint,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *GroupSummary) Reset() {
+	*x = GroupSummary{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GroupSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GroupSummary) ProtoMessage() {}
+
+func (x *GroupSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GroupSummary.ProtoReflect.Descriptor instead.
+func (*GroupSummary) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *GroupSummary) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *GroupSummary) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *GroupSummary) GetTier() GroupTier {
+	if x != nil {
+		return x.Tier
+	}
+	return GroupTier_GROUP_TIER_UNSPECIFIED
+}
+
+func (x *GroupSummary) GetKeyEpoch() uint64 {
+	if x != nil {
+		return x.KeyEpoch
+	}
+	return 0
+}
+
+func (x *GroupSummary) GetLocalPoolCapBytes() uint64 {
+	if x != nil {
+		return x.LocalPoolCapBytes
+	}
+	return 0
+}
+
+func (x *GroupSummary) GetMemberCount() uint32 {
+	if x != nil {
+		return x.MemberCount
+	}
+	return 0
+}
+
+func (x *GroupSummary) GetEventCount() uint32 {
+	if x != nil {
+		return x.EventCount
+	}
+	return 0
+}
+
+func (x *GroupSummary) GetActivePeerCount() uint32 {
+	if x != nil {
+		return x.ActivePeerCount
+	}
+	return 0
+}
+
+func (x *GroupSummary) GetCreatedAt() int64 {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return 0
+}
+
+type GroupEventRecord struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Event         *GroupEvent            `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
+	AuthorUserId  string                 `protobuf:"bytes,2,opt,name=author_user_id,json=authorUserId,proto3" json:"author_user_id,omitempty"`
+	IsHead        bool                   `protobuf:"varint,3,opt,name=is_head,json=isHead,proto3" json:"is_head,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GroupEventRecord) Reset() {
+	*x = GroupEventRecord{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GroupEventRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GroupEventRecord) ProtoMessage() {}
+
+func (x *GroupEventRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GroupEventRecord.ProtoReflect.Descriptor instead.
+func (*GroupEventRecord) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *GroupEventRecord) GetEvent() *GroupEvent {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *GroupEventRecord) GetAuthorUserId() string {
+	if x != nil {
+		return x.AuthorUserId
+	}
+	return ""
+}
+
+func (x *GroupEventRecord) GetIsHead() bool {
+	if x != nil {
+		return x.IsHead
+	}
+	return false
+}
+
+type CreateGroupRequest struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Name              string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Tier              GroupTier              `protobuf:"varint,2,opt,name=tier,proto3,enum=peerpolis.v1.GroupTier" json:"tier,omitempty"`
+	LocalPoolCapBytes uint64                 `protobuf:"varint,3,opt,name=local_pool_cap_bytes,json=localPoolCapBytes,proto3" json:"local_pool_cap_bytes,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *CreateGroupRequest) Reset() {
+	*x = CreateGroupRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateGroupRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateGroupRequest) ProtoMessage() {}
+
+func (x *CreateGroupRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateGroupRequest.ProtoReflect.Descriptor instead.
+func (*CreateGroupRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *CreateGroupRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CreateGroupRequest) GetTier() GroupTier {
+	if x != nil {
+		return x.Tier
+	}
+	return GroupTier_GROUP_TIER_UNSPECIFIED
+}
+
+func (x *CreateGroupRequest) GetLocalPoolCapBytes() uint64 {
+	if x != nil {
+		return x.LocalPoolCapBytes
+	}
+	return 0
+}
+
+type CreateGroupResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Group         *GroupSummary          `protobuf:"bytes,1,opt,name=group,proto3" json:"group,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateGroupResponse) Reset() {
+	*x = CreateGroupResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateGroupResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateGroupResponse) ProtoMessage() {}
+
+func (x *CreateGroupResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateGroupResponse.ProtoReflect.Descriptor instead.
+func (*CreateGroupResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *CreateGroupResponse) GetGroup() *GroupSummary {
+	if x != nil {
+		return x.Group
+	}
+	return nil
+}
+
+type CreateInviteRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	GroupId       string                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	TtlSeconds    int64                  `protobuf:"varint,2,opt,name=ttl_seconds,json=ttlSeconds,proto3" json:"ttl_seconds,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateInviteRequest) Reset() {
+	*x = CreateInviteRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateInviteRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateInviteRequest) ProtoMessage() {}
+
+func (x *CreateInviteRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateInviteRequest.ProtoReflect.Descriptor instead.
+func (*CreateInviteRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *CreateInviteRequest) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *CreateInviteRequest) GetTtlSeconds() int64 {
+	if x != nil {
+		return x.TtlSeconds
+	}
+	return 0
+}
+
+type CreateInviteResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	InviteToken   string                 `protobuf:"bytes,1,opt,name=invite_token,json=inviteToken,proto3" json:"invite_token,omitempty"`
+	ExpiresAt     int64                  `protobuf:"varint,2,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateInviteResponse) Reset() {
+	*x = CreateInviteResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateInviteResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateInviteResponse) ProtoMessage() {}
+
+func (x *CreateInviteResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateInviteResponse.ProtoReflect.Descriptor instead.
+func (*CreateInviteResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *CreateInviteResponse) GetInviteToken() string {
+	if x != nil {
+		return x.InviteToken
+	}
+	return ""
+}
+
+func (x *CreateInviteResponse) GetExpiresAt() int64 {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return 0
+}
+
+type JoinGroupRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	InviteToken   string                 `protobuf:"bytes,1,opt,name=invite_token,json=inviteToken,proto3" json:"invite_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JoinGroupRequest) Reset() {
+	*x = JoinGroupRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JoinGroupRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JoinGroupRequest) ProtoMessage() {}
+
+func (x *JoinGroupRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JoinGroupRequest.ProtoReflect.Descriptor instead.
+func (*JoinGroupRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *JoinGroupRequest) GetInviteToken() string {
+	if x != nil {
+		return x.InviteToken
+	}
+	return ""
+}
+
+type JoinGroupResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Group         *GroupSummary          `protobuf:"bytes,1,opt,name=group,proto3" json:"group,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JoinGroupResponse) Reset() {
+	*x = JoinGroupResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JoinGroupResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JoinGroupResponse) ProtoMessage() {}
+
+func (x *JoinGroupResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JoinGroupResponse.ProtoReflect.Descriptor instead.
+func (*JoinGroupResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *JoinGroupResponse) GetGroup() *GroupSummary {
+	if x != nil {
+		return x.Group
+	}
+	return nil
+}
+
+type ListGroupsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListGroupsRequest) Reset() {
+	*x = ListGroupsRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListGroupsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListGroupsRequest) ProtoMessage() {}
+
+func (x *ListGroupsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListGroupsRequest.ProtoReflect.Descriptor instead.
+func (*ListGroupsRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{13}
+}
+
+type ListGroupsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Groups        []*GroupSummary        `protobuf:"bytes,1,rep,name=groups,proto3" json:"groups,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListGroupsResponse) Reset() {
+	*x = ListGroupsResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListGroupsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListGroupsResponse) ProtoMessage() {}
+
+func (x *ListGroupsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListGroupsResponse.ProtoReflect.Descriptor instead.
+func (*ListGroupsResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ListGroupsResponse) GetGroups() []*GroupSummary {
+	if x != nil {
+		return x.Groups
+	}
+	return nil
+}
+
+type ListGroupEventsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	GroupId       string                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	HeadsOnly     bool                   `protobuf:"varint,2,opt,name=heads_only,json=headsOnly,proto3" json:"heads_only,omitempty"`
+	Limit         uint32                 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListGroupEventsRequest) Reset() {
+	*x = ListGroupEventsRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListGroupEventsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListGroupEventsRequest) ProtoMessage() {}
+
+func (x *ListGroupEventsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListGroupEventsRequest.ProtoReflect.Descriptor instead.
+func (*ListGroupEventsRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *ListGroupEventsRequest) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *ListGroupEventsRequest) GetHeadsOnly() bool {
+	if x != nil {
+		return x.HeadsOnly
+	}
+	return false
+}
+
+func (x *ListGroupEventsRequest) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type ListGroupEventsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Events        []*GroupEventRecord    `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListGroupEventsResponse) Reset() {
+	*x = ListGroupEventsResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListGroupEventsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListGroupEventsResponse) ProtoMessage() {}
+
+func (x *ListGroupEventsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListGroupEventsResponse.ProtoReflect.Descriptor instead.
+func (*ListGroupEventsResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ListGroupEventsResponse) GetEvents() []*GroupEventRecord {
+	if x != nil {
+		return x.Events
+	}
+	return nil
+}
+
+type PublishGroupEventRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	GroupId       string                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	EventType     string                 `protobuf:"bytes,2,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
+	Payload       []byte                 `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PublishGroupEventRequest) Reset() {
+	*x = PublishGroupEventRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PublishGroupEventRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PublishGroupEventRequest) ProtoMessage() {}
+
+func (x *PublishGroupEventRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PublishGroupEventRequest.ProtoReflect.Descriptor instead.
+func (*PublishGroupEventRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *PublishGroupEventRequest) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *PublishGroupEventRequest) GetEventType() string {
+	if x != nil {
+		return x.EventType
+	}
+	return ""
+}
+
+func (x *PublishGroupEventRequest) GetPayload() []byte {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
+type PublishGroupEventResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Event         *GroupEvent            `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PublishGroupEventResponse) Reset() {
+	*x = PublishGroupEventResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PublishGroupEventResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PublishGroupEventResponse) ProtoMessage() {}
+
+func (x *PublishGroupEventResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PublishGroupEventResponse.ProtoReflect.Descriptor instead.
+func (*PublishGroupEventResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *PublishGroupEventResponse) GetEvent() *GroupEvent {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
 var File_peerpolis_v1_api_proto protoreflect.FileDescriptor
 
 const file_peerpolis_v1_api_proto_rawDesc = "" +
@@ -214,15 +1098,89 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\fPingResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12%\n" +
 	"\x0euptime_seconds\x18\x02 \x01(\x03R\ruptimeSeconds\"\x14\n" +
-	"\x12GetIdentityRequest\"\xa0\x01\n" +
+	"\x12GetIdentityRequest\"\xc3\x01\n" +
 	"\x13GetIdentityResponse\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12 \n" +
 	"\fnode_peer_id\x18\x02 \x01(\tR\n" +
 	"nodePeerId\x12N\n" +
-	"\x12device_certificate\x18\x03 \x01(\v2\x1f.peerpolis.v1.DeviceCertificateR\x11deviceCertificate2\xa2\x01\n" +
+	"\x12device_certificate\x18\x03 \x01(\v2\x1f.peerpolis.v1.DeviceCertificateR\x11deviceCertificate\x12!\n" +
+	"\flisten_addrs\x18\x04 \x03(\tR\vlistenAddrs\"\x91\x03\n" +
+	"\vGroupInvite\x12\x18\n" +
+	"\aversion\x18\x01 \x01(\rR\aversion\x12\x19\n" +
+	"\bgroup_id\x18\x02 \x01(\tR\agroupId\x12\x1d\n" +
+	"\n" +
+	"group_name\x18\x03 \x01(\tR\tgroupName\x12+\n" +
+	"\x04tier\x18\x04 \x01(\x0e2\x17.peerpolis.v1.GroupTierR\x04tier\x12\x1b\n" +
+	"\tkey_epoch\x18\x05 \x01(\x04R\bkeyEpoch\x12!\n" +
+	"\fgroup_secret\x18\x06 \x01(\fR\vgroupSecret\x12'\n" +
+	"\x0fbootstrap_addrs\x18\a \x03(\tR\x0ebootstrapAddrs\x12/\n" +
+	"\x14inviter_user_pub_key\x18\b \x01(\fR\x11inviterUserPubKey\x12\x1b\n" +
+	"\tissued_at\x18\t \x01(\x03R\bissuedAt\x12\x1d\n" +
+	"\n" +
+	"expires_at\x18\n" +
+	" \x01(\x03R\texpiresAt\x12+\n" +
+	"\x11inviter_signature\x18\v \x01(\fR\x10inviterSignature\"\xc7\x02\n" +
+	"\fGroupSummary\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\tR\agroupId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12+\n" +
+	"\x04tier\x18\x03 \x01(\x0e2\x17.peerpolis.v1.GroupTierR\x04tier\x12\x1b\n" +
+	"\tkey_epoch\x18\x04 \x01(\x04R\bkeyEpoch\x12/\n" +
+	"\x14local_pool_cap_bytes\x18\x05 \x01(\x04R\x11localPoolCapBytes\x12!\n" +
+	"\fmember_count\x18\x06 \x01(\rR\vmemberCount\x12\x1f\n" +
+	"\vevent_count\x18\a \x01(\rR\n" +
+	"eventCount\x12*\n" +
+	"\x11active_peer_count\x18\b \x01(\rR\x0factivePeerCount\x12\x1d\n" +
+	"\n" +
+	"created_at\x18\t \x01(\x03R\tcreatedAt\"\x81\x01\n" +
+	"\x10GroupEventRecord\x12.\n" +
+	"\x05event\x18\x01 \x01(\v2\x18.peerpolis.v1.GroupEventR\x05event\x12$\n" +
+	"\x0eauthor_user_id\x18\x02 \x01(\tR\fauthorUserId\x12\x17\n" +
+	"\ais_head\x18\x03 \x01(\bR\x06isHead\"\x86\x01\n" +
+	"\x12CreateGroupRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12+\n" +
+	"\x04tier\x18\x02 \x01(\x0e2\x17.peerpolis.v1.GroupTierR\x04tier\x12/\n" +
+	"\x14local_pool_cap_bytes\x18\x03 \x01(\x04R\x11localPoolCapBytes\"G\n" +
+	"\x13CreateGroupResponse\x120\n" +
+	"\x05group\x18\x01 \x01(\v2\x1a.peerpolis.v1.GroupSummaryR\x05group\"Q\n" +
+	"\x13CreateInviteRequest\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\tR\agroupId\x12\x1f\n" +
+	"\vttl_seconds\x18\x02 \x01(\x03R\n" +
+	"ttlSeconds\"X\n" +
+	"\x14CreateInviteResponse\x12!\n" +
+	"\finvite_token\x18\x01 \x01(\tR\vinviteToken\x12\x1d\n" +
+	"\n" +
+	"expires_at\x18\x02 \x01(\x03R\texpiresAt\"5\n" +
+	"\x10JoinGroupRequest\x12!\n" +
+	"\finvite_token\x18\x01 \x01(\tR\vinviteToken\"E\n" +
+	"\x11JoinGroupResponse\x120\n" +
+	"\x05group\x18\x01 \x01(\v2\x1a.peerpolis.v1.GroupSummaryR\x05group\"\x13\n" +
+	"\x11ListGroupsRequest\"H\n" +
+	"\x12ListGroupsResponse\x122\n" +
+	"\x06groups\x18\x01 \x03(\v2\x1a.peerpolis.v1.GroupSummaryR\x06groups\"h\n" +
+	"\x16ListGroupEventsRequest\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\tR\agroupId\x12\x1d\n" +
+	"\n" +
+	"heads_only\x18\x02 \x01(\bR\theadsOnly\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\rR\x05limit\"Q\n" +
+	"\x17ListGroupEventsResponse\x126\n" +
+	"\x06events\x18\x01 \x03(\v2\x1e.peerpolis.v1.GroupEventRecordR\x06events\"n\n" +
+	"\x18PublishGroupEventRequest\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\tR\agroupId\x12\x1d\n" +
+	"\n" +
+	"event_type\x18\x02 \x01(\tR\teventType\x12\x18\n" +
+	"\apayload\x18\x03 \x01(\fR\apayload\"K\n" +
+	"\x19PublishGroupEventResponse\x12.\n" +
+	"\x05event\x18\x01 \x01(\v2\x18.peerpolis.v1.GroupEventR\x05event2\xb2\x05\n" +
 	"\rDaemonService\x12=\n" +
 	"\x04Ping\x12\x19.peerpolis.v1.PingRequest\x1a\x1a.peerpolis.v1.PingResponse\x12R\n" +
-	"\vGetIdentity\x12 .peerpolis.v1.GetIdentityRequest\x1a!.peerpolis.v1.GetIdentityResponseB5Z3github.com/peerpolis/peerpolis/pkg/protocol/v1;pbv1b\x06proto3"
+	"\vGetIdentity\x12 .peerpolis.v1.GetIdentityRequest\x1a!.peerpolis.v1.GetIdentityResponse\x12R\n" +
+	"\vCreateGroup\x12 .peerpolis.v1.CreateGroupRequest\x1a!.peerpolis.v1.CreateGroupResponse\x12U\n" +
+	"\fCreateInvite\x12!.peerpolis.v1.CreateInviteRequest\x1a\".peerpolis.v1.CreateInviteResponse\x12L\n" +
+	"\tJoinGroup\x12\x1e.peerpolis.v1.JoinGroupRequest\x1a\x1f.peerpolis.v1.JoinGroupResponse\x12O\n" +
+	"\n" +
+	"ListGroups\x12\x1f.peerpolis.v1.ListGroupsRequest\x1a .peerpolis.v1.ListGroupsResponse\x12^\n" +
+	"\x0fListGroupEvents\x12$.peerpolis.v1.ListGroupEventsRequest\x1a%.peerpolis.v1.ListGroupEventsResponse\x12d\n" +
+	"\x11PublishGroupEvent\x12&.peerpolis.v1.PublishGroupEventRequest\x1a'.peerpolis.v1.PublishGroupEventResponseB5Z3github.com/peerpolis/peerpolis/pkg/protocol/v1;pbv1b\x06proto3"
 
 var (
 	file_peerpolis_v1_api_proto_rawDescOnce sync.Once
@@ -236,25 +1194,63 @@ func file_peerpolis_v1_api_proto_rawDescGZIP() []byte {
 	return file_peerpolis_v1_api_proto_rawDescData
 }
 
-var file_peerpolis_v1_api_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_peerpolis_v1_api_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_peerpolis_v1_api_proto_goTypes = []any{
-	(*PingRequest)(nil),         // 0: peerpolis.v1.PingRequest
-	(*PingResponse)(nil),        // 1: peerpolis.v1.PingResponse
-	(*GetIdentityRequest)(nil),  // 2: peerpolis.v1.GetIdentityRequest
-	(*GetIdentityResponse)(nil), // 3: peerpolis.v1.GetIdentityResponse
-	(*DeviceCertificate)(nil),   // 4: peerpolis.v1.DeviceCertificate
+	(*PingRequest)(nil),               // 0: peerpolis.v1.PingRequest
+	(*PingResponse)(nil),              // 1: peerpolis.v1.PingResponse
+	(*GetIdentityRequest)(nil),        // 2: peerpolis.v1.GetIdentityRequest
+	(*GetIdentityResponse)(nil),       // 3: peerpolis.v1.GetIdentityResponse
+	(*GroupInvite)(nil),               // 4: peerpolis.v1.GroupInvite
+	(*GroupSummary)(nil),              // 5: peerpolis.v1.GroupSummary
+	(*GroupEventRecord)(nil),          // 6: peerpolis.v1.GroupEventRecord
+	(*CreateGroupRequest)(nil),        // 7: peerpolis.v1.CreateGroupRequest
+	(*CreateGroupResponse)(nil),       // 8: peerpolis.v1.CreateGroupResponse
+	(*CreateInviteRequest)(nil),       // 9: peerpolis.v1.CreateInviteRequest
+	(*CreateInviteResponse)(nil),      // 10: peerpolis.v1.CreateInviteResponse
+	(*JoinGroupRequest)(nil),          // 11: peerpolis.v1.JoinGroupRequest
+	(*JoinGroupResponse)(nil),         // 12: peerpolis.v1.JoinGroupResponse
+	(*ListGroupsRequest)(nil),         // 13: peerpolis.v1.ListGroupsRequest
+	(*ListGroupsResponse)(nil),        // 14: peerpolis.v1.ListGroupsResponse
+	(*ListGroupEventsRequest)(nil),    // 15: peerpolis.v1.ListGroupEventsRequest
+	(*ListGroupEventsResponse)(nil),   // 16: peerpolis.v1.ListGroupEventsResponse
+	(*PublishGroupEventRequest)(nil),  // 17: peerpolis.v1.PublishGroupEventRequest
+	(*PublishGroupEventResponse)(nil), // 18: peerpolis.v1.PublishGroupEventResponse
+	(*DeviceCertificate)(nil),         // 19: peerpolis.v1.DeviceCertificate
+	(GroupTier)(0),                    // 20: peerpolis.v1.GroupTier
+	(*GroupEvent)(nil),                // 21: peerpolis.v1.GroupEvent
 }
 var file_peerpolis_v1_api_proto_depIdxs = []int32{
-	4, // 0: peerpolis.v1.GetIdentityResponse.device_certificate:type_name -> peerpolis.v1.DeviceCertificate
-	0, // 1: peerpolis.v1.DaemonService.Ping:input_type -> peerpolis.v1.PingRequest
-	2, // 2: peerpolis.v1.DaemonService.GetIdentity:input_type -> peerpolis.v1.GetIdentityRequest
-	1, // 3: peerpolis.v1.DaemonService.Ping:output_type -> peerpolis.v1.PingResponse
-	3, // 4: peerpolis.v1.DaemonService.GetIdentity:output_type -> peerpolis.v1.GetIdentityResponse
-	3, // [3:5] is the sub-list for method output_type
-	1, // [1:3] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	19, // 0: peerpolis.v1.GetIdentityResponse.device_certificate:type_name -> peerpolis.v1.DeviceCertificate
+	20, // 1: peerpolis.v1.GroupInvite.tier:type_name -> peerpolis.v1.GroupTier
+	20, // 2: peerpolis.v1.GroupSummary.tier:type_name -> peerpolis.v1.GroupTier
+	21, // 3: peerpolis.v1.GroupEventRecord.event:type_name -> peerpolis.v1.GroupEvent
+	20, // 4: peerpolis.v1.CreateGroupRequest.tier:type_name -> peerpolis.v1.GroupTier
+	5,  // 5: peerpolis.v1.CreateGroupResponse.group:type_name -> peerpolis.v1.GroupSummary
+	5,  // 6: peerpolis.v1.JoinGroupResponse.group:type_name -> peerpolis.v1.GroupSummary
+	5,  // 7: peerpolis.v1.ListGroupsResponse.groups:type_name -> peerpolis.v1.GroupSummary
+	6,  // 8: peerpolis.v1.ListGroupEventsResponse.events:type_name -> peerpolis.v1.GroupEventRecord
+	21, // 9: peerpolis.v1.PublishGroupEventResponse.event:type_name -> peerpolis.v1.GroupEvent
+	0,  // 10: peerpolis.v1.DaemonService.Ping:input_type -> peerpolis.v1.PingRequest
+	2,  // 11: peerpolis.v1.DaemonService.GetIdentity:input_type -> peerpolis.v1.GetIdentityRequest
+	7,  // 12: peerpolis.v1.DaemonService.CreateGroup:input_type -> peerpolis.v1.CreateGroupRequest
+	9,  // 13: peerpolis.v1.DaemonService.CreateInvite:input_type -> peerpolis.v1.CreateInviteRequest
+	11, // 14: peerpolis.v1.DaemonService.JoinGroup:input_type -> peerpolis.v1.JoinGroupRequest
+	13, // 15: peerpolis.v1.DaemonService.ListGroups:input_type -> peerpolis.v1.ListGroupsRequest
+	15, // 16: peerpolis.v1.DaemonService.ListGroupEvents:input_type -> peerpolis.v1.ListGroupEventsRequest
+	17, // 17: peerpolis.v1.DaemonService.PublishGroupEvent:input_type -> peerpolis.v1.PublishGroupEventRequest
+	1,  // 18: peerpolis.v1.DaemonService.Ping:output_type -> peerpolis.v1.PingResponse
+	3,  // 19: peerpolis.v1.DaemonService.GetIdentity:output_type -> peerpolis.v1.GetIdentityResponse
+	8,  // 20: peerpolis.v1.DaemonService.CreateGroup:output_type -> peerpolis.v1.CreateGroupResponse
+	10, // 21: peerpolis.v1.DaemonService.CreateInvite:output_type -> peerpolis.v1.CreateInviteResponse
+	12, // 22: peerpolis.v1.DaemonService.JoinGroup:output_type -> peerpolis.v1.JoinGroupResponse
+	14, // 23: peerpolis.v1.DaemonService.ListGroups:output_type -> peerpolis.v1.ListGroupsResponse
+	16, // 24: peerpolis.v1.DaemonService.ListGroupEvents:output_type -> peerpolis.v1.ListGroupEventsResponse
+	18, // 25: peerpolis.v1.DaemonService.PublishGroupEvent:output_type -> peerpolis.v1.PublishGroupEventResponse
+	18, // [18:26] is the sub-list for method output_type
+	10, // [10:18] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_peerpolis_v1_api_proto_init() }
@@ -269,7 +1265,7 @@ func file_peerpolis_v1_api_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_peerpolis_v1_api_proto_rawDesc), len(file_peerpolis_v1_api_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

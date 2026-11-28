@@ -1,0 +1,901 @@
+package control
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	pubsub "github.com/libp2p/go-libp2p-pubsub"
+	"github.com/libp2p/go-libp2p/core/peer"
+	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
+	"github.com/peerpolis/peerpolis/internal/storage"
+	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
+	"google.golang.org/protobuf/proto"
+)
+
+const (
+	defaultRotationCheckInterval = time.Minute
+	defaultDiscoveryInterval     = 5 * time.Minute
+	selfGroupDefaultName         = "Personal Self-Group"
+)
+
+// GroupManagerConfig tunes GroupManager lifecycle behavior and testability.
+type GroupManagerConfig struct {
+	Clock                 func() time.Time
+	AutoEnsureSelfGroup   bool
+	RotationCheckInterval time.Duration
+	DiscoveryInterval     time.Duration
+	Logger                *slog.Logger
+}
+
+type groupRuntime struct {
+	groupID       string
+	dayBucket     int64
+	rendezvousHex string
+	topicName     string
+	topic         *pubsub.Topic
+	sub           *pubsub.Subscription
+	cancel        context.CancelFunc
+}
+
+// GroupManager manages trust circles (Tier 0 & Tier N), encrypted GossipSub topics,
+// rotating RendezvousKeys, and Merkle-DAG event synchronization.
+type GroupManager struct {
+	host     *Host
+	repo     *storage.Repository
+	identity *ppcrypto.Identity
+	clock    func() time.Time
+	logger   *slog.Logger
+
+	rotationInterval  time.Duration
+	discoveryInterval time.Duration
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	mu           sync.RWMutex
+	runtimes     map[string]*groupRuntime
+	subscribers  map[string][]chan *pbv1.GroupEvent
+	syncInFlight map[string]struct{}
+	closed       bool
+}
+
+// NewGroupManager initializes the Control Plane GroupManager, attaches the /peerpolis/sync/1.0.0
+// handler, restores persisted groups from SQLite, and optionally ensures the Tier 0 Self-Group.
+func NewGroupManager(ctx context.Context, host *Host, repo *storage.Repository, cfg GroupManagerConfig) (*GroupManager, error) {
+	if host == nil || repo == nil {
+		return nil, errors.New("new group manager: host and repository are required")
+	}
+
+	clock := cfg.Clock
+	if clock == nil {
+		clock = time.Now
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	rotInterval := cfg.RotationCheckInterval
+	if rotInterval <= 0 {
+		rotInterval = defaultRotationCheckInterval
+	}
+	discInterval := cfg.DiscoveryInterval
+	if discInterval <= 0 {
+		discInterval = defaultDiscoveryInterval
+	}
+
+	gmCtx, cancel := context.WithCancel(context.Background())
+	gm := &GroupManager{
+		host:              host,
+		repo:              repo,
+		identity:          host.Identity(),
+		clock:             clock,
+		logger:            logger,
+		rotationInterval:  rotInterval,
+		discoveryInterval: discInterval,
+		ctx:               gmCtx,
+		cancel:            cancel,
+		runtimes:          make(map[string]*groupRuntime),
+		subscribers:       make(map[string][]chan *pbv1.GroupEvent),
+		syncInFlight:      make(map[string]struct{}),
+	}
+
+	nowUnix := clock().UTC().Unix()
+	if err := repo.UpsertPeer(ctx, storage.PeerRecord{
+		UserID:      gm.identity.UserID(),
+		UserPubKey:  gm.identity.UserPublicKey(),
+		DisplayName: gm.identity.DeviceCertificate().GetDeviceName(),
+		FirstSeenAt: nowUnix,
+		LastSeenAt:  nowUnix,
+	}); err != nil {
+		cancel()
+		return nil, fmt.Errorf("new group manager: upsert local peer: %w", err)
+	}
+
+	// Register Merkle-DAG sync handler and peer-reconnect sync hook.
+	host.Raw().SetStreamHandler(SyncProtocolID, gm.handleSyncStream)
+	host.SetOnPeerConnected(gm.onPeerConnected)
+
+	// Restore all persisted groups from SQLite and rejoin their GossipSub topics.
+	groups, err := repo.ListGroups(ctx)
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("new group manager: load persisted groups: %w", err)
+	}
+	for i := range groups {
+		g := groups[i]
+		if err := gm.ensureGroupTopic(&g); err != nil {
+			cancel()
+			return nil, fmt.Errorf("new group manager: rejoin group %s: %w", g.GroupID, err)
+		}
+	}
+
+	if cfg.AutoEnsureSelfGroup {
+		if _, err := gm.EnsureSelfGroup(ctx); err != nil {
+			cancel()
+			return nil, fmt.Errorf("new group manager: ensure self group: %w", err)
+		}
+	}
+
+	return gm, nil
+}
+
+// Run executes background topic day-bucket rollover and DHT discovery loops until ctx is canceled.
+func (gm *GroupManager) Run(ctx context.Context) error {
+	rotTicker := time.NewTicker(gm.rotationInterval)
+	defer rotTicker.Stop()
+
+	discTicker := time.NewTicker(gm.discoveryInterval)
+	defer discTicker.Stop()
+
+	// Perform an initial best-effort DHT rendezvous advertise on startup.
+	gm.advertiseAndDiscoverAll(ctx)
+
+	for {
+		select {
+		case <-ctx.Done():
+			return gm.Close()
+		case <-gm.ctx.Done():
+			return nil
+		case <-rotTicker.C:
+			if err := gm.CheckTopicRotation(ctx); err != nil {
+				gm.logger.Warn("topic rotation check failed", "err", err)
+			}
+		case <-discTicker.C:
+			gm.advertiseAndDiscoverAll(ctx)
+		}
+	}
+}
+
+// EnsureSelfGroup deterministically creates or loads the local user's Tier 0 (GROUP_TIER_SELF) group.
+func (gm *GroupManager) EnsureSelfGroup(ctx context.Context) (string, error) {
+	groupID, err := gm.identity.SelfGroupID()
+	if err != nil {
+		return "", fmt.Errorf("ensure self group: %w", err)
+	}
+	secret, err := gm.identity.DeriveSelfGroupSecret()
+	if err != nil {
+		return "", fmt.Errorf("ensure self group: %w", err)
+	}
+	nowUnix := gm.clock().UTC().Unix()
+	rec := storage.GroupRecord{
+		GroupID:     groupID,
+		Name:        selfGroupDefaultName,
+		Tier:        pbv1.GroupTier_GROUP_TIER_SELF,
+		KeyEpoch:    1,
+		GroupSecret: secret,
+		CreatedAt:   nowUnix,
+	}
+	if err := gm.repo.EnsureGroup(ctx, rec); err != nil {
+		return "", fmt.Errorf("ensure self group: %w", err)
+	}
+	if err := gm.repo.UpsertGroupMember(ctx, storage.GroupMemberRecord{
+		GroupID:          groupID,
+		UserID:           gm.identity.UserID(),
+		Role:             pbv1.GroupRole_GROUP_ROLE_ADMIN,
+		ContractAccepted: true,
+		JoinedAt:         nowUnix,
+	}); err != nil {
+		return "", fmt.Errorf("ensure self group: upsert self member: %w", err)
+	}
+
+	stored, err := gm.repo.GetGroup(ctx, groupID)
+	if err != nil {
+		return "", fmt.Errorf("ensure self group: reload group: %w", err)
+	}
+	if err := gm.ensureGroupTopic(stored); err != nil {
+		return "", fmt.Errorf("ensure self group: join topic: %w", err)
+	}
+	return groupID, nil
+}
+
+// CreateGroup creates a new Tier 0, Tier 1 (Dyadic), or Tier N (Private) group, joins its
+// encrypted GossipSub topic, and emits an initial signed MEMBER_UPDATE genesis event.
+func (gm *GroupManager) CreateGroup(
+	ctx context.Context,
+	name string,
+	tier pbv1.GroupTier,
+	localPoolCapBytes uint64,
+) (*pbv1.GroupSummary, error) {
+	if tier == pbv1.GroupTier_GROUP_TIER_SELF {
+		gid, err := gm.EnsureSelfGroup(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return gm.groupSummary(ctx, gid)
+	}
+	if name == "" {
+		return nil, errors.New("create group: name must not be empty")
+	}
+	if tier != pbv1.GroupTier_GROUP_TIER_PRIVATE && tier != pbv1.GroupTier_GROUP_TIER_DYADIC {
+		return nil, fmt.Errorf("create group: unsupported Milestone 1 tier %s", tier.String())
+	}
+
+	groupID, err := ppcrypto.GenerateGroupID()
+	if err != nil {
+		return nil, fmt.Errorf("create group: %w", err)
+	}
+	secret, err := ppcrypto.GenerateGroupSecret()
+	if err != nil {
+		return nil, fmt.Errorf("create group: %w", err)
+	}
+
+	nowUnix := gm.clock().UTC().Unix()
+	rec := storage.GroupRecord{
+		GroupID:           groupID,
+		Name:              name,
+		Tier:              tier,
+		KeyEpoch:          1,
+		GroupSecret:       secret,
+		LocalPoolCapBytes: localPoolCapBytes,
+		CreatedAt:         nowUnix,
+	}
+	if err := gm.repo.CreateGroup(ctx, rec); err != nil {
+		return nil, err
+	}
+	if err := gm.repo.UpsertGroupMember(ctx, storage.GroupMemberRecord{
+		GroupID:          groupID,
+		UserID:           gm.identity.UserID(),
+		Role:             pbv1.GroupRole_GROUP_ROLE_ADMIN,
+		ContractAccepted: true,
+		JoinedAt:         nowUnix,
+	}); err != nil {
+		return nil, err
+	}
+
+	if err := gm.ensureGroupTopic(&rec); err != nil {
+		return nil, fmt.Errorf("create group %s: join topic: %w", groupID, err)
+	}
+
+	memberPayload, err := ppcrypto.MarshalDeterministic(&pbv1.GroupMember{
+		UserPubKey:       gm.identity.UserPublicKey(),
+		Role:             pbv1.GroupRole_GROUP_ROLE_ADMIN,
+		JoinedAt:         nowUnix,
+		ContractAccepted: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create group %s: marshal creator member: %w", groupID, err)
+	}
+	if _, err := gm.PublishEvent(ctx, groupID, "MEMBER_UPDATE", memberPayload); err != nil {
+		return nil, fmt.Errorf("create group %s: publish genesis event: %w", groupID, err)
+	}
+
+	return gm.groupSummary(ctx, groupID)
+}
+
+// CreateInvite mints a signed Tier 1/N invite token carrying the active GroupSecret
+// and this node's current libp2p multiaddrs.
+func (gm *GroupManager) CreateInvite(ctx context.Context, groupID string, ttl time.Duration) (string, int64, error) {
+	group, err := gm.repo.GetGroup(ctx, groupID)
+	if err != nil {
+		return "", 0, fmt.Errorf("create invite %s: %w", groupID, err)
+	}
+	return CreateInviteToken(
+		gm.identity,
+		group.GroupID,
+		group.Name,
+		group.Tier,
+		group.KeyEpoch,
+		group.GroupSecret,
+		gm.host.FullAddrs(),
+		gm.clock(),
+		ttl,
+	)
+}
+
+// JoinGroupWithInvite verifies a signed invite token, persists group credentials in SQLite,
+// subscribes to the encrypted GossipSub topic, dials bootstrap peers, syncs the DAG, and
+// publishes a MEMBER_UPDATE event announcing the joiner.
+func (gm *GroupManager) JoinGroupWithInvite(ctx context.Context, inviteToken []byte) (*pbv1.GroupSummary, error) {
+	now := gm.clock()
+	inv, err := ParseAndVerifyInvite(inviteToken, now)
+	if err != nil {
+		return nil, fmt.Errorf("join group: %w", err)
+	}
+
+	inviterUserID, err := ppcrypto.DeriveUserID(ed25519.PublicKey(inv.InviterUserPubKey))
+	if err != nil {
+		return nil, fmt.Errorf("join group: derive inviter user_id: %w", err)
+	}
+	nowUnix := now.UTC().Unix()
+
+	if err := gm.repo.UpsertPeer(ctx, storage.PeerRecord{
+		UserID:      inviterUserID,
+		UserPubKey:  inv.InviterUserPubKey,
+		FirstSeenAt: nowUnix,
+		LastSeenAt:  nowUnix,
+	}); err != nil {
+		return nil, fmt.Errorf("join group: upsert inviter peer: %w", err)
+	}
+
+	rec := storage.GroupRecord{
+		GroupID:     inv.GroupId,
+		Name:        inv.GroupName,
+		Tier:        inv.Tier,
+		KeyEpoch:    inv.KeyEpoch,
+		GroupSecret: inv.GroupSecret,
+		CreatedAt:   nowUnix,
+	}
+	if err := gm.repo.EnsureGroup(ctx, rec); err != nil {
+		return nil, fmt.Errorf("join group: persist group: %w", err)
+	}
+	if err := gm.repo.UpsertGroupMember(ctx, storage.GroupMemberRecord{
+		GroupID:          inv.GroupId,
+		UserID:           inviterUserID,
+		Role:             pbv1.GroupRole_GROUP_ROLE_ADMIN,
+		ContractAccepted: true,
+		JoinedAt:         inv.IssuedAt,
+	}); err != nil {
+		return nil, fmt.Errorf("join group: upsert inviter member: %w", err)
+	}
+	if err := gm.repo.UpsertGroupMember(ctx, storage.GroupMemberRecord{
+		GroupID:          inv.GroupId,
+		UserID:           gm.identity.UserID(),
+		Role:             pbv1.GroupRole_GROUP_ROLE_MEMBER,
+		ContractAccepted: true,
+		JoinedAt:         nowUnix,
+	}); err != nil {
+		return nil, fmt.Errorf("join group: upsert local member: %w", err)
+	}
+
+	stored, err := gm.repo.GetGroup(ctx, inv.GroupId)
+	if err != nil {
+		return nil, fmt.Errorf("join group: reload group: %w", err)
+	}
+	if err := gm.ensureGroupTopic(stored); err != nil {
+		return nil, fmt.Errorf("join group: join topic: %w", err)
+	}
+
+	// Dial bootstrap peer(s) and perform immediate Merkle-DAG catch-up sync.
+	var syncedPeers []peer.ID
+	for _, addrStr := range inv.BootstrapAddrs {
+		pid, cerr := gm.host.ConnectMultiaddr(ctx, addrStr)
+		if cerr != nil {
+			gm.logger.Debug("join group: bootstrap connect attempt failed", "addr", addrStr, "err", cerr)
+			continue
+		}
+		if pid == gm.host.PeerID() {
+			continue
+		}
+		if serr := gm.SyncGroupWithPeer(ctx, inv.GroupId, pid); serr != nil {
+			gm.logger.Warn("join group: initial DAG sync failed", "group_id", inv.GroupId, "peer_id", pid.String(), "err", serr)
+			continue
+		}
+		syncedPeers = append(syncedPeers, pid)
+		break
+	}
+
+	// Announce our own membership in the group's Merkle-DAG.
+	memberPayload, err := ppcrypto.MarshalDeterministic(&pbv1.GroupMember{
+		UserPubKey:       gm.identity.UserPublicKey(),
+		Role:             pbv1.GroupRole_GROUP_ROLE_MEMBER,
+		JoinedAt:         nowUnix,
+		ContractAccepted: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("join group: marshal member update: %w", err)
+	}
+	if _, err := gm.PublishEvent(ctx, inv.GroupId, "MEMBER_UPDATE", memberPayload); err != nil {
+		return nil, fmt.Errorf("join group: publish member update: %w", err)
+	}
+
+	// Push our newly published MEMBER_UPDATE via sync to bootstrap peer so convergence does not wait on mesh formation.
+	for _, pid := range syncedPeers {
+		if serr := gm.SyncGroupWithPeer(ctx, inv.GroupId, pid); serr != nil {
+			gm.logger.Debug("join group: post-join sync push failed", "peer_id", pid.String(), "err", serr)
+		}
+	}
+
+	return gm.groupSummary(ctx, inv.GroupId)
+}
+
+// PublishEvent signs a new GroupEvent linked to current SQLite DAG heads, persists it,
+// seals it in an EncryptedGroupEnvelope (XChaCha20-Poly1305), and publishes it to GossipSub.
+func (gm *GroupManager) PublishEvent(ctx context.Context, groupID string, eventType string, payload []byte) (*pbv1.GroupEvent, error) {
+	if groupID == "" || eventType == "" {
+		return nil, errors.New("publish event: group_id and event_type must not be empty")
+	}
+
+	group, err := gm.repo.GetGroup(ctx, groupID)
+	if err != nil {
+		return nil, fmt.Errorf("publish event %s: %w", groupID, err)
+	}
+	if err := gm.ensureGroupTopic(group); err != nil {
+		return nil, fmt.Errorf("publish event %s: ensure topic: %w", groupID, err)
+	}
+
+	heads, err := gm.repo.GetGroupHeadEventIDs(ctx, groupID)
+	if err != nil {
+		return nil, fmt.Errorf("publish event %s: get heads: %w", groupID, err)
+	}
+
+	ev := &pbv1.GroupEvent{
+		GroupId:        groupID,
+		KeyEpoch:       group.KeyEpoch,
+		ParentEventIds: heads,
+		Timestamp:      gm.clock().UTC().Unix(),
+		EventType:      eventType,
+		Payload:        append([]byte(nil), payload...),
+	}
+	if err := gm.identity.SignGroupEvent(ev); err != nil {
+		return nil, fmt.Errorf("publish event %s: sign: %w", groupID, err)
+	}
+
+	inserted, err := gm.repo.InsertGroupEvent(ctx, ev, gm.identity.UserID())
+	if err != nil {
+		return nil, fmt.Errorf("publish event %s: persist: %w", groupID, err)
+	}
+
+	evBytes, err := ppcrypto.MarshalDeterministic(ev)
+	if err != nil {
+		return nil, fmt.Errorf("publish event %s: marshal event: %w", groupID, err)
+	}
+	env, err := ppcrypto.SealGroupEnvelope(group.GroupID, group.KeyEpoch, group.GroupSecret, evBytes)
+	if err != nil {
+		return nil, fmt.Errorf("publish event %s: seal envelope: %w", groupID, err)
+	}
+	envBytes, err := ppcrypto.MarshalDeterministic(env)
+	if err != nil {
+		return nil, fmt.Errorf("publish event %s: marshal envelope: %w", groupID, err)
+	}
+
+	gm.mu.RLock()
+	rt := gm.runtimes[groupID]
+	gm.mu.RUnlock()
+	if rt != nil && rt.topic != nil {
+		if err := rt.topic.Publish(ctx, envBytes); err != nil && !errors.Is(err, context.Canceled) {
+			gm.logger.Warn("gossipsub publish failed (event persisted locally for DAG sync)", "group_id", groupID, "event_id", ev.EventId, "err", err)
+		}
+	}
+
+	if inserted {
+		gm.notifySubscribers(groupID, ev)
+	}
+	return ev, nil
+}
+
+// IngestEnvelope decrypts, authenticates, verifies, and persists an inbound EncryptedGroupEnvelope.
+// Tampered envelopes, wrong key_epoch values, or invalid signatures are strictly rejected.
+func (gm *GroupManager) IngestEnvelope(ctx context.Context, expectedGroupID string, env *pbv1.EncryptedGroupEnvelope, fromPeer peer.ID) (*pbv1.GroupEvent, error) {
+	if env == nil {
+		return nil, errors.New("ingest envelope: nil envelope")
+	}
+	if expectedGroupID != "" && env.GroupId != expectedGroupID {
+		return nil, fmt.Errorf("ingest envelope: group_id mismatch (got %q, want %q)", env.GroupId, expectedGroupID)
+	}
+
+	group, err := gm.repo.GetGroup(ctx, env.GroupId)
+	if err != nil {
+		return nil, fmt.Errorf("ingest envelope %s: load group: %w", env.GroupId, err)
+	}
+	if env.KeyEpoch != group.KeyEpoch {
+		return nil, fmt.Errorf("ingest envelope %s: key_epoch mismatch (got %d, want %d)", group.GroupID, env.KeyEpoch, group.KeyEpoch)
+	}
+
+	plaintext, err := ppcrypto.OpenGroupEnvelope(env, group.GroupSecret)
+	if err != nil {
+		return nil, fmt.Errorf("ingest envelope %s: %w", group.GroupID, err)
+	}
+
+	var ev pbv1.GroupEvent
+	if err := proto.Unmarshal(plaintext, &ev); err != nil {
+		return nil, fmt.Errorf("ingest envelope %s: unmarshal group event: %w", group.GroupID, err)
+	}
+
+	inserted, err := gm.validateAndPersistEvent(ctx, group, &ev)
+	if err != nil {
+		return nil, err
+	}
+
+	// If any parent referenced by this GossipSub event is missing locally, pull missing ancestors via DAG sync.
+	if inserted && fromPeer != "" && fromPeer != gm.host.PeerID() {
+		missingParent := false
+		for _, pid := range ev.ParentEventIds {
+			has, herr := gm.repo.HasGroupEvent(ctx, group.GroupID, pid)
+			if herr == nil && !has {
+				missingParent = true
+				break
+			}
+		}
+		if missingParent {
+			gm.triggerAsyncSync(group.GroupID, fromPeer)
+		}
+	}
+
+	return &ev, nil
+}
+
+func (gm *GroupManager) validateAndPersistEvent(ctx context.Context, group *storage.GroupRecord, ev *pbv1.GroupEvent) (bool, error) {
+	if ev == nil {
+		return false, errors.New("validate event: nil event")
+	}
+	if ev.GroupId != group.GroupID {
+		return false, fmt.Errorf("validate event: group_id mismatch (got %q, want %q)", ev.GroupId, group.GroupID)
+	}
+	if ev.KeyEpoch != group.KeyEpoch {
+		return false, fmt.Errorf("validate event: key_epoch mismatch (got %d, want %d)", ev.KeyEpoch, group.KeyEpoch)
+	}
+	if ev.EventType == "" {
+		return false, errors.New("validate event: empty event_type")
+	}
+	if err := ppcrypto.VerifyGroupEvent(ev); err != nil {
+		return false, fmt.Errorf("validate event: %w", err)
+	}
+	if group.Tier == pbv1.GroupTier_GROUP_TIER_SELF {
+		if !bytes.Equal(ev.AuthorUserKey, gm.identity.UserPublicKey()) {
+			return false, errors.New("validate event: tier 0 event author does not match local user_pub_key")
+		}
+	}
+
+	authorUserID, err := ppcrypto.DeriveUserID(ed25519.PublicKey(ev.AuthorUserKey))
+	if err != nil {
+		return false, fmt.Errorf("validate event: derive author user_id: %w", err)
+	}
+
+	inserted, err := gm.repo.InsertGroupEvent(ctx, ev, authorUserID)
+	if err != nil {
+		return false, err
+	}
+	if inserted {
+		gm.notifySubscribers(group.GroupID, ev)
+	}
+	return inserted, nil
+}
+
+// SubscribeEvents returns a channel receiving newly persisted GroupEvents for groupID
+// until ctx is canceled or the GroupManager closes.
+func (gm *GroupManager) SubscribeEvents(ctx context.Context, groupID string) (<-chan *pbv1.GroupEvent, error) {
+	if _, err := gm.repo.GetGroup(ctx, groupID); err != nil {
+		return nil, fmt.Errorf("subscribe events %s: %w", groupID, err)
+	}
+	ch := make(chan *pbv1.GroupEvent, 64)
+	gm.mu.Lock()
+	gm.subscribers[groupID] = append(gm.subscribers[groupID], ch)
+	gm.mu.Unlock()
+
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-gm.ctx.Done():
+		}
+		gm.mu.Lock()
+		defer gm.mu.Unlock()
+		subs := gm.subscribers[groupID]
+		for i, c := range subs {
+			if c == ch {
+				gm.subscribers[groupID] = append(subs[:i], subs[i+1:]...)
+				close(ch)
+				break
+			}
+		}
+	}()
+
+	return ch, nil
+}
+
+func (gm *GroupManager) notifySubscribers(groupID string, ev *pbv1.GroupEvent) {
+	gm.mu.RLock()
+	subs := append([]chan *pbv1.GroupEvent(nil), gm.subscribers[groupID]...)
+	gm.mu.RUnlock()
+
+	for _, ch := range subs {
+		cloned := proto.Clone(ev).(*pbv1.GroupEvent)
+		select {
+		case ch <- cloned:
+		default:
+			gm.logger.Debug("dropping event for slow subscriber", "group_id", groupID, "event_id", ev.EventId)
+		}
+	}
+}
+
+// ActiveGroupPeers returns libp2p PeerIDs currently observed on the group's GossipSub topic.
+func (gm *GroupManager) ActiveGroupPeers(_ context.Context, groupID string) ([]string, error) {
+	gm.mu.RLock()
+	rt := gm.runtimes[groupID]
+	gm.mu.RUnlock()
+	if rt == nil || rt.topic == nil {
+		return nil, nil
+	}
+	peers := rt.topic.ListPeers()
+	out := make([]string, 0, len(peers))
+	for _, p := range peers {
+		out = append(out, p.String())
+	}
+	return out, nil
+}
+
+// ActiveTopicName returns the current GossipSub topic name (/peerpolis/group/<hex(RendezvousKey)>) for groupID.
+func (gm *GroupManager) ActiveTopicName(groupID string) (string, bool) {
+	gm.mu.RLock()
+	defer gm.mu.RUnlock()
+	rt, ok := gm.runtimes[groupID]
+	if !ok {
+		return "", false
+	}
+	return rt.topicName, true
+}
+
+// ListGroups returns summaries for all joined groups.
+func (gm *GroupManager) ListGroups(ctx context.Context) ([]*pbv1.GroupSummary, error) {
+	groups, err := gm.repo.ListGroups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*pbv1.GroupSummary, 0, len(groups))
+	for _, g := range groups {
+		sum, err := gm.groupSummaryFromRecord(ctx, &g)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sum)
+	}
+	return out, nil
+}
+
+// ListEvents returns stored Merkle-DAG events for groupID.
+func (gm *GroupManager) ListEvents(ctx context.Context, groupID string, headsOnly bool, limit int) ([]storage.GroupEventRecord, error) {
+	if _, err := gm.repo.GetGroup(ctx, groupID); err != nil {
+		return nil, fmt.Errorf("list events %s: %w", groupID, err)
+	}
+	return gm.repo.ListGroupEvents(ctx, groupID, headsOnly, limit)
+}
+
+func (gm *GroupManager) groupSummary(ctx context.Context, groupID string) (*pbv1.GroupSummary, error) {
+	g, err := gm.repo.GetGroup(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	return gm.groupSummaryFromRecord(ctx, g)
+}
+
+func (gm *GroupManager) groupSummaryFromRecord(ctx context.Context, g *storage.GroupRecord) (*pbv1.GroupSummary, error) {
+	memberCount, err := gm.repo.CountGroupMembers(ctx, g.GroupID)
+	if err != nil {
+		return nil, err
+	}
+	eventCount, err := gm.repo.CountGroupEvents(ctx, g.GroupID)
+	if err != nil {
+		return nil, err
+	}
+	activePeers, _ := gm.ActiveGroupPeers(ctx, g.GroupID)
+	return &pbv1.GroupSummary{
+		GroupId:           g.GroupID,
+		Name:              g.Name,
+		Tier:              g.Tier,
+		KeyEpoch:          g.KeyEpoch,
+		LocalPoolCapBytes: g.LocalPoolCapBytes,
+		MemberCount:       uint32(memberCount),
+		EventCount:        uint32(eventCount),
+		ActivePeerCount:   uint32(len(activePeers)),
+		CreatedAt:         g.CreatedAt,
+	}, nil
+}
+
+// GroupTopicName computes the canonical GossipSub topic /peerpolis/group/<hex(RendezvousKey)>.
+func GroupTopicName(groupSecret []byte, groupID string, dayBucket int64) (topicName string, rendezvousHex string) {
+	rKey := ppcrypto.DeriveRendezvousKey(groupSecret, groupID, dayBucket)
+	rendezvousHex = hex.EncodeToString(rKey)
+	return "/peerpolis/group/" + rendezvousHex, rendezvousHex
+}
+
+// CheckTopicRotation checks whether the UTC day bucket has advanced and rotates GossipSub
+// topics to the new rotating RendezvousKey when needed.
+func (gm *GroupManager) CheckTopicRotation(ctx context.Context) error {
+	groups, err := gm.repo.ListGroups(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range groups {
+		g := groups[i]
+		if err := gm.ensureGroupTopic(&g); err != nil {
+			return fmt.Errorf("rotate topic for group %s: %w", g.GroupID, err)
+		}
+	}
+	return nil
+}
+
+func (gm *GroupManager) ensureGroupTopic(g *storage.GroupRecord) error {
+	if len(g.GroupSecret) != ppcrypto.GroupSecretSize {
+		return fmt.Errorf("group %s: invalid group secret length %d", g.GroupID, len(g.GroupSecret))
+	}
+	dayBucket := ppcrypto.UTCDayBucket(gm.clock())
+	topicName, rendezvousHex := GroupTopicName(g.GroupSecret, g.GroupID, dayBucket)
+
+	gm.mu.Lock()
+	if gm.closed {
+		gm.mu.Unlock()
+		return errors.New("group manager closed")
+	}
+	existing := gm.runtimes[g.GroupID]
+	if existing != nil && existing.topicName == topicName {
+		gm.mu.Unlock()
+		return nil
+	}
+	gm.mu.Unlock()
+
+	topic, err := gm.host.PubSub().Join(topicName)
+	if err != nil {
+		return fmt.Errorf("join gossipsub topic %s: %w", topicName, err)
+	}
+	sub, err := topic.Subscribe()
+	if err != nil {
+		_ = topic.Close()
+		return fmt.Errorf("subscribe gossipsub topic %s: %w", topicName, err)
+	}
+
+	rtCtx, rtCancel := context.WithCancel(gm.ctx)
+	rt := &groupRuntime{
+		groupID:       g.GroupID,
+		dayBucket:     dayBucket,
+		rendezvousHex: rendezvousHex,
+		topicName:     topicName,
+		topic:         topic,
+		sub:           sub,
+		cancel:        rtCancel,
+	}
+
+	gm.mu.Lock()
+	if gm.closed {
+		gm.mu.Unlock()
+		rtCancel()
+		sub.Cancel()
+		_ = topic.Close()
+		return errors.New("group manager closed")
+	}
+	old := gm.runtimes[g.GroupID]
+	gm.runtimes[g.GroupID] = rt
+	gm.mu.Unlock()
+
+	if old != nil {
+		old.cancel()
+		old.sub.Cancel()
+		_ = old.topic.Close()
+	}
+
+	gm.wg.Add(1)
+	go gm.consumeTopic(rtCtx, rt)
+	return nil
+}
+
+func (gm *GroupManager) consumeTopic(ctx context.Context, rt *groupRuntime) {
+	defer gm.wg.Done()
+	for {
+		msg, err := rt.sub.Next(ctx)
+		if err != nil {
+			return
+		}
+		if msg.ReceivedFrom == gm.host.PeerID() {
+			continue
+		}
+		var env pbv1.EncryptedGroupEnvelope
+		if err := proto.Unmarshal(msg.Data, &env); err != nil {
+			gm.logger.Debug("gossipsub: ignoring non-envelope payload", "group_id", rt.groupID, "peer_id", msg.ReceivedFrom.String())
+			continue
+		}
+		if _, err := gm.IngestEnvelope(ctx, rt.groupID, &env, msg.ReceivedFrom); err != nil {
+			gm.logger.Warn("gossipsub: rejected invalid envelope", "group_id", rt.groupID, "peer_id", msg.ReceivedFrom.String(), "err", err)
+		}
+	}
+}
+
+func (gm *GroupManager) onPeerConnected(remotePeer peer.ID) {
+	if remotePeer == "" || remotePeer == gm.host.PeerID() {
+		return
+	}
+	gm.mu.RLock()
+	if gm.closed {
+		gm.mu.RUnlock()
+		return
+	}
+	groupIDs := make([]string, 0, len(gm.runtimes))
+	for gid := range gm.runtimes {
+		groupIDs = append(groupIDs, gid)
+	}
+	gm.mu.RUnlock()
+
+	for _, gid := range groupIDs {
+		gm.triggerAsyncSync(gid, remotePeer)
+	}
+}
+
+func (gm *GroupManager) triggerAsyncSync(groupID string, remotePeer peer.ID) {
+	gm.mu.RLock()
+	closed := gm.closed
+	gm.mu.RUnlock()
+	if closed {
+		return
+	}
+	gm.wg.Add(1)
+	go func() {
+		defer gm.wg.Done()
+		if err := gm.SyncGroupWithPeer(gm.ctx, groupID, remotePeer); err != nil {
+			// Peers may not belong to all of our groups; log at debug level.
+			gm.logger.Debug("background group sync did not complete", "group_id", groupID, "peer_id", remotePeer.String(), "err", err)
+		}
+	}()
+}
+
+func (gm *GroupManager) advertiseAndDiscoverAll(ctx context.Context) {
+	gm.mu.RLock()
+	rts := make([]*groupRuntime, 0, len(gm.runtimes))
+	for _, rt := range gm.runtimes {
+		rts = append(rts, rt)
+	}
+	gm.mu.RUnlock()
+
+	for _, rt := range rts {
+		if ctx.Err() != nil {
+			return
+		}
+		advCtx, advCancel := context.WithTimeout(ctx, 10*time.Second)
+		if err := gm.host.AdvertiseRendezvous(advCtx, rt.rendezvousHex); err != nil {
+			gm.logger.Debug("dht rendezvous advertise skipped/failed", "group_id", rt.groupID, "err", err)
+		}
+		peers, err := gm.host.FindRendezvousPeers(advCtx, rt.rendezvousHex)
+		advCancel()
+		if err != nil {
+			continue
+		}
+		for _, pi := range peers {
+			dialCtx, dialCancel := context.WithTimeout(ctx, 5*time.Second)
+			if err := gm.host.Raw().Connect(dialCtx, pi); err == nil {
+				gm.triggerAsyncSync(rt.groupID, pi.ID)
+			}
+			dialCancel()
+		}
+	}
+}
+
+// Close stops all topic listeners, unregisters the sync stream handler, and waits for goroutines.
+func (gm *GroupManager) Close() error {
+	gm.mu.Lock()
+	if gm.closed {
+		gm.mu.Unlock()
+		return nil
+	}
+	gm.closed = true
+	runtimes := gm.runtimes
+	gm.runtimes = make(map[string]*groupRuntime)
+	gm.mu.Unlock()
+
+	gm.host.Raw().RemoveStreamHandler(SyncProtocolID)
+	gm.cancel()
+
+	var errs []error
+	for _, rt := range runtimes {
+		rt.cancel()
+		rt.sub.Cancel()
+		if err := rt.topic.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	gm.wg.Wait()
+	return errors.Join(errs...)
+}

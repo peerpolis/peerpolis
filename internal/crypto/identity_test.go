@@ -316,3 +316,63 @@ func TestDeterministicProtobufSigning(t *testing.T) {
 		t.Fatal("VerifyGroupContract accepted tampered contract")
 	}
 }
+
+func TestTier0DeviceDerivationAndSelfGroupDeterminism(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	devA, err := GenerateIdentity("laptop", now, 0)
+	if err != nil {
+		t.Fatalf("GenerateIdentity: %v", err)
+	}
+	devB, err := devA.DeriveDeviceIdentity("nas", now, 0)
+	if err != nil {
+		t.Fatalf("DeriveDeviceIdentity: %v", err)
+	}
+	other, err := GenerateIdentity("stranger", now, 0)
+	if err != nil {
+		t.Fatalf("GenerateIdentity other: %v", err)
+	}
+
+	if devA.UserID() != devB.UserID() {
+		t.Fatalf("expected matching UserID: A=%q B=%q", devA.UserID(), devB.UserID())
+	}
+	if devA.NodePeerID() == devB.NodePeerID() {
+		t.Fatal("expected distinct NodePeerIDs for separate devices")
+	}
+	if err := VerifyDeviceCertificate(devB.DeviceCertificate(), now); err != nil {
+		t.Fatalf("VerifyDeviceCertificate devB: %v", err)
+	}
+
+	gidA, err := devA.SelfGroupID()
+	if err != nil {
+		t.Fatalf("SelfGroupID A: %v", err)
+	}
+	gidB, err := devB.SelfGroupID()
+	if err != nil {
+		t.Fatalf("SelfGroupID B: %v", err)
+	}
+	gidOther, err := other.SelfGroupID()
+	if err != nil {
+		t.Fatalf("SelfGroupID other: %v", err)
+	}
+	if gidA != gidB || gidA == gidOther {
+		t.Fatalf("unexpected SelfGroupIDs: A=%q B=%q other=%q", gidA, gidB, gidOther)
+	}
+
+	secA, err := devA.DeriveSelfGroupSecret()
+	if err != nil {
+		t.Fatalf("DeriveSelfGroupSecret A: %v", err)
+	}
+	secB, err := devB.DeriveSelfGroupSecret()
+	if err != nil {
+		t.Fatalf("DeriveSelfGroupSecret B: %v", err)
+	}
+	secOther, err := other.DeriveSelfGroupSecret()
+	if err != nil {
+		t.Fatalf("DeriveSelfGroupSecret other: %v", err)
+	}
+	if len(secA) != GroupSecretSize || !bytes.Equal(secA, secB) || bytes.Equal(secA, secOther) {
+		t.Fatal("SelfGroupSecret derivation mismatch")
+	}
+}

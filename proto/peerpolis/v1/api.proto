@@ -7,11 +7,19 @@ option go_package = "github.com/peerpolis/peerpolis/pkg/protocol/v1;pbv1";
 import "peerpolis/v1/core.proto";
 
 // DaemonService defines the local gRPC Control API exposed by peerpolisd.
-// Additional domain RPCs (groups, shares, search, channels, contracts) will be
-// added incrementally in Milestones 1 through 5.
+// Additional domain RPCs (shares, search, channels, contracts) will be
+// added incrementally in Milestones 2 through 5.
 service DaemonService {
   rpc Ping(PingRequest) returns (PingResponse);
   rpc GetIdentity(GetIdentityRequest) returns (GetIdentityResponse);
+
+  // Milestone 1: Control Plane — Groups & Merkle-DAG Events
+  rpc CreateGroup(CreateGroupRequest) returns (CreateGroupResponse);
+  rpc CreateInvite(CreateInviteRequest) returns (CreateInviteResponse);
+  rpc JoinGroup(JoinGroupRequest) returns (JoinGroupResponse);
+  rpc ListGroups(ListGroupsRequest) returns (ListGroupsResponse);
+  rpc ListGroupEvents(ListGroupEventsRequest) returns (ListGroupEventsResponse);
+  rpc PublishGroupEvent(PublishGroupEventRequest) returns (PublishGroupEventResponse);
 }
 
 message PingRequest {}
@@ -27,4 +35,91 @@ message GetIdentityResponse {
   string user_id = 1;
   string node_peer_id = 2;
   DeviceCertificate device_certificate = 3;
+  repeated string listen_addrs = 4;
+}
+
+message GroupInvite {
+  uint32 version = 1;
+  string group_id = 2;
+  string group_name = 3;
+  GroupTier tier = 4;
+  uint64 key_epoch = 5;
+  bytes group_secret = 6;
+  repeated string bootstrap_addrs = 7;
+  bytes inviter_user_pub_key = 8;
+  int64 issued_at = 9;
+  int64 expires_at = 10;
+  bytes inviter_signature = 11;
+}
+
+message GroupSummary {
+  string group_id = 1;
+  string name = 2;
+  GroupTier tier = 3;
+  uint64 key_epoch = 4;
+  uint64 local_pool_cap_bytes = 5;
+  uint32 member_count = 6;
+  uint32 event_count = 7;
+  uint32 active_peer_count = 8;
+  int64 created_at = 9;
+}
+
+message GroupEventRecord {
+  GroupEvent event = 1;
+  string author_user_id = 2;
+  bool is_head = 3;
+}
+
+message CreateGroupRequest {
+  string name = 1;
+  GroupTier tier = 2;
+  uint64 local_pool_cap_bytes = 3;
+}
+
+message CreateGroupResponse {
+  GroupSummary group = 1;
+}
+
+message CreateInviteRequest {
+  string group_id = 1;
+  int64 ttl_seconds = 2;
+}
+
+message CreateInviteResponse {
+  string invite_token = 1;
+  int64 expires_at = 2;
+}
+
+message JoinGroupRequest {
+  string invite_token = 1;
+}
+
+message JoinGroupResponse {
+  GroupSummary group = 1;
+}
+
+message ListGroupsRequest {}
+
+message ListGroupsResponse {
+  repeated GroupSummary groups = 1;
+}
+
+message ListGroupEventsRequest {
+  string group_id = 1;
+  bool heads_only = 2;
+  uint32 limit = 3;
+}
+
+message ListGroupEventsResponse {
+  repeated GroupEventRecord events = 1;
+}
+
+message PublishGroupEventRequest {
+  string group_id = 1;
+  string event_type = 2;
+  bytes payload = 3;
+}
+
+message PublishGroupEventResponse {
+  GroupEvent event = 1;
 }
