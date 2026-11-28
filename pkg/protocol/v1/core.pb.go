@@ -128,6 +128,58 @@ func (GroupRole) EnumDescriptor() ([]byte, []int) {
 	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{1}
 }
 
+type SwarmVisibility int32
+
+const (
+	SwarmVisibility_SWARM_VISIBILITY_UNSPECIFIED       SwarmVisibility = 0
+	SwarmVisibility_SWARM_VISIBILITY_ISOLATED          SwarmVisibility = 1 // Zero public leak; SwarmAuthToken / libp2p stream only
+	SwarmVisibility_SWARM_VISIBILITY_HYBRID_RECIPROCAL SwarmVisibility = 2 // Private group control plane + reciprocal public BT swarm
+	SwarmVisibility_SWARM_VISIBILITY_PUBLIC_OPEN       SwarmVisibility = 3 // Open public group + standard public BT swarm
+)
+
+// Enum value maps for SwarmVisibility.
+var (
+	SwarmVisibility_name = map[int32]string{
+		0: "SWARM_VISIBILITY_UNSPECIFIED",
+		1: "SWARM_VISIBILITY_ISOLATED",
+		2: "SWARM_VISIBILITY_HYBRID_RECIPROCAL",
+		3: "SWARM_VISIBILITY_PUBLIC_OPEN",
+	}
+	SwarmVisibility_value = map[string]int32{
+		"SWARM_VISIBILITY_UNSPECIFIED":       0,
+		"SWARM_VISIBILITY_ISOLATED":          1,
+		"SWARM_VISIBILITY_HYBRID_RECIPROCAL": 2,
+		"SWARM_VISIBILITY_PUBLIC_OPEN":       3,
+	}
+)
+
+func (x SwarmVisibility) Enum() *SwarmVisibility {
+	p := new(SwarmVisibility)
+	*p = x
+	return p
+}
+
+func (x SwarmVisibility) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SwarmVisibility) Descriptor() protoreflect.EnumDescriptor {
+	return file_peerpolis_v1_core_proto_enumTypes[2].Descriptor()
+}
+
+func (SwarmVisibility) Type() protoreflect.EnumType {
+	return &file_peerpolis_v1_core_proto_enumTypes[2]
+}
+
+func (x SwarmVisibility) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SwarmVisibility.Descriptor instead.
+func (SwarmVisibility) EnumDescriptor() ([]byte, []int) {
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{2}
+}
+
 type RatioPolicy int32
 
 const (
@@ -161,11 +213,11 @@ func (x RatioPolicy) String() string {
 }
 
 func (RatioPolicy) Descriptor() protoreflect.EnumDescriptor {
-	return file_peerpolis_v1_core_proto_enumTypes[2].Descriptor()
+	return file_peerpolis_v1_core_proto_enumTypes[3].Descriptor()
 }
 
 func (RatioPolicy) Type() protoreflect.EnumType {
-	return &file_peerpolis_v1_core_proto_enumTypes[2]
+	return &file_peerpolis_v1_core_proto_enumTypes[3]
 }
 
 func (x RatioPolicy) Number() protoreflect.EnumNumber {
@@ -174,7 +226,7 @@ func (x RatioPolicy) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RatioPolicy.Descriptor instead.
 func (RatioPolicy) EnumDescriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{2}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{3}
 }
 
 type PoolEvictionPolicy int32
@@ -210,11 +262,11 @@ func (x PoolEvictionPolicy) String() string {
 }
 
 func (PoolEvictionPolicy) Descriptor() protoreflect.EnumDescriptor {
-	return file_peerpolis_v1_core_proto_enumTypes[3].Descriptor()
+	return file_peerpolis_v1_core_proto_enumTypes[4].Descriptor()
 }
 
 func (PoolEvictionPolicy) Type() protoreflect.EnumType {
-	return &file_peerpolis_v1_core_proto_enumTypes[3]
+	return &file_peerpolis_v1_core_proto_enumTypes[4]
 }
 
 func (x PoolEvictionPolicy) Number() protoreflect.EnumNumber {
@@ -223,7 +275,7 @@ func (x PoolEvictionPolicy) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PoolEvictionPolicy.Descriptor instead.
 func (PoolEvictionPolicy) EnumDescriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{3}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{4}
 }
 
 type DeviceCertificate struct {
@@ -413,8 +465,11 @@ type GroupContract struct {
 	AuditIntervalSeconds uint32 `protobuf:"varint,18,opt,name=audit_interval_seconds,json=auditIntervalSeconds,proto3" json:"audit_interval_seconds,omitempty"` // e.g., 3600 (1 hour)
 	MaxMissedAudits      uint32 `protobuf:"varint,19,opt,name=max_missed_audits,json=maxMissedAudits,proto3" json:"max_missed_audits,omitempty"`                // Strike limit before peer credit degradation
 	AdminSignature       []byte `protobuf:"bytes,20,opt,name=admin_signature,json=adminSignature,proto3" json:"admin_signature,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Swarm Visibility Governance (v1.2+)
+	AllowPublicSwarmBridge bool            `protobuf:"varint,21,opt,name=allow_public_swarm_bridge,json=allowPublicSwarmBridge,proto3" json:"allow_public_swarm_bridge,omitempty"`                                 // Must be false for SELF; gates HYBRID_RECIPROCAL in PRIVATE/DYADIC
+	DefaultSwarmVisibility SwarmVisibility `protobuf:"varint,22,opt,name=default_swarm_visibility,json=defaultSwarmVisibility,proto3,enum=peerpolis.v1.SwarmVisibility" json:"default_swarm_visibility,omitempty"` // Default visibility applied to newly published content
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *GroupContract) Reset() {
@@ -587,6 +642,20 @@ func (x *GroupContract) GetAdminSignature() []byte {
 	return nil
 }
 
+func (x *GroupContract) GetAllowPublicSwarmBridge() bool {
+	if x != nil {
+		return x.AllowPublicSwarmBridge
+	}
+	return false
+}
+
+func (x *GroupContract) GetDefaultSwarmVisibility() SwarmVisibility {
+	if x != nil {
+		return x.DefaultSwarmVisibility
+	}
+	return SwarmVisibility_SWARM_VISIBILITY_UNSPECIFIED
+}
+
 type FileEntry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RelativePath  string                 `protobuf:"bytes,1,opt,name=relative_path,json=relativePath,proto3" json:"relative_path,omitempty"` // POSIX-normalized path inside share tree
@@ -676,8 +745,12 @@ type ContentManifest struct {
 	Files                []*FileEntry           `protobuf:"bytes,9,rep,name=files,proto3" json:"files,omitempty"`
 	CreatedAt            int64                  `protobuf:"varint,10,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	OwnerSignature       []byte                 `protobuf:"bytes,11,opt,name=owner_signature,json=ownerSignature,proto3" json:"owner_signature,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Swarm Visibility & Public Interoperability (v1.2+)
+	SwarmVisibility SwarmVisibility `protobuf:"varint,12,opt,name=swarm_visibility,json=swarmVisibility,proto3,enum=peerpolis.v1.SwarmVisibility" json:"swarm_visibility,omitempty"` // Must comply with GroupContract.allow_public_swarm_bridge
+	InfoHashV1      []byte          `protobuf:"bytes,13,opt,name=info_hash_v1,json=infoHashV1,proto3" json:"info_hash_v1,omitempty"`                                                 // Optional 20-byte SHA-1 hash for v1+v2 hybrid public swarms
+	PublicTrackers  []string        `protobuf:"bytes,14,rep,name=public_trackers,json=publicTrackers,proto3" json:"public_trackers,omitempty"`                                       // Optional tracker URLs (strictly ignored if ISOLATED)
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ContentManifest) Reset() {
@@ -783,6 +856,27 @@ func (x *ContentManifest) GetCreatedAt() int64 {
 func (x *ContentManifest) GetOwnerSignature() []byte {
 	if x != nil {
 		return x.OwnerSignature
+	}
+	return nil
+}
+
+func (x *ContentManifest) GetSwarmVisibility() SwarmVisibility {
+	if x != nil {
+		return x.SwarmVisibility
+	}
+	return SwarmVisibility_SWARM_VISIBILITY_UNSPECIFIED
+}
+
+func (x *ContentManifest) GetInfoHashV1() []byte {
+	if x != nil {
+		return x.InfoHashV1
+	}
+	return nil
+}
+
+func (x *ContentManifest) GetPublicTrackers() []string {
+	if x != nil {
+		return x.PublicTrackers
 	}
 	return nil
 }
@@ -1164,6 +1258,98 @@ func (x *EncryptedGroupEnvelope) GetCiphertext() []byte {
 	return nil
 }
 
+type PrivatePEXAnnouncement struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	GroupId       string                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	InfoHashV2    []byte                 `protobuf:"bytes,2,opt,name=info_hash_v2,json=infoHashV2,proto3" json:"info_hash_v2,omitempty"`
+	Libp2PPeerId  string                 `protobuf:"bytes,3,opt,name=libp2p_peer_id,json=libp2pPeerId,proto3" json:"libp2p_peer_id,omitempty"`
+	DirectAddrs   []string               `protobuf:"bytes,4,rep,name=direct_addrs,json=directAddrs,proto3" json:"direct_addrs,omitempty"` // Optional host:port endpoints for direct SwarmAuthToken dial
+	IsSeeder      bool                   `protobuf:"varint,5,opt,name=is_seeder,json=isSeeder,proto3" json:"is_seeder,omitempty"`
+	Timestamp     int64                  `protobuf:"varint,6,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
+	Signature     []byte                 `protobuf:"bytes,7,opt,name=signature,proto3" json:"signature,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PrivatePEXAnnouncement) Reset() {
+	*x = PrivatePEXAnnouncement{}
+	mi := &file_peerpolis_v1_core_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PrivatePEXAnnouncement) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PrivatePEXAnnouncement) ProtoMessage() {}
+
+func (x *PrivatePEXAnnouncement) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_core_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PrivatePEXAnnouncement.ProtoReflect.Descriptor instead.
+func (*PrivatePEXAnnouncement) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *PrivatePEXAnnouncement) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *PrivatePEXAnnouncement) GetInfoHashV2() []byte {
+	if x != nil {
+		return x.InfoHashV2
+	}
+	return nil
+}
+
+func (x *PrivatePEXAnnouncement) GetLibp2PPeerId() string {
+	if x != nil {
+		return x.Libp2PPeerId
+	}
+	return ""
+}
+
+func (x *PrivatePEXAnnouncement) GetDirectAddrs() []string {
+	if x != nil {
+		return x.DirectAddrs
+	}
+	return nil
+}
+
+func (x *PrivatePEXAnnouncement) GetIsSeeder() bool {
+	if x != nil {
+		return x.IsSeeder
+	}
+	return false
+}
+
+func (x *PrivatePEXAnnouncement) GetTimestamp() int64 {
+	if x != nil {
+		return x.Timestamp
+	}
+	return 0
+}
+
+func (x *PrivatePEXAnnouncement) GetSignature() []byte {
+	if x != nil {
+		return x.Signature
+	}
+	return nil
+}
+
 type StorageAuditChallenge struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ChallengeId   string                 `protobuf:"bytes,1,opt,name=challenge_id,json=challengeId,proto3" json:"challenge_id,omitempty"`
@@ -1177,7 +1363,7 @@ type StorageAuditChallenge struct {
 
 func (x *StorageAuditChallenge) Reset() {
 	*x = StorageAuditChallenge{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[9]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1189,7 +1375,7 @@ func (x *StorageAuditChallenge) String() string {
 func (*StorageAuditChallenge) ProtoMessage() {}
 
 func (x *StorageAuditChallenge) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[9]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1202,7 +1388,7 @@ func (x *StorageAuditChallenge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageAuditChallenge.ProtoReflect.Descriptor instead.
 func (*StorageAuditChallenge) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{9}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *StorageAuditChallenge) GetChallengeId() string {
@@ -1251,7 +1437,7 @@ type StorageAuditResponse struct {
 
 func (x *StorageAuditResponse) Reset() {
 	*x = StorageAuditResponse{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[10]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1263,7 +1449,7 @@ func (x *StorageAuditResponse) String() string {
 func (*StorageAuditResponse) ProtoMessage() {}
 
 func (x *StorageAuditResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[10]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1276,7 +1462,7 @@ func (x *StorageAuditResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageAuditResponse.ProtoReflect.Descriptor instead.
 func (*StorageAuditResponse) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{10}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *StorageAuditResponse) GetChallengeId() string {
@@ -1322,7 +1508,7 @@ const file_peerpolis_v1_core_proto_rawDesc = "" +
 	"\x04role\x18\x02 \x01(\x0e2\x17.peerpolis.v1.GroupRoleR\x04role\x12\x1b\n" +
 	"\tjoined_at\x18\x03 \x01(\x03R\bjoinedAt\x12+\n" +
 	"\x11contract_accepted\x18\x04 \x01(\bR\x10contractAccepted\x12-\n" +
-	"\x12contract_signature\x18\x05 \x01(\fR\x11contractSignature\"\x83\b\n" +
+	"\x12contract_signature\x18\x05 \x01(\fR\x11contractSignature\"\x97\t\n" +
 	"\rGroupContract\x12\x1f\n" +
 	"\vcontract_id\x18\x01 \x01(\tR\n" +
 	"contractId\x12\x19\n" +
@@ -1345,7 +1531,9 @@ const file_peerpolis_v1_core_proto_rawDesc = "" +
 	"\x15enable_storage_audits\x18\x11 \x01(\bR\x13enableStorageAudits\x124\n" +
 	"\x16audit_interval_seconds\x18\x12 \x01(\rR\x14auditIntervalSeconds\x12*\n" +
 	"\x11max_missed_audits\x18\x13 \x01(\rR\x0fmaxMissedAudits\x12'\n" +
-	"\x0fadmin_signature\x18\x14 \x01(\fR\x0eadminSignature\"\xfd\x01\n" +
+	"\x0fadmin_signature\x18\x14 \x01(\fR\x0eadminSignature\x129\n" +
+	"\x19allow_public_swarm_bridge\x18\x15 \x01(\bR\x16allowPublicSwarmBridge\x12W\n" +
+	"\x18default_swarm_visibility\x18\x16 \x01(\x0e2\x1d.peerpolis.v1.SwarmVisibilityR\x16defaultSwarmVisibility\"\xfd\x01\n" +
 	"\tFileEntry\x12#\n" +
 	"\rrelative_path\x18\x01 \x01(\tR\frelativePath\x12\x1d\n" +
 	"\n" +
@@ -1356,7 +1544,7 @@ const file_peerpolis_v1_core_proto_rawDesc = "" +
 	"\x04tags\x18\x05 \x03(\v2!.peerpolis.v1.FileEntry.TagsEntryR\x04tags\x1a7\n" +
 	"\tTagsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xad\x03\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc2\x04\n" +
 	"\x0fContentManifest\x12\x1f\n" +
 	"\vmanifest_id\x18\x01 \x01(\tR\n" +
 	"manifestId\x12$\n" +
@@ -1372,7 +1560,11 @@ const file_peerpolis_v1_core_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\n" +
 	" \x01(\x03R\tcreatedAt\x12'\n" +
-	"\x0fowner_signature\x18\v \x01(\fR\x0eownerSignature\"\xee\x01\n" +
+	"\x0fowner_signature\x18\v \x01(\fR\x0eownerSignature\x12H\n" +
+	"\x10swarm_visibility\x18\f \x01(\x0e2\x1d.peerpolis.v1.SwarmVisibilityR\x0fswarmVisibility\x12 \n" +
+	"\finfo_hash_v1\x18\r \x01(\fR\n" +
+	"infoHashV1\x12'\n" +
+	"\x0fpublic_trackers\x18\x0e \x03(\tR\x0epublicTrackers\"\xee\x01\n" +
 	"\aChannel\x12\x1d\n" +
 	"\n" +
 	"channel_id\x18\x01 \x01(\tR\tchannelId\x12\x12\n" +
@@ -1412,7 +1604,16 @@ const file_peerpolis_v1_core_proto_rawDesc = "" +
 	"\x05nonce\x18\x03 \x01(\fR\x05nonce\x12\x1e\n" +
 	"\n" +
 	"ciphertext\x18\x04 \x01(\fR\n" +
-	"ciphertext\"\xad\x01\n" +
+	"ciphertext\"\xf7\x01\n" +
+	"\x16PrivatePEXAnnouncement\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\tR\agroupId\x12 \n" +
+	"\finfo_hash_v2\x18\x02 \x01(\fR\n" +
+	"infoHashV2\x12$\n" +
+	"\x0elibp2p_peer_id\x18\x03 \x01(\tR\flibp2pPeerId\x12!\n" +
+	"\fdirect_addrs\x18\x04 \x03(\tR\vdirectAddrs\x12\x1b\n" +
+	"\tis_seeder\x18\x05 \x01(\bR\bisSeeder\x12\x1c\n" +
+	"\ttimestamp\x18\x06 \x01(\x03R\ttimestamp\x12\x1c\n" +
+	"\tsignature\x18\a \x01(\fR\tsignature\"\xad\x01\n" +
 	"\x15StorageAuditChallenge\x12!\n" +
 	"\fchallenge_id\x18\x01 \x01(\tR\vchallengeId\x12\x19\n" +
 	"\bgroup_id\x18\x02 \x01(\tR\agroupId\x12\x1f\n" +
@@ -1436,7 +1637,12 @@ const file_peerpolis_v1_core_proto_rawDesc = "" +
 	"\x16GROUP_ROLE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10GROUP_ROLE_ADMIN\x10\x01\x12\x18\n" +
 	"\x14GROUP_ROLE_PUBLISHER\x10\x02\x12\x15\n" +
-	"\x11GROUP_ROLE_MEMBER\x10\x03*k\n" +
+	"\x11GROUP_ROLE_MEMBER\x10\x03*\x9c\x01\n" +
+	"\x0fSwarmVisibility\x12 \n" +
+	"\x1cSWARM_VISIBILITY_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19SWARM_VISIBILITY_ISOLATED\x10\x01\x12&\n" +
+	"\"SWARM_VISIBILITY_HYBRID_RECIPROCAL\x10\x02\x12 \n" +
+	"\x1cSWARM_VISIBILITY_PUBLIC_OPEN\x10\x03*k\n" +
 	"\vRatioPolicy\x12\x1a\n" +
 	"\x16RATIO_POLICY_FREELEECH\x10\x00\x12!\n" +
 	"\x1dRATIO_POLICY_SOFT_RECIPROCITY\x10\x01\x12\x1d\n" +
@@ -1458,38 +1664,42 @@ func file_peerpolis_v1_core_proto_rawDescGZIP() []byte {
 	return file_peerpolis_v1_core_proto_rawDescData
 }
 
-var file_peerpolis_v1_core_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_peerpolis_v1_core_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_peerpolis_v1_core_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
+var file_peerpolis_v1_core_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_peerpolis_v1_core_proto_goTypes = []any{
 	(GroupTier)(0),                 // 0: peerpolis.v1.GroupTier
 	(GroupRole)(0),                 // 1: peerpolis.v1.GroupRole
-	(RatioPolicy)(0),               // 2: peerpolis.v1.RatioPolicy
-	(PoolEvictionPolicy)(0),        // 3: peerpolis.v1.PoolEvictionPolicy
-	(*DeviceCertificate)(nil),      // 4: peerpolis.v1.DeviceCertificate
-	(*GroupMember)(nil),            // 5: peerpolis.v1.GroupMember
-	(*GroupContract)(nil),          // 6: peerpolis.v1.GroupContract
-	(*FileEntry)(nil),              // 7: peerpolis.v1.FileEntry
-	(*ContentManifest)(nil),        // 8: peerpolis.v1.ContentManifest
-	(*Channel)(nil),                // 9: peerpolis.v1.Channel
-	(*ChannelReleaseEvent)(nil),    // 10: peerpolis.v1.ChannelReleaseEvent
-	(*GroupEvent)(nil),             // 11: peerpolis.v1.GroupEvent
-	(*EncryptedGroupEnvelope)(nil), // 12: peerpolis.v1.EncryptedGroupEnvelope
-	(*StorageAuditChallenge)(nil),  // 13: peerpolis.v1.StorageAuditChallenge
-	(*StorageAuditResponse)(nil),   // 14: peerpolis.v1.StorageAuditResponse
-	nil,                            // 15: peerpolis.v1.FileEntry.TagsEntry
+	(SwarmVisibility)(0),           // 2: peerpolis.v1.SwarmVisibility
+	(RatioPolicy)(0),               // 3: peerpolis.v1.RatioPolicy
+	(PoolEvictionPolicy)(0),        // 4: peerpolis.v1.PoolEvictionPolicy
+	(*DeviceCertificate)(nil),      // 5: peerpolis.v1.DeviceCertificate
+	(*GroupMember)(nil),            // 6: peerpolis.v1.GroupMember
+	(*GroupContract)(nil),          // 7: peerpolis.v1.GroupContract
+	(*FileEntry)(nil),              // 8: peerpolis.v1.FileEntry
+	(*ContentManifest)(nil),        // 9: peerpolis.v1.ContentManifest
+	(*Channel)(nil),                // 10: peerpolis.v1.Channel
+	(*ChannelReleaseEvent)(nil),    // 11: peerpolis.v1.ChannelReleaseEvent
+	(*GroupEvent)(nil),             // 12: peerpolis.v1.GroupEvent
+	(*EncryptedGroupEnvelope)(nil), // 13: peerpolis.v1.EncryptedGroupEnvelope
+	(*PrivatePEXAnnouncement)(nil), // 14: peerpolis.v1.PrivatePEXAnnouncement
+	(*StorageAuditChallenge)(nil),  // 15: peerpolis.v1.StorageAuditChallenge
+	(*StorageAuditResponse)(nil),   // 16: peerpolis.v1.StorageAuditResponse
+	nil,                            // 17: peerpolis.v1.FileEntry.TagsEntry
 }
 var file_peerpolis_v1_core_proto_depIdxs = []int32{
 	1,  // 0: peerpolis.v1.GroupMember.role:type_name -> peerpolis.v1.GroupRole
-	2,  // 1: peerpolis.v1.GroupContract.ratio_policy:type_name -> peerpolis.v1.RatioPolicy
-	3,  // 2: peerpolis.v1.GroupContract.eviction_policy:type_name -> peerpolis.v1.PoolEvictionPolicy
-	15, // 3: peerpolis.v1.FileEntry.tags:type_name -> peerpolis.v1.FileEntry.TagsEntry
-	7,  // 4: peerpolis.v1.ContentManifest.files:type_name -> peerpolis.v1.FileEntry
-	8,  // 5: peerpolis.v1.ChannelReleaseEvent.manifest:type_name -> peerpolis.v1.ContentManifest
-	6,  // [6:6] is the sub-list for method output_type
-	6,  // [6:6] is the sub-list for method input_type
-	6,  // [6:6] is the sub-list for extension type_name
-	6,  // [6:6] is the sub-list for extension extendee
-	0,  // [0:6] is the sub-list for field type_name
+	3,  // 1: peerpolis.v1.GroupContract.ratio_policy:type_name -> peerpolis.v1.RatioPolicy
+	4,  // 2: peerpolis.v1.GroupContract.eviction_policy:type_name -> peerpolis.v1.PoolEvictionPolicy
+	2,  // 3: peerpolis.v1.GroupContract.default_swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
+	17, // 4: peerpolis.v1.FileEntry.tags:type_name -> peerpolis.v1.FileEntry.TagsEntry
+	8,  // 5: peerpolis.v1.ContentManifest.files:type_name -> peerpolis.v1.FileEntry
+	2,  // 6: peerpolis.v1.ContentManifest.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
+	9,  // 7: peerpolis.v1.ChannelReleaseEvent.manifest:type_name -> peerpolis.v1.ContentManifest
+	8,  // [8:8] is the sub-list for method output_type
+	8,  // [8:8] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_peerpolis_v1_core_proto_init() }
@@ -1502,8 +1712,8 @@ func file_peerpolis_v1_core_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_peerpolis_v1_core_proto_rawDesc), len(file_peerpolis_v1_core_proto_rawDesc)),
-			NumEnums:      4,
-			NumMessages:   12,
+			NumEnums:      5,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -1,12 +1,17 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
+	"path/filepath"
 	"sort"
+	"strings"
 
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
@@ -50,6 +55,37 @@ type GroupEventRecord struct {
 	Event        *pbv1.GroupEvent
 	AuthorUserID string
 	IsHead       bool
+}
+
+// GroupContractRecord mirrors a row in the group_contracts table.
+type GroupContractRecord struct {
+	Contract *pbv1.GroupContract
+	IsActive bool
+}
+
+// ShareMountRecord mirrors a row in the share_mounts table.
+type ShareMountRecord struct {
+	MountID              string
+	LocalPath            string
+	GroupID              string
+	RequestProactiveSeed bool
+	SwarmVisibility      pbv1.SwarmVisibility
+	InfoHashV2           []byte
+	InfoHashV1           []byte
+	LastIndexedAt        int64
+}
+
+// CatalogManifestRecord aggregates files_catalog entries per (group_id, manifest_id).
+type CatalogManifestRecord struct {
+	ManifestID      string
+	GroupID         string
+	OwnerUserID     string
+	InfoHashV2      []byte
+	InfoHashV1      []byte
+	SwarmVisibility pbv1.SwarmVisibility
+	FileCount       int
+	TotalSizeBytes  uint64
+	CreatedAt       int64
 }
 
 // Repository provides parameterized SQLite persistence for Control Plane entities.
@@ -620,4 +656,414 @@ func (r *Repository) GetMissingEvents(ctx context.Context, groupID string, remot
 	}
 
 	return ordered, nil
+}
+
+// UpsertGroupContract persists a GroupContract and marks it as the sole active contract for its group.
+func (r *Repository) UpsertGroupContract(ctx context.Context, c *pbv1.GroupContract) error {
+	if c == nil || c.ContractId == "" || c.GroupId == "" {
+		return fmt.Errorf("upsert group contract: contract_id and group_id are required")
+	}
+	raw, err := ppcrypto.MarshalDeterministic(c)
+	if err != nil {
+		return fmt.Errorf("upsert group contract %s: marshal: %w", c.ContractId, err)
+	}
+
+	tx, err := r.db.SQL().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("upsert group contract %s: begin tx: %w", c.ContractId, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE group_contracts SET is_active = 0 WHERE group_id = ? AND contract_id <> ?`,
+		c.GroupId, c.ContractId,
+	); err != nil {
+		return fmt.Errorf("upsert group contract %s: deactivate previous: %w", c.ContractId, err)
+	}
+
+	allowPush := 0
+	if c.AllowProactivePush {
+		allowPush = 1
+	}
+	allowBridge := 0
+	if c.AllowPublicSwarmBridge {
+		allowBridge = 1
+	}
+	defaultVis := int32(c.DefaultSwarmVisibility)
+	if defaultVis == 0 {
+		defaultVis = int32(pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED)
+	}
+
+	if _, err := tx.ExecContext(
+		ctx,
+		`INSERT INTO group_contracts (
+			contract_id, group_id, version, raw_protobuf,
+			min_pool_storage_bytes, allow_proactive_push, proactive_seed_target, max_proactive_push_bytes,
+			redundancy_factor, ratio_policy, default_retention_seconds, eviction_policy,
+			allow_public_swarm_bridge, default_swarm_visibility, is_active, effective_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+		ON CONFLICT(contract_id) DO UPDATE SET
+			version = excluded.version,
+			raw_protobuf = excluded.raw_protobuf,
+			min_pool_storage_bytes = excluded.min_pool_storage_bytes,
+			allow_proactive_push = excluded.allow_proactive_push,
+			proactive_seed_target = excluded.proactive_seed_target,
+			max_proactive_push_bytes = excluded.max_proactive_push_bytes,
+			redundancy_factor = excluded.redundancy_factor,
+			ratio_policy = excluded.ratio_policy,
+			default_retention_seconds = excluded.default_retention_seconds,
+			eviction_policy = excluded.eviction_policy,
+			allow_public_swarm_bridge = excluded.allow_public_swarm_bridge,
+			default_swarm_visibility = excluded.default_swarm_visibility,
+			is_active = 1,
+			effective_at = excluded.effective_at`,
+		c.ContractId, c.GroupId, c.Version, raw,
+		c.MinPoolStorageBytes, allowPush, c.ProactiveSeedTarget, c.MaxProactivePushBytes,
+		c.TargetRedundancyFactor, int32(c.RatioPolicy), c.DefaultRetentionSeconds, int32(c.EvictionPolicy),
+		allowBridge, defaultVis, c.EffectiveAt,
+	); err != nil {
+		return fmt.Errorf("upsert group contract %s: insert: %w", c.ContractId, err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("upsert group contract %s: commit: %w", c.ContractId, err)
+	}
+	return nil
+}
+
+// GetActiveGroupContract returns the currently active GroupContract for groupID, or ErrNotFound.
+func (r *Repository) GetActiveGroupContract(ctx context.Context, groupID string) (*pbv1.GroupContract, error) {
+	var raw []byte
+	var allowBridge int
+	var defaultVis int32
+	err := r.db.SQL().QueryRowContext(
+		ctx,
+		`SELECT raw_protobuf, allow_public_swarm_bridge, default_swarm_visibility
+		 FROM group_contracts
+		 WHERE group_id = ? AND is_active = 1
+		 ORDER BY version DESC, effective_at DESC
+		 LIMIT 1`,
+		groupID,
+	).Scan(&raw, &allowBridge, &defaultVis)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get active group contract %s: %w", groupID, err)
+	}
+
+	var c pbv1.GroupContract
+	if err := proto.Unmarshal(raw, &c); err != nil {
+		return nil, fmt.Errorf("get active group contract %s: unmarshal: %w", groupID, err)
+	}
+	// Ensure columns stay consistent if protobuf came from an older schema row.
+	if allowBridge != 0 {
+		c.AllowPublicSwarmBridge = true
+	}
+	if c.DefaultSwarmVisibility == pbv1.SwarmVisibility_SWARM_VISIBILITY_UNSPECIFIED && defaultVis != 0 {
+		c.DefaultSwarmVisibility = pbv1.SwarmVisibility(defaultVis)
+	}
+	return &c, nil
+}
+
+// UpsertShareMount inserts or updates a local ShareMount mapping (local_path, group_id).
+func (r *Repository) UpsertShareMount(ctx context.Context, m ShareMountRecord) error {
+	if m.MountID == "" || m.LocalPath == "" || m.GroupID == "" {
+		return fmt.Errorf("upsert share mount: mount_id, local_path, and group_id are required")
+	}
+	cleanPath := filepath.Clean(m.LocalPath)
+	proactive := 0
+	if m.RequestProactiveSeed {
+		proactive = 1
+	}
+	vis := int32(m.SwarmVisibility)
+	if vis == 0 {
+		vis = int32(pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED)
+	}
+
+	_, err := r.db.SQL().ExecContext(
+		ctx,
+		`INSERT INTO share_mounts (
+			mount_id, local_path, group_id, request_proactive_seed,
+			swarm_visibility, info_hash_v2, info_hash_v1, last_indexed_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(local_path, group_id) DO UPDATE SET
+			request_proactive_seed = excluded.request_proactive_seed,
+			swarm_visibility = excluded.swarm_visibility,
+			info_hash_v2 = excluded.info_hash_v2,
+			info_hash_v1 = excluded.info_hash_v1,
+			last_indexed_at = excluded.last_indexed_at`,
+		m.MountID, cleanPath, m.GroupID, proactive, vis, m.InfoHashV2, m.InfoHashV1, m.LastIndexedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("upsert share mount %s (%s): %w", cleanPath, m.GroupID, err)
+	}
+	return nil
+}
+
+// ListShareMounts returns persisted local share mounts, optionally filtered by groupID.
+func (r *Repository) ListShareMounts(ctx context.Context, groupID string) ([]ShareMountRecord, error) {
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if groupID != "" {
+		rows, err = r.db.SQL().QueryContext(
+			ctx,
+			`SELECT mount_id, local_path, group_id, request_proactive_seed,
+			        swarm_visibility, info_hash_v2, info_hash_v1, last_indexed_at
+			 FROM share_mounts WHERE group_id = ? ORDER BY local_path ASC, group_id ASC`,
+			groupID,
+		)
+	} else {
+		rows, err = r.db.SQL().QueryContext(
+			ctx,
+			`SELECT mount_id, local_path, group_id, request_proactive_seed,
+			        swarm_visibility, info_hash_v2, info_hash_v1, last_indexed_at
+			 FROM share_mounts ORDER BY local_path ASC, group_id ASC`,
+		)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list share mounts: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []ShareMountRecord
+	for rows.Next() {
+		var rec ShareMountRecord
+		var proactive int
+		var vis int32
+		if err := rows.Scan(
+			&rec.MountID, &rec.LocalPath, &rec.GroupID, &proactive,
+			&vis, &rec.InfoHashV2, &rec.InfoHashV1, &rec.LastIndexedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan share mount: %w", err)
+		}
+		rec.RequestProactiveSeed = proactive != 0
+		rec.SwarmVisibility = pbv1.SwarmVisibility(vis)
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate share mounts: %w", err)
+	}
+	return out, nil
+}
+
+// ListChildMountsOtherGroups returns strict descendant mount paths under localPath that are mounted
+// to a group other than groupID (and not also explicitly mounted to groupID).
+func (r *Repository) ListChildMountsOtherGroups(ctx context.Context, localPath, groupID string) ([]string, error) {
+	all, err := r.ListShareMounts(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	cleanRoot := filepath.Clean(localPath)
+
+	sameGroupPaths := make(map[string]struct{})
+	for _, m := range all {
+		if m.GroupID == groupID {
+			sameGroupPaths[filepath.Clean(m.LocalPath)] = struct{}{}
+		}
+	}
+
+	seen := make(map[string]struct{})
+	var excluded []string
+	for _, m := range all {
+		if m.GroupID == groupID {
+			continue
+		}
+		candidate := filepath.Clean(m.LocalPath)
+		if _, alsoInGroup := sameGroupPaths[candidate]; alsoInGroup {
+			continue
+		}
+		if isStrictDescendantPath(cleanRoot, candidate) {
+			if _, ok := seen[candidate]; !ok {
+				seen[candidate] = struct{}{}
+				excluded = append(excluded, candidate)
+			}
+		}
+	}
+	sort.Strings(excluded)
+	return excluded, nil
+}
+
+// ListAncestorMountsOtherGroups returns strict ancestor ShareMountRecords for localPath belonging
+// to groups other than groupID. Used to re-index parent mounts when a nested subdirectory is
+// mounted exclusively to a different group.
+func (r *Repository) ListAncestorMountsOtherGroups(ctx context.Context, localPath, groupID string) ([]ShareMountRecord, error) {
+	all, err := r.ListShareMounts(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	cleanChild := filepath.Clean(localPath)
+	var ancestors []ShareMountRecord
+	for _, m := range all {
+		if m.GroupID == groupID {
+			continue
+		}
+		if isStrictDescendantPath(filepath.Clean(m.LocalPath), cleanChild) {
+			ancestors = append(ancestors, m)
+		}
+	}
+	return ancestors, nil
+}
+
+func isStrictDescendantPath(parent, child string) bool {
+	if parent == child {
+		return false
+	}
+	rel, err := filepath.Rel(parent, child)
+	if err != nil {
+		return false
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return true
+}
+
+// IndexManifestFiles persists all FileEntry rows of manifest into files_catalog for groupID.
+func (r *Repository) IndexManifestFiles(ctx context.Context, groupID, ownerUserID string, manifest *pbv1.ContentManifest) error {
+	if groupID == "" || ownerUserID == "" || manifest == nil || manifest.ManifestId == "" {
+		return fmt.Errorf("index manifest files: group_id, owner_user_id, and manifest are required")
+	}
+
+	tx, err := r.db.SQL().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("index manifest files %s: begin tx: %w", manifest.ManifestId, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(
+		ctx,
+		`DELETE FROM files_catalog WHERE group_id = ? AND manifest_id = ?`,
+		groupID, manifest.ManifestId,
+	); err != nil {
+		return fmt.Errorf("index manifest files %s: clear old rows: %w", manifest.ManifestId, err)
+	}
+
+	vis := int32(manifest.SwarmVisibility)
+	if vis == 0 {
+		vis = int32(pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED)
+	}
+
+	for _, f := range manifest.Files {
+		tagsJSON := "{}"
+		if len(f.Tags) > 0 {
+			b, merr := json.Marshal(f.Tags)
+			if merr != nil {
+				return fmt.Errorf("index manifest files %s: marshal tags: %w", manifest.ManifestId, merr)
+			}
+			tagsJSON = string(b)
+		}
+		fileName := path.Base(f.RelativePath)
+		piecesRoot := f.PiecesRoot
+		if piecesRoot == nil {
+			piecesRoot = []byte{}
+		}
+		if _, err := tx.ExecContext(
+			ctx,
+			`INSERT INTO files_catalog (
+				manifest_id, group_id, owner_user_id, info_hash_v2, info_hash_v1,
+				swarm_visibility, pieces_root, relative_path, file_name,
+				size_bytes, mime_type, tags_json, created_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			manifest.ManifestId, groupID, ownerUserID, manifest.InfoHashV2, manifest.InfoHashV1,
+			vis, piecesRoot, f.RelativePath, fileName,
+			f.SizeBytes, f.MimeType, tagsJSON, manifest.CreatedAt,
+		); err != nil {
+			return fmt.Errorf("index manifest files %s (%s): insert row: %w", manifest.ManifestId, f.RelativePath, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("index manifest files %s: commit: %w", manifest.ManifestId, err)
+	}
+	return nil
+}
+
+// ListCatalogManifests summarizes discovered manifests in files_catalog, optionally filtered by groupID.
+func (r *Repository) ListCatalogManifests(ctx context.Context, groupID string) ([]CatalogManifestRecord, error) {
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	const baseQuery = `
+		SELECT manifest_id, group_id, owner_user_id, info_hash_v2, info_hash_v1,
+		       swarm_visibility, COUNT(1) AS file_count, COALESCE(SUM(size_bytes), 0) AS total_size,
+		       MIN(created_at) AS created_at
+		FROM files_catalog`
+	if groupID != "" {
+		rows, err = r.db.SQL().QueryContext(
+			ctx,
+			baseQuery+` WHERE group_id = ? GROUP BY group_id, manifest_id ORDER BY created_at DESC, manifest_id ASC`,
+			groupID,
+		)
+	} else {
+		rows, err = r.db.SQL().QueryContext(
+			ctx,
+			baseQuery+` GROUP BY group_id, manifest_id ORDER BY created_at DESC, manifest_id ASC`,
+		)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list catalog manifests: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []CatalogManifestRecord
+	for rows.Next() {
+		var rec CatalogManifestRecord
+		var vis int32
+		if err := rows.Scan(
+			&rec.ManifestID, &rec.GroupID, &rec.OwnerUserID,
+			&rec.InfoHashV2, &rec.InfoHashV1, &vis,
+			&rec.FileCount, &rec.TotalSizeBytes, &rec.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan catalog manifest: %w", err)
+		}
+		rec.SwarmVisibility = pbv1.SwarmVisibility(vis)
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate catalog manifests: %w", err)
+	}
+	return out, nil
+}
+
+// GetManifestByInfoHash returns the latest published ContentManifest matching (groupID, infoHashV2)
+// from the group's persisted MANIFEST_PUBLISH event log.
+func (r *Repository) GetManifestByInfoHash(ctx context.Context, groupID string, infoHashV2 []byte) (*pbv1.ContentManifest, error) {
+	rows, err := r.db.SQL().QueryContext(
+		ctx,
+		`SELECT raw_protobuf FROM group_events
+		 WHERE group_id = ? AND event_type = 'MANIFEST_PUBLISH'
+		 ORDER BY timestamp DESC, event_id DESC`,
+		groupID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get manifest by info_hash %s: %w", groupID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, fmt.Errorf("scan manifest event %s: %w", groupID, err)
+		}
+		var ev pbv1.GroupEvent
+		if err := proto.Unmarshal(raw, &ev); err != nil {
+			continue
+		}
+		var m pbv1.ContentManifest
+		if err := proto.Unmarshal(ev.Payload, &m); err != nil {
+			continue
+		}
+		if bytes.Equal(m.InfoHashV2, infoHashV2) {
+			return &m, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate manifest events %s: %w", groupID, err)
+	}
+	return nil, ErrNotFound
 }

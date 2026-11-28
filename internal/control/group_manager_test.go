@@ -198,3 +198,156 @@ func TestRendezvousKeyTopicRollover(t *testing.T) {
 		t.Fatalf("expected GossipSub topic to rotate across UTC day boundary, remained %q", topicDay1)
 	}
 }
+
+func TestPrivatePEXSigningAndDecoding(t *testing.T) {
+	ctx := context.Background()
+	id, err := ppcrypto.GenerateIdentity("pex-node", time.Now(), 0)
+	if err != nil {
+		t.Fatalf("GenerateIdentity: %v", err)
+	}
+	h, err := NewHost(ctx, id, HostConfig{
+		ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"},
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	defer func() { _ = h.Close() }()
+
+	infoHash := make([]byte, 32)
+	for i := range infoHash {
+		infoHash[i] = byte(i + 1)
+	}
+	ann := &pbv1.PrivatePEXAnnouncement{
+		GroupId:      "group-pex-1",
+		InfoHashV2:   infoHash,
+		Libp2PPeerId: h.PeerID().String(),
+		DirectAddrs:  []string{"127.0.0.1:42000"},
+		IsSeeder:     true,
+		Timestamp:    time.Now().UTC().Unix(),
+	}
+	if err := id.SignPrivatePEXAnnouncement(ann); err != nil {
+		t.Fatalf("SignPrivatePEXAnnouncement: %v", err)
+	}
+
+	wire, err := EncodePrivatePEXPlaintext(ann)
+	if err != nil {
+		t.Fatalf("EncodePrivatePEXPlaintext: %v", err)
+	}
+	decoded, err := DecodePrivatePEXPlaintext(wire)
+	if err != nil {
+		t.Fatalf("DecodePrivatePEXPlaintext: %v", err)
+	}
+	if decoded.GroupId != ann.GroupId || decoded.Libp2PPeerId != ann.Libp2PPeerId || !decoded.IsSeeder {
+		t.Fatalf("decoded PrivatePEX mismatch: %+v", decoded)
+	}
+
+	// Tampered direct_addrs must fail signature verification.
+	tampered := &pbv1.PrivatePEXAnnouncement{
+		GroupId:      ann.GroupId,
+		InfoHashV2:   ann.InfoHashV2,
+		Libp2PPeerId: ann.Libp2PPeerId,
+		DirectAddrs:  []string{"127.0.0.1:6666"},
+		IsSeeder:     ann.IsSeeder,
+		Timestamp:    ann.Timestamp,
+		Signature:    ann.Signature,
+	}
+	tamperedWire, err := EncodePrivatePEXPlaintext(tampered)
+	if err != nil {
+		t.Fatalf("EncodePrivatePEXPlaintext tampered: %v", err)
+	}
+	if _, err := DecodePrivatePEXPlaintext(tamperedWire); err == nil {
+		t.Fatal("expected DecodePrivatePEXPlaintext to reject tampered announcement")
+	}
+}
+
+func TestManifestPublishPolicyRejectionInIngestEnvelope(t *testing.T) {
+	ctx := context.Background()
+	id, err := ppcrypto.GenerateIdentity("policy-node", time.Now(), 0)
+	if err != nil {
+		t.Fatalf("GenerateIdentity: %v", err)
+	}
+	db, err := storage.Open(ctx, filepath.Join(t.TempDir(), "policy.db"))
+	if err != nil {
+		t.Fatalf("storage.Open: %v", err)
+	}
+	defer func() { _ = db.Close(context.Background()) }()
+	repo := storage.NewRepository(db)
+
+	h, err := NewHost(ctx, id, HostConfig{
+		ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"},
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	defer func() { _ = h.Close() }()
+
+	gm, err := NewGroupManager(ctx, h, repo, GroupManagerConfig{})
+	if err != nil {
+		t.Fatalf("NewGroupManager: %v", err)
+	}
+	defer func() { _ = gm.Close() }()
+
+	// Private group with allow_public_swarm_bridge = false (default).
+	summary, err := gm.CreateGroup(ctx, "Locked Private Group", pbv1.GroupTier_GROUP_TIER_PRIVATE, 0)
+	if err != nil {
+		t.Fatalf("CreateGroup: %v", err)
+	}
+	groupRec, err := repo.GetGroup(ctx, summary.GroupId)
+	if err != nil {
+		t.Fatalf("GetGroup: %v", err)
+	}
+
+	infoHash := make([]byte, 32)
+	infoHash[0] = 0xAA
+	badManifest := &pbv1.ContentManifest{
+		InfoHashV2:      infoHash,
+		PieceLength:     16384,
+		Title:           "unauthorized-hybrid",
+		TotalSizeBytes:  1024,
+		CreatedAt:       time.Now().UTC().Unix(),
+		SwarmVisibility: pbv1.SwarmVisibility_SWARM_VISIBILITY_HYBRID_RECIPROCAL,
+		Files: []*pbv1.FileEntry{{
+			RelativePath: "leak.txt",
+			SizeBytes:    1024,
+			PiecesRoot:   infoHash,
+		}},
+	}
+	if err := id.SignContentManifest(badManifest); err != nil {
+		t.Fatalf("SignContentManifest: %v", err)
+	}
+	manifestBytes, err := ppcrypto.MarshalDeterministic(badManifest)
+	if err != nil {
+		t.Fatalf("MarshalDeterministic manifest: %v", err)
+	}
+
+	ev := &pbv1.GroupEvent{
+		GroupId:   summary.GroupId,
+		KeyEpoch:  groupRec.KeyEpoch,
+		Timestamp: time.Now().UTC().Unix(),
+		EventType: "MANIFEST_PUBLISH",
+		Payload:   manifestBytes,
+	}
+	if err := id.SignGroupEvent(ev); err != nil {
+		t.Fatalf("SignGroupEvent: %v", err)
+	}
+	evBytes, err := ppcrypto.MarshalDeterministic(ev)
+	if err != nil {
+		t.Fatalf("MarshalDeterministic event: %v", err)
+	}
+	env, err := ppcrypto.SealGroupEnvelope(groupRec.GroupID, groupRec.KeyEpoch, groupRec.GroupSecret, evBytes)
+	if err != nil {
+		t.Fatalf("SealGroupEnvelope: %v", err)
+	}
+
+	if _, err := gm.IngestEnvelope(ctx, groupRec.GroupID, env, ""); err == nil {
+		t.Fatal("expected IngestEnvelope to reject HYBRID_RECIPROCAL manifest in locked private group")
+	}
+
+	manifests, err := repo.ListCatalogManifests(ctx, groupRec.GroupID)
+	if err != nil {
+		t.Fatalf("ListCatalogManifests: %v", err)
+	}
+	if len(manifests) != 0 {
+		t.Fatalf("expected 0 catalog manifests after policy rejection, got %d", len(manifests))
+	}
+}

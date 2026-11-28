@@ -27,6 +27,10 @@ const (
 	DaemonService_ListGroups_FullMethodName        = "/peerpolis.v1.DaemonService/ListGroups"
 	DaemonService_ListGroupEvents_FullMethodName   = "/peerpolis.v1.DaemonService/ListGroupEvents"
 	DaemonService_PublishGroupEvent_FullMethodName = "/peerpolis.v1.DaemonService/PublishGroupEvent"
+	DaemonService_AddShare_FullMethodName          = "/peerpolis.v1.DaemonService/AddShare"
+	DaemonService_ListShares_FullMethodName        = "/peerpolis.v1.DaemonService/ListShares"
+	DaemonService_DownloadContent_FullMethodName   = "/peerpolis.v1.DaemonService/DownloadContent"
+	DaemonService_GetSwarmStatus_FullMethodName    = "/peerpolis.v1.DaemonService/GetSwarmStatus"
 )
 
 // DaemonServiceClient is the client API for DaemonService service.
@@ -46,6 +50,11 @@ type DaemonServiceClient interface {
 	ListGroups(ctx context.Context, in *ListGroupsRequest, opts ...grpc.CallOption) (*ListGroupsResponse, error)
 	ListGroupEvents(ctx context.Context, in *ListGroupEventsRequest, opts ...grpc.CallOption) (*ListGroupEventsResponse, error)
 	PublishGroupEvent(ctx context.Context, in *PublishGroupEventRequest, opts ...grpc.CallOption) (*PublishGroupEventResponse, error)
+	// Milestone 2: Data Plane Bridge — Dual-Mode BitTorrent v2 Transfers
+	AddShare(ctx context.Context, in *AddShareRequest, opts ...grpc.CallOption) (*AddShareResponse, error)
+	ListShares(ctx context.Context, in *ListSharesRequest, opts ...grpc.CallOption) (*ListSharesResponse, error)
+	DownloadContent(ctx context.Context, in *DownloadContentRequest, opts ...grpc.CallOption) (*DownloadContentResponse, error)
+	GetSwarmStatus(ctx context.Context, in *GetSwarmStatusRequest, opts ...grpc.CallOption) (*GetSwarmStatusResponse, error)
 }
 
 type daemonServiceClient struct {
@@ -136,6 +145,46 @@ func (c *daemonServiceClient) PublishGroupEvent(ctx context.Context, in *Publish
 	return out, nil
 }
 
+func (c *daemonServiceClient) AddShare(ctx context.Context, in *AddShareRequest, opts ...grpc.CallOption) (*AddShareResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AddShareResponse)
+	err := c.cc.Invoke(ctx, DaemonService_AddShare_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ListShares(ctx context.Context, in *ListSharesRequest, opts ...grpc.CallOption) (*ListSharesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSharesResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ListShares_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) DownloadContent(ctx context.Context, in *DownloadContentRequest, opts ...grpc.CallOption) (*DownloadContentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DownloadContentResponse)
+	err := c.cc.Invoke(ctx, DaemonService_DownloadContent_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetSwarmStatus(ctx context.Context, in *GetSwarmStatusRequest, opts ...grpc.CallOption) (*GetSwarmStatusResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetSwarmStatusResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetSwarmStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DaemonServiceServer is the server API for DaemonService service.
 // All implementations must embed UnimplementedDaemonServiceServer
 // for forward compatibility.
@@ -153,6 +202,11 @@ type DaemonServiceServer interface {
 	ListGroups(context.Context, *ListGroupsRequest) (*ListGroupsResponse, error)
 	ListGroupEvents(context.Context, *ListGroupEventsRequest) (*ListGroupEventsResponse, error)
 	PublishGroupEvent(context.Context, *PublishGroupEventRequest) (*PublishGroupEventResponse, error)
+	// Milestone 2: Data Plane Bridge — Dual-Mode BitTorrent v2 Transfers
+	AddShare(context.Context, *AddShareRequest) (*AddShareResponse, error)
+	ListShares(context.Context, *ListSharesRequest) (*ListSharesResponse, error)
+	DownloadContent(context.Context, *DownloadContentRequest) (*DownloadContentResponse, error)
+	GetSwarmStatus(context.Context, *GetSwarmStatusRequest) (*GetSwarmStatusResponse, error)
 	mustEmbedUnimplementedDaemonServiceServer()
 }
 
@@ -186,6 +240,18 @@ func (UnimplementedDaemonServiceServer) ListGroupEvents(context.Context, *ListGr
 }
 func (UnimplementedDaemonServiceServer) PublishGroupEvent(context.Context, *PublishGroupEventRequest) (*PublishGroupEventResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PublishGroupEvent not implemented")
+}
+func (UnimplementedDaemonServiceServer) AddShare(context.Context, *AddShareRequest) (*AddShareResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AddShare not implemented")
+}
+func (UnimplementedDaemonServiceServer) ListShares(context.Context, *ListSharesRequest) (*ListSharesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListShares not implemented")
+}
+func (UnimplementedDaemonServiceServer) DownloadContent(context.Context, *DownloadContentRequest) (*DownloadContentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DownloadContent not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetSwarmStatus(context.Context, *GetSwarmStatusRequest) (*GetSwarmStatusResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSwarmStatus not implemented")
 }
 func (UnimplementedDaemonServiceServer) mustEmbedUnimplementedDaemonServiceServer() {}
 func (UnimplementedDaemonServiceServer) testEmbeddedByValue()                       {}
@@ -352,6 +418,78 @@ func _DaemonService_PublishGroupEvent_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_AddShare_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AddShareRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).AddShare(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_AddShare_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).AddShare(ctx, req.(*AddShareRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ListShares_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSharesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ListShares(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ListShares_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ListShares(ctx, req.(*ListSharesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_DownloadContent_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DownloadContentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).DownloadContent(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_DownloadContent_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).DownloadContent(ctx, req.(*DownloadContentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetSwarmStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSwarmStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetSwarmStatus(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetSwarmStatus_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetSwarmStatus(ctx, req.(*GetSwarmStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DaemonService_ServiceDesc is the grpc.ServiceDesc for DaemonService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -390,6 +528,22 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PublishGroupEvent",
 			Handler:    _DaemonService_PublishGroupEvent_Handler,
+		},
+		{
+			MethodName: "AddShare",
+			Handler:    _DaemonService_AddShare_Handler,
+		},
+		{
+			MethodName: "ListShares",
+			Handler:    _DaemonService_ListShares_Handler,
+		},
+		{
+			MethodName: "DownloadContent",
+			Handler:    _DaemonService_DownloadContent_Handler,
+		},
+		{
+			MethodName: "GetSwarmStatus",
+			Handler:    _DaemonService_GetSwarmStatus_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

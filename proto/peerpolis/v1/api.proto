@@ -20,6 +20,12 @@ service DaemonService {
   rpc ListGroups(ListGroupsRequest) returns (ListGroupsResponse);
   rpc ListGroupEvents(ListGroupEventsRequest) returns (ListGroupEventsResponse);
   rpc PublishGroupEvent(PublishGroupEventRequest) returns (PublishGroupEventResponse);
+
+  // Milestone 2: Data Plane Bridge — Dual-Mode BitTorrent v2 Transfers
+  rpc AddShare(AddShareRequest) returns (AddShareResponse);
+  rpc ListShares(ListSharesRequest) returns (ListSharesResponse);
+  rpc DownloadContent(DownloadContentRequest) returns (DownloadContentResponse);
+  rpc GetSwarmStatus(GetSwarmStatusRequest) returns (GetSwarmStatusResponse);
 }
 
 message PingRequest {}
@@ -62,6 +68,8 @@ message GroupSummary {
   uint32 event_count = 7;
   uint32 active_peer_count = 8;
   int64 created_at = 9;
+  bool allow_public_swarm_bridge = 10;
+  SwarmVisibility default_swarm_visibility = 11;
 }
 
 message GroupEventRecord {
@@ -74,6 +82,8 @@ message CreateGroupRequest {
   string name = 1;
   GroupTier tier = 2;
   uint64 local_pool_cap_bytes = 3;
+  bool allow_public_swarm_bridge = 4;
+  SwarmVisibility default_swarm_visibility = 5;
 }
 
 message CreateGroupResponse {
@@ -122,4 +132,88 @@ message PublishGroupEventRequest {
 
 message PublishGroupEventResponse {
   GroupEvent event = 1;
+}
+
+// Milestone 2: Data Plane Bridge messages
+
+message ShareMountInfo {
+  string mount_id = 1;
+  string local_path = 2;
+  string group_id = 3;
+  bool request_proactive_seed = 4;
+  SwarmVisibility swarm_visibility = 5;
+  string info_hash_v2_hex = 6;
+  string info_hash_v1_hex = 7;
+  int64 last_indexed_at = 8;
+}
+
+message CatalogManifestSummary {
+  string manifest_id = 1;
+  string group_id = 2;
+  string owner_user_id = 3;
+  string info_hash_v2_hex = 4;
+  string info_hash_v1_hex = 5;
+  SwarmVisibility swarm_visibility = 6;
+  uint32 file_count = 7;
+  uint64 total_size_bytes = 8;
+  int64 created_at = 9;
+}
+
+message SwarmStatus {
+  string group_id = 1;
+  string info_hash_v2_hex = 2;
+  string info_hash_v1_hex = 3;
+  SwarmVisibility swarm_visibility = 4;
+  string client_plane = 5; // "private" or "public"
+  uint64 total_bytes = 6;
+  uint64 completed_bytes = 7;
+  uint32 active_peers = 8;
+  uint32 connected_seeders = 9;
+  bool is_seeding = 10;
+  bool complete = 11;
+}
+
+message AddShareRequest {
+  string group_id = 1;
+  string local_path = 2;
+  string title = 3;
+  SwarmVisibility swarm_visibility = 4;
+  repeated string public_trackers = 5;
+  bool generate_hybrid = 6;
+  bool request_proactive_seed = 7;
+}
+
+message AddShareResponse {
+  ShareMountInfo mount = 1;
+  ContentManifest manifest = 2;
+  GroupEvent event = 3;
+}
+
+message ListSharesRequest {
+  string group_id = 1;
+}
+
+message ListSharesResponse {
+  repeated ShareMountInfo mounts = 1;
+  repeated CatalogManifestSummary manifests = 2;
+}
+
+message DownloadContentRequest {
+  string group_id = 1;
+  string info_hash_v2_hex = 2;
+  string dest_dir = 3;
+  bool wait = 4;
+}
+
+message DownloadContentResponse {
+  SwarmStatus status = 1;
+}
+
+message GetSwarmStatusRequest {
+  string group_id = 1;
+  string info_hash_v2_hex = 2;
+}
+
+message GetSwarmStatusResponse {
+  SwarmStatus status = 1;
 }

@@ -2,32 +2,49 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/peerpolis/peerpolis/internal/control"
+	"github.com/peerpolis/peerpolis/internal/data"
+	"github.com/peerpolis/peerpolis/internal/indexer"
+	"github.com/peerpolis/peerpolis/internal/storage"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-const daemonVersion = "0.1.0-m1"
+const daemonVersion = "0.2.0-m2"
 
-// GRPCServer exposes the minimal Milestone 1 DaemonService Control API over local TCP or Unix socket.
+// GRPCServer exposes the local DaemonService Control API over local TCP or Unix socket.
 type GRPCServer struct {
 	pbv1.UnimplementedDaemonServiceServer
 
 	host      *control.Host
 	groups    *control.GroupManager
+	repo      *storage.Repository
+	swarm     *data.SwarmEngine
+	watcher   *indexer.Watcher
 	startedAt time.Time
 	server    *grpc.Server
 	listener  net.Listener
 	unixPath  string
+}
+
+// AttachDataPlane wires the Milestone 2 storage repository, SwarmEngine, and mount Watcher
+// into the gRPC server.
+func (s *GRPCServer) AttachDataPlane(repo *storage.Repository, swarm *data.SwarmEngine, watcher *indexer.Watcher) {
+	s.repo = repo
+	s.swarm = swarm
+	s.watcher = watcher
 }
 
 // NewGRPCServer binds a local gRPC listener (127.0.0.1:<port> or unix:///path/to/sock)
@@ -134,7 +151,14 @@ func (s *GRPCServer) CreateGroup(ctx context.Context, req *pbv1.CreateGroupReque
 	if tier == pbv1.GroupTier_GROUP_TIER_UNSPECIFIED {
 		tier = pbv1.GroupTier_GROUP_TIER_PRIVATE
 	}
-	summary, err := s.groups.CreateGroup(ctx, req.GetName(), tier, req.GetLocalPoolCapBytes())
+	summary, err := s.groups.CreateGroupWithPolicy(
+		ctx,
+		req.GetName(),
+		tier,
+		req.GetLocalPoolCapBytes(),
+		req.GetAllowPublicSwarmBridge(),
+		req.GetDefaultSwarmVisibility(),
+	)
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "create group: %v", err)
 	}
@@ -206,4 +230,241 @@ func (s *GRPCServer) PublishGroupEvent(ctx context.Context, req *pbv1.PublishGro
 		return nil, status.Errorf(codes.InvalidArgument, "publish group event: %v", err)
 	}
 	return &pbv1.PublishGroupEventResponse{Event: ev}, nil
+}
+
+func (s *GRPCServer) AddShare(ctx context.Context, req *pbv1.AddShareRequest) (*pbv1.AddShareResponse, error) {
+	if s.swarm == nil || s.repo == nil {
+		return nil, status.Error(codes.FailedPrecondition, "data plane is not initialized")
+	}
+	if req.GetGroupId() == "" || req.GetLocalPath() == "" {
+		return nil, status.Error(codes.InvalidArgument, "group_id and local_path are required")
+	}
+
+	absPath, err := normalizeLocalMountPath(req.GetLocalPath())
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "resolve local_path: %v", err)
+	}
+
+	excludes, err := s.repo.ListChildMountsOtherGroups(ctx, absPath, req.GetGroupId())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "resolve excluded child mounts: %v", err)
+	}
+
+	manifest, err := s.swarm.IndexAndSeed(ctx, data.IndexRequest{
+		GroupID:              req.GetGroupId(),
+		LocalPath:            absPath,
+		Title:                req.GetTitle(),
+		SwarmVisibility:      req.GetSwarmVisibility(),
+		GenerateHybrid:       req.GetGenerateHybrid(),
+		PublicTrackers:       req.GetPublicTrackers(),
+		RequestProactiveSeed: req.GetRequestProactiveSeed(),
+		ExcludeSubpaths:      excludes,
+	})
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "add share: %v", err)
+	}
+
+	mountRec := storage.ShareMountRecord{
+		MountID:              deriveMountID(req.GetGroupId(), absPath),
+		LocalPath:            absPath,
+		GroupID:              req.GetGroupId(),
+		RequestProactiveSeed: req.GetRequestProactiveSeed(),
+		SwarmVisibility:      manifest.SwarmVisibility,
+		InfoHashV2:           manifest.InfoHashV2,
+		InfoHashV1:           manifest.InfoHashV1,
+		LastIndexedAt:        manifest.CreatedAt,
+	}
+	if err := s.repo.UpsertShareMount(ctx, mountRec); err != nil {
+		return nil, status.Errorf(codes.Internal, "persist share mount: %v", err)
+	}
+
+	ev, err := s.groups.PublishManifest(ctx, req.GetGroupId(), manifest)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "publish manifest: %v", err)
+	}
+
+	if s.watcher != nil {
+		_ = s.watcher.AddMount(indexer.WatchTarget{
+			GroupID:         req.GetGroupId(),
+			LocalPath:       absPath,
+			ExcludeSubpaths: excludes,
+		})
+	}
+
+	// Enforce subdirectory permission boundary: if an ancestor directory is mounted to another group,
+	// re-index that ancestor mount so this narrower mount's files are excluded from the parent group.
+	if ancestors, aerr := s.repo.ListAncestorMountsOtherGroups(ctx, absPath, req.GetGroupId()); aerr == nil {
+		for _, anc := range ancestors {
+			ancExcludes, eerr := s.repo.ListChildMountsOtherGroups(ctx, anc.LocalPath, anc.GroupID)
+			if eerr != nil {
+				continue
+			}
+			ancManifest, ierr := s.swarm.IndexAndSeed(ctx, data.IndexRequest{
+				GroupID:              anc.GroupID,
+				LocalPath:            anc.LocalPath,
+				SwarmVisibility:      anc.SwarmVisibility,
+				GenerateHybrid:       len(anc.InfoHashV1) == 20,
+				RequestProactiveSeed: anc.RequestProactiveSeed,
+				ExcludeSubpaths:      ancExcludes,
+			})
+			if ierr != nil {
+				continue
+			}
+			anc.InfoHashV2 = ancManifest.InfoHashV2
+			anc.InfoHashV1 = ancManifest.InfoHashV1
+			anc.LastIndexedAt = ancManifest.CreatedAt
+			_ = s.repo.UpsertShareMount(ctx, anc)
+			_, _ = s.groups.PublishManifest(ctx, anc.GroupID, ancManifest)
+			if s.watcher != nil {
+				_ = s.watcher.AddMount(indexer.WatchTarget{
+					GroupID:         anc.GroupID,
+					LocalPath:       anc.LocalPath,
+					ExcludeSubpaths: ancExcludes,
+				})
+			}
+		}
+	}
+
+	return &pbv1.AddShareResponse{
+		Mount:    shareMountToProto(mountRec),
+		Manifest: manifest,
+		Event:    ev,
+	}, nil
+}
+
+func (s *GRPCServer) ListShares(ctx context.Context, req *pbv1.ListSharesRequest) (*pbv1.ListSharesResponse, error) {
+	if s.repo == nil {
+		return nil, status.Error(codes.FailedPrecondition, "storage repository is not initialized")
+	}
+	mounts, err := s.repo.ListShareMounts(ctx, req.GetGroupId())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list share mounts: %v", err)
+	}
+	manifests, err := s.repo.ListCatalogManifests(ctx, req.GetGroupId())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list catalog manifests: %v", err)
+	}
+
+	resp := &pbv1.ListSharesResponse{
+		Mounts:    make([]*pbv1.ShareMountInfo, 0, len(mounts)),
+		Manifests: make([]*pbv1.CatalogManifestSummary, 0, len(manifests)),
+	}
+	for _, m := range mounts {
+		resp.Mounts = append(resp.Mounts, shareMountToProto(m))
+	}
+	for _, cm := range manifests {
+		resp.Manifests = append(resp.Manifests, &pbv1.CatalogManifestSummary{
+			ManifestId:      cm.ManifestID,
+			GroupId:         cm.GroupID,
+			OwnerUserId:     cm.OwnerUserID,
+			InfoHashV2Hex:   hex.EncodeToString(cm.InfoHashV2),
+			InfoHashV1Hex:   hex.EncodeToString(cm.InfoHashV1),
+			SwarmVisibility: cm.SwarmVisibility,
+			FileCount:       uint32(cm.FileCount),
+			TotalSizeBytes:  cm.TotalSizeBytes,
+			CreatedAt:       cm.CreatedAt,
+		})
+	}
+	return resp, nil
+}
+
+func (s *GRPCServer) DownloadContent(ctx context.Context, req *pbv1.DownloadContentRequest) (*pbv1.DownloadContentResponse, error) {
+	if s.swarm == nil || s.repo == nil {
+		return nil, status.Error(codes.FailedPrecondition, "data plane is not initialized")
+	}
+	if req.GetGroupId() == "" || req.GetInfoHashV2Hex() == "" || req.GetDestDir() == "" {
+		return nil, status.Error(codes.InvalidArgument, "group_id, info_hash_v2_hex, and dest_dir are required")
+	}
+
+	infoHashV2, err := hex.DecodeString(strings.TrimSpace(req.GetInfoHashV2Hex()))
+	if err != nil || len(infoHashV2) != sha256.Size {
+		return nil, status.Error(codes.InvalidArgument, "info_hash_v2_hex must be a 64-character hex SHA-256 hash")
+	}
+
+	manifest, err := s.repo.GetManifestByInfoHash(ctx, req.GetGroupId(), infoHashV2)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, status.Errorf(codes.NotFound, "manifest %s not found in group %s", req.GetInfoHashV2Hex(), req.GetGroupId())
+		}
+		return nil, status.Errorf(codes.Internal, "lookup manifest: %v", err)
+	}
+
+	handle, err := s.swarm.EnsureSwarm(ctx, req.GetGroupId(), manifest, req.GetDestDir())
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "ensure swarm: %v", err)
+	}
+	if req.GetWait() {
+		if err := handle.WaitComplete(ctx); err != nil {
+			return nil, status.Errorf(codes.DeadlineExceeded, "download wait failed: %v", err)
+		}
+	}
+	return &pbv1.DownloadContentResponse{
+		Status: swarmStatsToProto(handle.Stats()),
+	}, nil
+}
+
+func (s *GRPCServer) GetSwarmStatus(ctx context.Context, req *pbv1.GetSwarmStatusRequest) (*pbv1.GetSwarmStatusResponse, error) {
+	if s.swarm == nil {
+		return nil, status.Error(codes.FailedPrecondition, "data plane is not initialized")
+	}
+	if req.GetGroupId() == "" || req.GetInfoHashV2Hex() == "" {
+		return nil, status.Error(codes.InvalidArgument, "group_id and info_hash_v2_hex are required")
+	}
+	infoHashV2, err := hex.DecodeString(strings.TrimSpace(req.GetInfoHashV2Hex()))
+	if err != nil || len(infoHashV2) != sha256.Size {
+		return nil, status.Error(codes.InvalidArgument, "info_hash_v2_hex must be a 64-character hex SHA-256 hash")
+	}
+	st, err := s.swarm.SwarmHealth(ctx, req.GetGroupId(), infoHashV2)
+	if err != nil {
+		return nil, status.Errorf(codes.NotFound, "swarm status: %v", err)
+	}
+	return &pbv1.GetSwarmStatusResponse{
+		Status: swarmStatsToProto(st),
+	}, nil
+}
+
+func normalizeLocalMountPath(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	abs = filepath.Clean(abs)
+	if resolved, rerr := filepath.EvalSymlinks(abs); rerr == nil {
+		return filepath.Clean(resolved), nil
+	}
+	return abs, nil
+}
+
+func deriveMountID(groupID, absPath string) string {
+	sum := sha256.Sum256([]byte(groupID + "|" + absPath))
+	return hex.EncodeToString(sum[:16])
+}
+
+func shareMountToProto(m storage.ShareMountRecord) *pbv1.ShareMountInfo {
+	return &pbv1.ShareMountInfo{
+		MountId:              m.MountID,
+		LocalPath:            m.LocalPath,
+		GroupId:              m.GroupID,
+		RequestProactiveSeed: m.RequestProactiveSeed,
+		SwarmVisibility:      m.SwarmVisibility,
+		InfoHashV2Hex:        hex.EncodeToString(m.InfoHashV2),
+		InfoHashV1Hex:        hex.EncodeToString(m.InfoHashV1),
+		LastIndexedAt:        m.LastIndexedAt,
+	}
+}
+
+func swarmStatsToProto(st data.SwarmStats) *pbv1.SwarmStatus {
+	return &pbv1.SwarmStatus{
+		GroupId:          st.GroupID,
+		InfoHashV2Hex:    st.InfoHashV2Hex,
+		InfoHashV1Hex:    st.InfoHashV1Hex,
+		SwarmVisibility:  st.Visibility,
+		ClientPlane:      st.ClientPlane,
+		TotalBytes:       uint64(max(st.TotalBytes, 0)),
+		CompletedBytes:   uint64(max(st.CompletedBytes, 0)),
+		ActivePeers:      uint32(max(st.ActivePeers, 0)),
+		ConnectedSeeders: uint32(max(st.ConnectedSeeders, 0)),
+		IsSeeding:        st.IsSeeding,
+		Complete:         st.Complete,
+	}
 }

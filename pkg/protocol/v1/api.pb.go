@@ -338,18 +338,20 @@ func (x *GroupInvite) GetInviterSignature() []byte {
 }
 
 type GroupSummary struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	GroupId           string                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
-	Name              string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Tier              GroupTier              `protobuf:"varint,3,opt,name=tier,proto3,enum=peerpolis.v1.GroupTier" json:"tier,omitempty"`
-	KeyEpoch          uint64                 `protobuf:"varint,4,opt,name=key_epoch,json=keyEpoch,proto3" json:"key_epoch,omitempty"`
-	LocalPoolCapBytes uint64                 `protobuf:"varint,5,opt,name=local_pool_cap_bytes,json=localPoolCapBytes,proto3" json:"local_pool_cap_bytes,omitempty"`
-	MemberCount       uint32                 `protobuf:"varint,6,opt,name=member_count,json=memberCount,proto3" json:"member_count,omitempty"`
-	EventCount        uint32                 `protobuf:"varint,7,opt,name=event_count,json=eventCount,proto3" json:"event_count,omitempty"`
-	ActivePeerCount   uint32                 `protobuf:"varint,8,opt,name=active_peer_count,json=activePeerCount,proto3" json:"active_peer_count,omitempty"`
-	CreatedAt         int64                  `protobuf:"varint,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	state                  protoimpl.MessageState `protogen:"open.v1"`
+	GroupId                string                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	Name                   string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Tier                   GroupTier              `protobuf:"varint,3,opt,name=tier,proto3,enum=peerpolis.v1.GroupTier" json:"tier,omitempty"`
+	KeyEpoch               uint64                 `protobuf:"varint,4,opt,name=key_epoch,json=keyEpoch,proto3" json:"key_epoch,omitempty"`
+	LocalPoolCapBytes      uint64                 `protobuf:"varint,5,opt,name=local_pool_cap_bytes,json=localPoolCapBytes,proto3" json:"local_pool_cap_bytes,omitempty"`
+	MemberCount            uint32                 `protobuf:"varint,6,opt,name=member_count,json=memberCount,proto3" json:"member_count,omitempty"`
+	EventCount             uint32                 `protobuf:"varint,7,opt,name=event_count,json=eventCount,proto3" json:"event_count,omitempty"`
+	ActivePeerCount        uint32                 `protobuf:"varint,8,opt,name=active_peer_count,json=activePeerCount,proto3" json:"active_peer_count,omitempty"`
+	CreatedAt              int64                  `protobuf:"varint,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	AllowPublicSwarmBridge bool                   `protobuf:"varint,10,opt,name=allow_public_swarm_bridge,json=allowPublicSwarmBridge,proto3" json:"allow_public_swarm_bridge,omitempty"`
+	DefaultSwarmVisibility SwarmVisibility        `protobuf:"varint,11,opt,name=default_swarm_visibility,json=defaultSwarmVisibility,proto3,enum=peerpolis.v1.SwarmVisibility" json:"default_swarm_visibility,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *GroupSummary) Reset() {
@@ -445,6 +447,20 @@ func (x *GroupSummary) GetCreatedAt() int64 {
 	return 0
 }
 
+func (x *GroupSummary) GetAllowPublicSwarmBridge() bool {
+	if x != nil {
+		return x.AllowPublicSwarmBridge
+	}
+	return false
+}
+
+func (x *GroupSummary) GetDefaultSwarmVisibility() SwarmVisibility {
+	if x != nil {
+		return x.DefaultSwarmVisibility
+	}
+	return SwarmVisibility_SWARM_VISIBILITY_UNSPECIFIED
+}
+
 type GroupEventRecord struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Event         *GroupEvent            `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
@@ -506,12 +522,14 @@ func (x *GroupEventRecord) GetIsHead() bool {
 }
 
 type CreateGroupRequest struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	Name              string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Tier              GroupTier              `protobuf:"varint,2,opt,name=tier,proto3,enum=peerpolis.v1.GroupTier" json:"tier,omitempty"`
-	LocalPoolCapBytes uint64                 `protobuf:"varint,3,opt,name=local_pool_cap_bytes,json=localPoolCapBytes,proto3" json:"local_pool_cap_bytes,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	state                  protoimpl.MessageState `protogen:"open.v1"`
+	Name                   string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Tier                   GroupTier              `protobuf:"varint,2,opt,name=tier,proto3,enum=peerpolis.v1.GroupTier" json:"tier,omitempty"`
+	LocalPoolCapBytes      uint64                 `protobuf:"varint,3,opt,name=local_pool_cap_bytes,json=localPoolCapBytes,proto3" json:"local_pool_cap_bytes,omitempty"`
+	AllowPublicSwarmBridge bool                   `protobuf:"varint,4,opt,name=allow_public_swarm_bridge,json=allowPublicSwarmBridge,proto3" json:"allow_public_swarm_bridge,omitempty"`
+	DefaultSwarmVisibility SwarmVisibility        `protobuf:"varint,5,opt,name=default_swarm_visibility,json=defaultSwarmVisibility,proto3,enum=peerpolis.v1.SwarmVisibility" json:"default_swarm_visibility,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *CreateGroupRequest) Reset() {
@@ -563,6 +581,20 @@ func (x *CreateGroupRequest) GetLocalPoolCapBytes() uint64 {
 		return x.LocalPoolCapBytes
 	}
 	return 0
+}
+
+func (x *CreateGroupRequest) GetAllowPublicSwarmBridge() bool {
+	if x != nil {
+		return x.AllowPublicSwarmBridge
+	}
+	return false
+}
+
+func (x *CreateGroupRequest) GetDefaultSwarmVisibility() SwarmVisibility {
+	if x != nil {
+		return x.DefaultSwarmVisibility
+	}
+	return SwarmVisibility_SWARM_VISIBILITY_UNSPECIFIED
 }
 
 type CreateGroupResponse struct {
@@ -1089,6 +1121,794 @@ func (x *PublishGroupEventResponse) GetEvent() *GroupEvent {
 	return nil
 }
 
+type ShareMountInfo struct {
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	MountId              string                 `protobuf:"bytes,1,opt,name=mount_id,json=mountId,proto3" json:"mount_id,omitempty"`
+	LocalPath            string                 `protobuf:"bytes,2,opt,name=local_path,json=localPath,proto3" json:"local_path,omitempty"`
+	GroupId              string                 `protobuf:"bytes,3,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	RequestProactiveSeed bool                   `protobuf:"varint,4,opt,name=request_proactive_seed,json=requestProactiveSeed,proto3" json:"request_proactive_seed,omitempty"`
+	SwarmVisibility      SwarmVisibility        `protobuf:"varint,5,opt,name=swarm_visibility,json=swarmVisibility,proto3,enum=peerpolis.v1.SwarmVisibility" json:"swarm_visibility,omitempty"`
+	InfoHashV2Hex        string                 `protobuf:"bytes,6,opt,name=info_hash_v2_hex,json=infoHashV2Hex,proto3" json:"info_hash_v2_hex,omitempty"`
+	InfoHashV1Hex        string                 `protobuf:"bytes,7,opt,name=info_hash_v1_hex,json=infoHashV1Hex,proto3" json:"info_hash_v1_hex,omitempty"`
+	LastIndexedAt        int64                  `protobuf:"varint,8,opt,name=last_indexed_at,json=lastIndexedAt,proto3" json:"last_indexed_at,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *ShareMountInfo) Reset() {
+	*x = ShareMountInfo{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShareMountInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShareMountInfo) ProtoMessage() {}
+
+func (x *ShareMountInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShareMountInfo.ProtoReflect.Descriptor instead.
+func (*ShareMountInfo) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ShareMountInfo) GetMountId() string {
+	if x != nil {
+		return x.MountId
+	}
+	return ""
+}
+
+func (x *ShareMountInfo) GetLocalPath() string {
+	if x != nil {
+		return x.LocalPath
+	}
+	return ""
+}
+
+func (x *ShareMountInfo) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *ShareMountInfo) GetRequestProactiveSeed() bool {
+	if x != nil {
+		return x.RequestProactiveSeed
+	}
+	return false
+}
+
+func (x *ShareMountInfo) GetSwarmVisibility() SwarmVisibility {
+	if x != nil {
+		return x.SwarmVisibility
+	}
+	return SwarmVisibility_SWARM_VISIBILITY_UNSPECIFIED
+}
+
+func (x *ShareMountInfo) GetInfoHashV2Hex() string {
+	if x != nil {
+		return x.InfoHashV2Hex
+	}
+	return ""
+}
+
+func (x *ShareMountInfo) GetInfoHashV1Hex() string {
+	if x != nil {
+		return x.InfoHashV1Hex
+	}
+	return ""
+}
+
+func (x *ShareMountInfo) GetLastIndexedAt() int64 {
+	if x != nil {
+		return x.LastIndexedAt
+	}
+	return 0
+}
+
+type CatalogManifestSummary struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	ManifestId      string                 `protobuf:"bytes,1,opt,name=manifest_id,json=manifestId,proto3" json:"manifest_id,omitempty"`
+	GroupId         string                 `protobuf:"bytes,2,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	OwnerUserId     string                 `protobuf:"bytes,3,opt,name=owner_user_id,json=ownerUserId,proto3" json:"owner_user_id,omitempty"`
+	InfoHashV2Hex   string                 `protobuf:"bytes,4,opt,name=info_hash_v2_hex,json=infoHashV2Hex,proto3" json:"info_hash_v2_hex,omitempty"`
+	InfoHashV1Hex   string                 `protobuf:"bytes,5,opt,name=info_hash_v1_hex,json=infoHashV1Hex,proto3" json:"info_hash_v1_hex,omitempty"`
+	SwarmVisibility SwarmVisibility        `protobuf:"varint,6,opt,name=swarm_visibility,json=swarmVisibility,proto3,enum=peerpolis.v1.SwarmVisibility" json:"swarm_visibility,omitempty"`
+	FileCount       uint32                 `protobuf:"varint,7,opt,name=file_count,json=fileCount,proto3" json:"file_count,omitempty"`
+	TotalSizeBytes  uint64                 `protobuf:"varint,8,opt,name=total_size_bytes,json=totalSizeBytes,proto3" json:"total_size_bytes,omitempty"`
+	CreatedAt       int64                  `protobuf:"varint,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *CatalogManifestSummary) Reset() {
+	*x = CatalogManifestSummary{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CatalogManifestSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CatalogManifestSummary) ProtoMessage() {}
+
+func (x *CatalogManifestSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CatalogManifestSummary.ProtoReflect.Descriptor instead.
+func (*CatalogManifestSummary) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *CatalogManifestSummary) GetManifestId() string {
+	if x != nil {
+		return x.ManifestId
+	}
+	return ""
+}
+
+func (x *CatalogManifestSummary) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *CatalogManifestSummary) GetOwnerUserId() string {
+	if x != nil {
+		return x.OwnerUserId
+	}
+	return ""
+}
+
+func (x *CatalogManifestSummary) GetInfoHashV2Hex() string {
+	if x != nil {
+		return x.InfoHashV2Hex
+	}
+	return ""
+}
+
+func (x *CatalogManifestSummary) GetInfoHashV1Hex() string {
+	if x != nil {
+		return x.InfoHashV1Hex
+	}
+	return ""
+}
+
+func (x *CatalogManifestSummary) GetSwarmVisibility() SwarmVisibility {
+	if x != nil {
+		return x.SwarmVisibility
+	}
+	return SwarmVisibility_SWARM_VISIBILITY_UNSPECIFIED
+}
+
+func (x *CatalogManifestSummary) GetFileCount() uint32 {
+	if x != nil {
+		return x.FileCount
+	}
+	return 0
+}
+
+func (x *CatalogManifestSummary) GetTotalSizeBytes() uint64 {
+	if x != nil {
+		return x.TotalSizeBytes
+	}
+	return 0
+}
+
+func (x *CatalogManifestSummary) GetCreatedAt() int64 {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return 0
+}
+
+type SwarmStatus struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	GroupId          string                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	InfoHashV2Hex    string                 `protobuf:"bytes,2,opt,name=info_hash_v2_hex,json=infoHashV2Hex,proto3" json:"info_hash_v2_hex,omitempty"`
+	InfoHashV1Hex    string                 `protobuf:"bytes,3,opt,name=info_hash_v1_hex,json=infoHashV1Hex,proto3" json:"info_hash_v1_hex,omitempty"`
+	SwarmVisibility  SwarmVisibility        `protobuf:"varint,4,opt,name=swarm_visibility,json=swarmVisibility,proto3,enum=peerpolis.v1.SwarmVisibility" json:"swarm_visibility,omitempty"`
+	ClientPlane      string                 `protobuf:"bytes,5,opt,name=client_plane,json=clientPlane,proto3" json:"client_plane,omitempty"` // "private" or "public"
+	TotalBytes       uint64                 `protobuf:"varint,6,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"`
+	CompletedBytes   uint64                 `protobuf:"varint,7,opt,name=completed_bytes,json=completedBytes,proto3" json:"completed_bytes,omitempty"`
+	ActivePeers      uint32                 `protobuf:"varint,8,opt,name=active_peers,json=activePeers,proto3" json:"active_peers,omitempty"`
+	ConnectedSeeders uint32                 `protobuf:"varint,9,opt,name=connected_seeders,json=connectedSeeders,proto3" json:"connected_seeders,omitempty"`
+	IsSeeding        bool                   `protobuf:"varint,10,opt,name=is_seeding,json=isSeeding,proto3" json:"is_seeding,omitempty"`
+	Complete         bool                   `protobuf:"varint,11,opt,name=complete,proto3" json:"complete,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *SwarmStatus) Reset() {
+	*x = SwarmStatus{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SwarmStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SwarmStatus) ProtoMessage() {}
+
+func (x *SwarmStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SwarmStatus.ProtoReflect.Descriptor instead.
+func (*SwarmStatus) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *SwarmStatus) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *SwarmStatus) GetInfoHashV2Hex() string {
+	if x != nil {
+		return x.InfoHashV2Hex
+	}
+	return ""
+}
+
+func (x *SwarmStatus) GetInfoHashV1Hex() string {
+	if x != nil {
+		return x.InfoHashV1Hex
+	}
+	return ""
+}
+
+func (x *SwarmStatus) GetSwarmVisibility() SwarmVisibility {
+	if x != nil {
+		return x.SwarmVisibility
+	}
+	return SwarmVisibility_SWARM_VISIBILITY_UNSPECIFIED
+}
+
+func (x *SwarmStatus) GetClientPlane() string {
+	if x != nil {
+		return x.ClientPlane
+	}
+	return ""
+}
+
+func (x *SwarmStatus) GetTotalBytes() uint64 {
+	if x != nil {
+		return x.TotalBytes
+	}
+	return 0
+}
+
+func (x *SwarmStatus) GetCompletedBytes() uint64 {
+	if x != nil {
+		return x.CompletedBytes
+	}
+	return 0
+}
+
+func (x *SwarmStatus) GetActivePeers() uint32 {
+	if x != nil {
+		return x.ActivePeers
+	}
+	return 0
+}
+
+func (x *SwarmStatus) GetConnectedSeeders() uint32 {
+	if x != nil {
+		return x.ConnectedSeeders
+	}
+	return 0
+}
+
+func (x *SwarmStatus) GetIsSeeding() bool {
+	if x != nil {
+		return x.IsSeeding
+	}
+	return false
+}
+
+func (x *SwarmStatus) GetComplete() bool {
+	if x != nil {
+		return x.Complete
+	}
+	return false
+}
+
+type AddShareRequest struct {
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	GroupId              string                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	LocalPath            string                 `protobuf:"bytes,2,opt,name=local_path,json=localPath,proto3" json:"local_path,omitempty"`
+	Title                string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	SwarmVisibility      SwarmVisibility        `protobuf:"varint,4,opt,name=swarm_visibility,json=swarmVisibility,proto3,enum=peerpolis.v1.SwarmVisibility" json:"swarm_visibility,omitempty"`
+	PublicTrackers       []string               `protobuf:"bytes,5,rep,name=public_trackers,json=publicTrackers,proto3" json:"public_trackers,omitempty"`
+	GenerateHybrid       bool                   `protobuf:"varint,6,opt,name=generate_hybrid,json=generateHybrid,proto3" json:"generate_hybrid,omitempty"`
+	RequestProactiveSeed bool                   `protobuf:"varint,7,opt,name=request_proactive_seed,json=requestProactiveSeed,proto3" json:"request_proactive_seed,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *AddShareRequest) Reset() {
+	*x = AddShareRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AddShareRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AddShareRequest) ProtoMessage() {}
+
+func (x *AddShareRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AddShareRequest.ProtoReflect.Descriptor instead.
+func (*AddShareRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *AddShareRequest) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *AddShareRequest) GetLocalPath() string {
+	if x != nil {
+		return x.LocalPath
+	}
+	return ""
+}
+
+func (x *AddShareRequest) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *AddShareRequest) GetSwarmVisibility() SwarmVisibility {
+	if x != nil {
+		return x.SwarmVisibility
+	}
+	return SwarmVisibility_SWARM_VISIBILITY_UNSPECIFIED
+}
+
+func (x *AddShareRequest) GetPublicTrackers() []string {
+	if x != nil {
+		return x.PublicTrackers
+	}
+	return nil
+}
+
+func (x *AddShareRequest) GetGenerateHybrid() bool {
+	if x != nil {
+		return x.GenerateHybrid
+	}
+	return false
+}
+
+func (x *AddShareRequest) GetRequestProactiveSeed() bool {
+	if x != nil {
+		return x.RequestProactiveSeed
+	}
+	return false
+}
+
+type AddShareResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Mount         *ShareMountInfo        `protobuf:"bytes,1,opt,name=mount,proto3" json:"mount,omitempty"`
+	Manifest      *ContentManifest       `protobuf:"bytes,2,opt,name=manifest,proto3" json:"manifest,omitempty"`
+	Event         *GroupEvent            `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AddShareResponse) Reset() {
+	*x = AddShareResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AddShareResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AddShareResponse) ProtoMessage() {}
+
+func (x *AddShareResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AddShareResponse.ProtoReflect.Descriptor instead.
+func (*AddShareResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *AddShareResponse) GetMount() *ShareMountInfo {
+	if x != nil {
+		return x.Mount
+	}
+	return nil
+}
+
+func (x *AddShareResponse) GetManifest() *ContentManifest {
+	if x != nil {
+		return x.Manifest
+	}
+	return nil
+}
+
+func (x *AddShareResponse) GetEvent() *GroupEvent {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+type ListSharesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	GroupId       string                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSharesRequest) Reset() {
+	*x = ListSharesRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSharesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSharesRequest) ProtoMessage() {}
+
+func (x *ListSharesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSharesRequest.ProtoReflect.Descriptor instead.
+func (*ListSharesRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *ListSharesRequest) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+type ListSharesResponse struct {
+	state         protoimpl.MessageState    `protogen:"open.v1"`
+	Mounts        []*ShareMountInfo         `protobuf:"bytes,1,rep,name=mounts,proto3" json:"mounts,omitempty"`
+	Manifests     []*CatalogManifestSummary `protobuf:"bytes,2,rep,name=manifests,proto3" json:"manifests,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSharesResponse) Reset() {
+	*x = ListSharesResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSharesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSharesResponse) ProtoMessage() {}
+
+func (x *ListSharesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSharesResponse.ProtoReflect.Descriptor instead.
+func (*ListSharesResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *ListSharesResponse) GetMounts() []*ShareMountInfo {
+	if x != nil {
+		return x.Mounts
+	}
+	return nil
+}
+
+func (x *ListSharesResponse) GetManifests() []*CatalogManifestSummary {
+	if x != nil {
+		return x.Manifests
+	}
+	return nil
+}
+
+type DownloadContentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	GroupId       string                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	InfoHashV2Hex string                 `protobuf:"bytes,2,opt,name=info_hash_v2_hex,json=infoHashV2Hex,proto3" json:"info_hash_v2_hex,omitempty"`
+	DestDir       string                 `protobuf:"bytes,3,opt,name=dest_dir,json=destDir,proto3" json:"dest_dir,omitempty"`
+	Wait          bool                   `protobuf:"varint,4,opt,name=wait,proto3" json:"wait,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DownloadContentRequest) Reset() {
+	*x = DownloadContentRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DownloadContentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DownloadContentRequest) ProtoMessage() {}
+
+func (x *DownloadContentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DownloadContentRequest.ProtoReflect.Descriptor instead.
+func (*DownloadContentRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *DownloadContentRequest) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *DownloadContentRequest) GetInfoHashV2Hex() string {
+	if x != nil {
+		return x.InfoHashV2Hex
+	}
+	return ""
+}
+
+func (x *DownloadContentRequest) GetDestDir() string {
+	if x != nil {
+		return x.DestDir
+	}
+	return ""
+}
+
+func (x *DownloadContentRequest) GetWait() bool {
+	if x != nil {
+		return x.Wait
+	}
+	return false
+}
+
+type DownloadContentResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        *SwarmStatus           `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DownloadContentResponse) Reset() {
+	*x = DownloadContentResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DownloadContentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DownloadContentResponse) ProtoMessage() {}
+
+func (x *DownloadContentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DownloadContentResponse.ProtoReflect.Descriptor instead.
+func (*DownloadContentResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *DownloadContentResponse) GetStatus() *SwarmStatus {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+type GetSwarmStatusRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	GroupId       string                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	InfoHashV2Hex string                 `protobuf:"bytes,2,opt,name=info_hash_v2_hex,json=infoHashV2Hex,proto3" json:"info_hash_v2_hex,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSwarmStatusRequest) Reset() {
+	*x = GetSwarmStatusRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSwarmStatusRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSwarmStatusRequest) ProtoMessage() {}
+
+func (x *GetSwarmStatusRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSwarmStatusRequest.ProtoReflect.Descriptor instead.
+func (*GetSwarmStatusRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *GetSwarmStatusRequest) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *GetSwarmStatusRequest) GetInfoHashV2Hex() string {
+	if x != nil {
+		return x.InfoHashV2Hex
+	}
+	return ""
+}
+
+type GetSwarmStatusResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        *SwarmStatus           `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSwarmStatusResponse) Reset() {
+	*x = GetSwarmStatusResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSwarmStatusResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSwarmStatusResponse) ProtoMessage() {}
+
+func (x *GetSwarmStatusResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSwarmStatusResponse.ProtoReflect.Descriptor instead.
+func (*GetSwarmStatusResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *GetSwarmStatusResponse) GetStatus() *SwarmStatus {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
 var File_peerpolis_v1_api_proto protoreflect.FileDescriptor
 
 const file_peerpolis_v1_api_proto_rawDesc = "" +
@@ -1119,7 +1939,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\n" +
 	"expires_at\x18\n" +
 	" \x01(\x03R\texpiresAt\x12+\n" +
-	"\x11inviter_signature\x18\v \x01(\fR\x10inviterSignature\"\xc7\x02\n" +
+	"\x11inviter_signature\x18\v \x01(\fR\x10inviterSignature\"\xdb\x03\n" +
 	"\fGroupSummary\x12\x19\n" +
 	"\bgroup_id\x18\x01 \x01(\tR\agroupId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12+\n" +
@@ -1131,15 +1951,20 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"eventCount\x12*\n" +
 	"\x11active_peer_count\x18\b \x01(\rR\x0factivePeerCount\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\t \x01(\x03R\tcreatedAt\"\x81\x01\n" +
+	"created_at\x18\t \x01(\x03R\tcreatedAt\x129\n" +
+	"\x19allow_public_swarm_bridge\x18\n" +
+	" \x01(\bR\x16allowPublicSwarmBridge\x12W\n" +
+	"\x18default_swarm_visibility\x18\v \x01(\x0e2\x1d.peerpolis.v1.SwarmVisibilityR\x16defaultSwarmVisibility\"\x81\x01\n" +
 	"\x10GroupEventRecord\x12.\n" +
 	"\x05event\x18\x01 \x01(\v2\x18.peerpolis.v1.GroupEventR\x05event\x12$\n" +
 	"\x0eauthor_user_id\x18\x02 \x01(\tR\fauthorUserId\x12\x17\n" +
-	"\ais_head\x18\x03 \x01(\bR\x06isHead\"\x86\x01\n" +
+	"\ais_head\x18\x03 \x01(\bR\x06isHead\"\x9a\x02\n" +
 	"\x12CreateGroupRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12+\n" +
 	"\x04tier\x18\x02 \x01(\x0e2\x17.peerpolis.v1.GroupTierR\x04tier\x12/\n" +
-	"\x14local_pool_cap_bytes\x18\x03 \x01(\x04R\x11localPoolCapBytes\"G\n" +
+	"\x14local_pool_cap_bytes\x18\x03 \x01(\x04R\x11localPoolCapBytes\x129\n" +
+	"\x19allow_public_swarm_bridge\x18\x04 \x01(\bR\x16allowPublicSwarmBridge\x12W\n" +
+	"\x18default_swarm_visibility\x18\x05 \x01(\x0e2\x1d.peerpolis.v1.SwarmVisibilityR\x16defaultSwarmVisibility\"G\n" +
 	"\x13CreateGroupResponse\x120\n" +
 	"\x05group\x18\x01 \x01(\v2\x1a.peerpolis.v1.GroupSummaryR\x05group\"Q\n" +
 	"\x13CreateInviteRequest\x12\x19\n" +
@@ -1170,7 +1995,75 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"event_type\x18\x02 \x01(\tR\teventType\x12\x18\n" +
 	"\apayload\x18\x03 \x01(\fR\apayload\"K\n" +
 	"\x19PublishGroupEventResponse\x12.\n" +
-	"\x05event\x18\x01 \x01(\v2\x18.peerpolis.v1.GroupEventR\x05event2\xb2\x05\n" +
+	"\x05event\x18\x01 \x01(\v2\x18.peerpolis.v1.GroupEventR\x05event\"\xdf\x02\n" +
+	"\x0eShareMountInfo\x12\x19\n" +
+	"\bmount_id\x18\x01 \x01(\tR\amountId\x12\x1d\n" +
+	"\n" +
+	"local_path\x18\x02 \x01(\tR\tlocalPath\x12\x19\n" +
+	"\bgroup_id\x18\x03 \x01(\tR\agroupId\x124\n" +
+	"\x16request_proactive_seed\x18\x04 \x01(\bR\x14requestProactiveSeed\x12H\n" +
+	"\x10swarm_visibility\x18\x05 \x01(\x0e2\x1d.peerpolis.v1.SwarmVisibilityR\x0fswarmVisibility\x12'\n" +
+	"\x10info_hash_v2_hex\x18\x06 \x01(\tR\rinfoHashV2Hex\x12'\n" +
+	"\x10info_hash_v1_hex\x18\a \x01(\tR\rinfoHashV1Hex\x12&\n" +
+	"\x0flast_indexed_at\x18\b \x01(\x03R\rlastIndexedAt\"\xfc\x02\n" +
+	"\x16CatalogManifestSummary\x12\x1f\n" +
+	"\vmanifest_id\x18\x01 \x01(\tR\n" +
+	"manifestId\x12\x19\n" +
+	"\bgroup_id\x18\x02 \x01(\tR\agroupId\x12\"\n" +
+	"\rowner_user_id\x18\x03 \x01(\tR\vownerUserId\x12'\n" +
+	"\x10info_hash_v2_hex\x18\x04 \x01(\tR\rinfoHashV2Hex\x12'\n" +
+	"\x10info_hash_v1_hex\x18\x05 \x01(\tR\rinfoHashV1Hex\x12H\n" +
+	"\x10swarm_visibility\x18\x06 \x01(\x0e2\x1d.peerpolis.v1.SwarmVisibilityR\x0fswarmVisibility\x12\x1d\n" +
+	"\n" +
+	"file_count\x18\a \x01(\rR\tfileCount\x12(\n" +
+	"\x10total_size_bytes\x18\b \x01(\x04R\x0etotalSizeBytes\x12\x1d\n" +
+	"\n" +
+	"created_at\x18\t \x01(\x03R\tcreatedAt\"\xbc\x03\n" +
+	"\vSwarmStatus\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\tR\agroupId\x12'\n" +
+	"\x10info_hash_v2_hex\x18\x02 \x01(\tR\rinfoHashV2Hex\x12'\n" +
+	"\x10info_hash_v1_hex\x18\x03 \x01(\tR\rinfoHashV1Hex\x12H\n" +
+	"\x10swarm_visibility\x18\x04 \x01(\x0e2\x1d.peerpolis.v1.SwarmVisibilityR\x0fswarmVisibility\x12!\n" +
+	"\fclient_plane\x18\x05 \x01(\tR\vclientPlane\x12\x1f\n" +
+	"\vtotal_bytes\x18\x06 \x01(\x04R\n" +
+	"totalBytes\x12'\n" +
+	"\x0fcompleted_bytes\x18\a \x01(\x04R\x0ecompletedBytes\x12!\n" +
+	"\factive_peers\x18\b \x01(\rR\vactivePeers\x12+\n" +
+	"\x11connected_seeders\x18\t \x01(\rR\x10connectedSeeders\x12\x1d\n" +
+	"\n" +
+	"is_seeding\x18\n" +
+	" \x01(\bR\tisSeeding\x12\x1a\n" +
+	"\bcomplete\x18\v \x01(\bR\bcomplete\"\xb3\x02\n" +
+	"\x0fAddShareRequest\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\tR\agroupId\x12\x1d\n" +
+	"\n" +
+	"local_path\x18\x02 \x01(\tR\tlocalPath\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12H\n" +
+	"\x10swarm_visibility\x18\x04 \x01(\x0e2\x1d.peerpolis.v1.SwarmVisibilityR\x0fswarmVisibility\x12'\n" +
+	"\x0fpublic_trackers\x18\x05 \x03(\tR\x0epublicTrackers\x12'\n" +
+	"\x0fgenerate_hybrid\x18\x06 \x01(\bR\x0egenerateHybrid\x124\n" +
+	"\x16request_proactive_seed\x18\a \x01(\bR\x14requestProactiveSeed\"\xb1\x01\n" +
+	"\x10AddShareResponse\x122\n" +
+	"\x05mount\x18\x01 \x01(\v2\x1c.peerpolis.v1.ShareMountInfoR\x05mount\x129\n" +
+	"\bmanifest\x18\x02 \x01(\v2\x1d.peerpolis.v1.ContentManifestR\bmanifest\x12.\n" +
+	"\x05event\x18\x03 \x01(\v2\x18.peerpolis.v1.GroupEventR\x05event\".\n" +
+	"\x11ListSharesRequest\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\tR\agroupId\"\x8e\x01\n" +
+	"\x12ListSharesResponse\x124\n" +
+	"\x06mounts\x18\x01 \x03(\v2\x1c.peerpolis.v1.ShareMountInfoR\x06mounts\x12B\n" +
+	"\tmanifests\x18\x02 \x03(\v2$.peerpolis.v1.CatalogManifestSummaryR\tmanifests\"\x8b\x01\n" +
+	"\x16DownloadContentRequest\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\tR\agroupId\x12'\n" +
+	"\x10info_hash_v2_hex\x18\x02 \x01(\tR\rinfoHashV2Hex\x12\x19\n" +
+	"\bdest_dir\x18\x03 \x01(\tR\adestDir\x12\x12\n" +
+	"\x04wait\x18\x04 \x01(\bR\x04wait\"L\n" +
+	"\x17DownloadContentResponse\x121\n" +
+	"\x06status\x18\x01 \x01(\v2\x19.peerpolis.v1.SwarmStatusR\x06status\"[\n" +
+	"\x15GetSwarmStatusRequest\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\tR\agroupId\x12'\n" +
+	"\x10info_hash_v2_hex\x18\x02 \x01(\tR\rinfoHashV2Hex\"K\n" +
+	"\x16GetSwarmStatusResponse\x121\n" +
+	"\x06status\x18\x01 \x01(\v2\x19.peerpolis.v1.SwarmStatusR\x06status2\x8b\b\n" +
 	"\rDaemonService\x12=\n" +
 	"\x04Ping\x12\x19.peerpolis.v1.PingRequest\x1a\x1a.peerpolis.v1.PingResponse\x12R\n" +
 	"\vGetIdentity\x12 .peerpolis.v1.GetIdentityRequest\x1a!.peerpolis.v1.GetIdentityResponse\x12R\n" +
@@ -1180,7 +2073,12 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\n" +
 	"ListGroups\x12\x1f.peerpolis.v1.ListGroupsRequest\x1a .peerpolis.v1.ListGroupsResponse\x12^\n" +
 	"\x0fListGroupEvents\x12$.peerpolis.v1.ListGroupEventsRequest\x1a%.peerpolis.v1.ListGroupEventsResponse\x12d\n" +
-	"\x11PublishGroupEvent\x12&.peerpolis.v1.PublishGroupEventRequest\x1a'.peerpolis.v1.PublishGroupEventResponseB5Z3github.com/peerpolis/peerpolis/pkg/protocol/v1;pbv1b\x06proto3"
+	"\x11PublishGroupEvent\x12&.peerpolis.v1.PublishGroupEventRequest\x1a'.peerpolis.v1.PublishGroupEventResponse\x12I\n" +
+	"\bAddShare\x12\x1d.peerpolis.v1.AddShareRequest\x1a\x1e.peerpolis.v1.AddShareResponse\x12O\n" +
+	"\n" +
+	"ListShares\x12\x1f.peerpolis.v1.ListSharesRequest\x1a .peerpolis.v1.ListSharesResponse\x12^\n" +
+	"\x0fDownloadContent\x12$.peerpolis.v1.DownloadContentRequest\x1a%.peerpolis.v1.DownloadContentResponse\x12[\n" +
+	"\x0eGetSwarmStatus\x12#.peerpolis.v1.GetSwarmStatusRequest\x1a$.peerpolis.v1.GetSwarmStatusResponseB5Z3github.com/peerpolis/peerpolis/pkg/protocol/v1;pbv1b\x06proto3"
 
 var (
 	file_peerpolis_v1_api_proto_rawDescOnce sync.Once
@@ -1194,7 +2092,7 @@ func file_peerpolis_v1_api_proto_rawDescGZIP() []byte {
 	return file_peerpolis_v1_api_proto_rawDescData
 }
 
-var file_peerpolis_v1_api_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_peerpolis_v1_api_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_peerpolis_v1_api_proto_goTypes = []any{
 	(*PingRequest)(nil),               // 0: peerpolis.v1.PingRequest
 	(*PingResponse)(nil),              // 1: peerpolis.v1.PingResponse
@@ -1215,42 +2113,76 @@ var file_peerpolis_v1_api_proto_goTypes = []any{
 	(*ListGroupEventsResponse)(nil),   // 16: peerpolis.v1.ListGroupEventsResponse
 	(*PublishGroupEventRequest)(nil),  // 17: peerpolis.v1.PublishGroupEventRequest
 	(*PublishGroupEventResponse)(nil), // 18: peerpolis.v1.PublishGroupEventResponse
-	(*DeviceCertificate)(nil),         // 19: peerpolis.v1.DeviceCertificate
-	(GroupTier)(0),                    // 20: peerpolis.v1.GroupTier
-	(*GroupEvent)(nil),                // 21: peerpolis.v1.GroupEvent
+	(*ShareMountInfo)(nil),            // 19: peerpolis.v1.ShareMountInfo
+	(*CatalogManifestSummary)(nil),    // 20: peerpolis.v1.CatalogManifestSummary
+	(*SwarmStatus)(nil),               // 21: peerpolis.v1.SwarmStatus
+	(*AddShareRequest)(nil),           // 22: peerpolis.v1.AddShareRequest
+	(*AddShareResponse)(nil),          // 23: peerpolis.v1.AddShareResponse
+	(*ListSharesRequest)(nil),         // 24: peerpolis.v1.ListSharesRequest
+	(*ListSharesResponse)(nil),        // 25: peerpolis.v1.ListSharesResponse
+	(*DownloadContentRequest)(nil),    // 26: peerpolis.v1.DownloadContentRequest
+	(*DownloadContentResponse)(nil),   // 27: peerpolis.v1.DownloadContentResponse
+	(*GetSwarmStatusRequest)(nil),     // 28: peerpolis.v1.GetSwarmStatusRequest
+	(*GetSwarmStatusResponse)(nil),    // 29: peerpolis.v1.GetSwarmStatusResponse
+	(*DeviceCertificate)(nil),         // 30: peerpolis.v1.DeviceCertificate
+	(GroupTier)(0),                    // 31: peerpolis.v1.GroupTier
+	(SwarmVisibility)(0),              // 32: peerpolis.v1.SwarmVisibility
+	(*GroupEvent)(nil),                // 33: peerpolis.v1.GroupEvent
+	(*ContentManifest)(nil),           // 34: peerpolis.v1.ContentManifest
 }
 var file_peerpolis_v1_api_proto_depIdxs = []int32{
-	19, // 0: peerpolis.v1.GetIdentityResponse.device_certificate:type_name -> peerpolis.v1.DeviceCertificate
-	20, // 1: peerpolis.v1.GroupInvite.tier:type_name -> peerpolis.v1.GroupTier
-	20, // 2: peerpolis.v1.GroupSummary.tier:type_name -> peerpolis.v1.GroupTier
-	21, // 3: peerpolis.v1.GroupEventRecord.event:type_name -> peerpolis.v1.GroupEvent
-	20, // 4: peerpolis.v1.CreateGroupRequest.tier:type_name -> peerpolis.v1.GroupTier
-	5,  // 5: peerpolis.v1.CreateGroupResponse.group:type_name -> peerpolis.v1.GroupSummary
-	5,  // 6: peerpolis.v1.JoinGroupResponse.group:type_name -> peerpolis.v1.GroupSummary
-	5,  // 7: peerpolis.v1.ListGroupsResponse.groups:type_name -> peerpolis.v1.GroupSummary
-	6,  // 8: peerpolis.v1.ListGroupEventsResponse.events:type_name -> peerpolis.v1.GroupEventRecord
-	21, // 9: peerpolis.v1.PublishGroupEventResponse.event:type_name -> peerpolis.v1.GroupEvent
-	0,  // 10: peerpolis.v1.DaemonService.Ping:input_type -> peerpolis.v1.PingRequest
-	2,  // 11: peerpolis.v1.DaemonService.GetIdentity:input_type -> peerpolis.v1.GetIdentityRequest
-	7,  // 12: peerpolis.v1.DaemonService.CreateGroup:input_type -> peerpolis.v1.CreateGroupRequest
-	9,  // 13: peerpolis.v1.DaemonService.CreateInvite:input_type -> peerpolis.v1.CreateInviteRequest
-	11, // 14: peerpolis.v1.DaemonService.JoinGroup:input_type -> peerpolis.v1.JoinGroupRequest
-	13, // 15: peerpolis.v1.DaemonService.ListGroups:input_type -> peerpolis.v1.ListGroupsRequest
-	15, // 16: peerpolis.v1.DaemonService.ListGroupEvents:input_type -> peerpolis.v1.ListGroupEventsRequest
-	17, // 17: peerpolis.v1.DaemonService.PublishGroupEvent:input_type -> peerpolis.v1.PublishGroupEventRequest
-	1,  // 18: peerpolis.v1.DaemonService.Ping:output_type -> peerpolis.v1.PingResponse
-	3,  // 19: peerpolis.v1.DaemonService.GetIdentity:output_type -> peerpolis.v1.GetIdentityResponse
-	8,  // 20: peerpolis.v1.DaemonService.CreateGroup:output_type -> peerpolis.v1.CreateGroupResponse
-	10, // 21: peerpolis.v1.DaemonService.CreateInvite:output_type -> peerpolis.v1.CreateInviteResponse
-	12, // 22: peerpolis.v1.DaemonService.JoinGroup:output_type -> peerpolis.v1.JoinGroupResponse
-	14, // 23: peerpolis.v1.DaemonService.ListGroups:output_type -> peerpolis.v1.ListGroupsResponse
-	16, // 24: peerpolis.v1.DaemonService.ListGroupEvents:output_type -> peerpolis.v1.ListGroupEventsResponse
-	18, // 25: peerpolis.v1.DaemonService.PublishGroupEvent:output_type -> peerpolis.v1.PublishGroupEventResponse
-	18, // [18:26] is the sub-list for method output_type
-	10, // [10:18] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	30, // 0: peerpolis.v1.GetIdentityResponse.device_certificate:type_name -> peerpolis.v1.DeviceCertificate
+	31, // 1: peerpolis.v1.GroupInvite.tier:type_name -> peerpolis.v1.GroupTier
+	31, // 2: peerpolis.v1.GroupSummary.tier:type_name -> peerpolis.v1.GroupTier
+	32, // 3: peerpolis.v1.GroupSummary.default_swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
+	33, // 4: peerpolis.v1.GroupEventRecord.event:type_name -> peerpolis.v1.GroupEvent
+	31, // 5: peerpolis.v1.CreateGroupRequest.tier:type_name -> peerpolis.v1.GroupTier
+	32, // 6: peerpolis.v1.CreateGroupRequest.default_swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
+	5,  // 7: peerpolis.v1.CreateGroupResponse.group:type_name -> peerpolis.v1.GroupSummary
+	5,  // 8: peerpolis.v1.JoinGroupResponse.group:type_name -> peerpolis.v1.GroupSummary
+	5,  // 9: peerpolis.v1.ListGroupsResponse.groups:type_name -> peerpolis.v1.GroupSummary
+	6,  // 10: peerpolis.v1.ListGroupEventsResponse.events:type_name -> peerpolis.v1.GroupEventRecord
+	33, // 11: peerpolis.v1.PublishGroupEventResponse.event:type_name -> peerpolis.v1.GroupEvent
+	32, // 12: peerpolis.v1.ShareMountInfo.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
+	32, // 13: peerpolis.v1.CatalogManifestSummary.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
+	32, // 14: peerpolis.v1.SwarmStatus.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
+	32, // 15: peerpolis.v1.AddShareRequest.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
+	19, // 16: peerpolis.v1.AddShareResponse.mount:type_name -> peerpolis.v1.ShareMountInfo
+	34, // 17: peerpolis.v1.AddShareResponse.manifest:type_name -> peerpolis.v1.ContentManifest
+	33, // 18: peerpolis.v1.AddShareResponse.event:type_name -> peerpolis.v1.GroupEvent
+	19, // 19: peerpolis.v1.ListSharesResponse.mounts:type_name -> peerpolis.v1.ShareMountInfo
+	20, // 20: peerpolis.v1.ListSharesResponse.manifests:type_name -> peerpolis.v1.CatalogManifestSummary
+	21, // 21: peerpolis.v1.DownloadContentResponse.status:type_name -> peerpolis.v1.SwarmStatus
+	21, // 22: peerpolis.v1.GetSwarmStatusResponse.status:type_name -> peerpolis.v1.SwarmStatus
+	0,  // 23: peerpolis.v1.DaemonService.Ping:input_type -> peerpolis.v1.PingRequest
+	2,  // 24: peerpolis.v1.DaemonService.GetIdentity:input_type -> peerpolis.v1.GetIdentityRequest
+	7,  // 25: peerpolis.v1.DaemonService.CreateGroup:input_type -> peerpolis.v1.CreateGroupRequest
+	9,  // 26: peerpolis.v1.DaemonService.CreateInvite:input_type -> peerpolis.v1.CreateInviteRequest
+	11, // 27: peerpolis.v1.DaemonService.JoinGroup:input_type -> peerpolis.v1.JoinGroupRequest
+	13, // 28: peerpolis.v1.DaemonService.ListGroups:input_type -> peerpolis.v1.ListGroupsRequest
+	15, // 29: peerpolis.v1.DaemonService.ListGroupEvents:input_type -> peerpolis.v1.ListGroupEventsRequest
+	17, // 30: peerpolis.v1.DaemonService.PublishGroupEvent:input_type -> peerpolis.v1.PublishGroupEventRequest
+	22, // 31: peerpolis.v1.DaemonService.AddShare:input_type -> peerpolis.v1.AddShareRequest
+	24, // 32: peerpolis.v1.DaemonService.ListShares:input_type -> peerpolis.v1.ListSharesRequest
+	26, // 33: peerpolis.v1.DaemonService.DownloadContent:input_type -> peerpolis.v1.DownloadContentRequest
+	28, // 34: peerpolis.v1.DaemonService.GetSwarmStatus:input_type -> peerpolis.v1.GetSwarmStatusRequest
+	1,  // 35: peerpolis.v1.DaemonService.Ping:output_type -> peerpolis.v1.PingResponse
+	3,  // 36: peerpolis.v1.DaemonService.GetIdentity:output_type -> peerpolis.v1.GetIdentityResponse
+	8,  // 37: peerpolis.v1.DaemonService.CreateGroup:output_type -> peerpolis.v1.CreateGroupResponse
+	10, // 38: peerpolis.v1.DaemonService.CreateInvite:output_type -> peerpolis.v1.CreateInviteResponse
+	12, // 39: peerpolis.v1.DaemonService.JoinGroup:output_type -> peerpolis.v1.JoinGroupResponse
+	14, // 40: peerpolis.v1.DaemonService.ListGroups:output_type -> peerpolis.v1.ListGroupsResponse
+	16, // 41: peerpolis.v1.DaemonService.ListGroupEvents:output_type -> peerpolis.v1.ListGroupEventsResponse
+	18, // 42: peerpolis.v1.DaemonService.PublishGroupEvent:output_type -> peerpolis.v1.PublishGroupEventResponse
+	23, // 43: peerpolis.v1.DaemonService.AddShare:output_type -> peerpolis.v1.AddShareResponse
+	25, // 44: peerpolis.v1.DaemonService.ListShares:output_type -> peerpolis.v1.ListSharesResponse
+	27, // 45: peerpolis.v1.DaemonService.DownloadContent:output_type -> peerpolis.v1.DownloadContentResponse
+	29, // 46: peerpolis.v1.DaemonService.GetSwarmStatus:output_type -> peerpolis.v1.GetSwarmStatusResponse
+	35, // [35:47] is the sub-list for method output_type
+	23, // [23:35] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_peerpolis_v1_api_proto_init() }
@@ -1265,7 +2197,7 @@ func file_peerpolis_v1_api_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_peerpolis_v1_api_proto_rawDesc), len(file_peerpolis_v1_api_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   19,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

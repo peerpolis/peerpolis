@@ -105,6 +105,16 @@ type Config struct {
 	Listen    ListenConfig    `toml:"listen"`
 	Storage   StorageConfig   `toml:"storage"`
 	Bandwidth BandwidthConfig `toml:"bandwidth"`
+	DataPlane DataPlaneConfig `toml:"data_plane"`
+}
+
+// DataPlaneConfig configures the dual-client BitTorrent v2 Data Plane (privateClient + publicClient).
+type DataPlaneConfig struct {
+	PrivateDirectAddr    string `toml:"private_direct_addr"`
+	PublicListenAddr     string `toml:"public_listen_addr"`
+	EnablePublicDHT      bool   `toml:"enable_public_dht"`
+	EnablePublicTrackers bool   `toml:"enable_public_trackers"`
+	EnablePublicPEX      bool   `toml:"enable_public_pex"`
 }
 
 // ListenConfig configures Control Plane, gRPC IPC, and HTTP streaming bindings.
@@ -146,6 +156,13 @@ func DefaultConfig() Config {
 		Bandwidth: BandwidthConfig{
 			MaxUploadBytesPerSec:   0,
 			MaxDownloadBytesPerSec: 0,
+		},
+		DataPlane: DataPlaneConfig{
+			PrivateDirectAddr:    "0.0.0.0:0",
+			PublicListenAddr:     ":0",
+			EnablePublicDHT:      true,
+			EnablePublicTrackers: true,
+			EnablePublicPEX:      true,
 		},
 	}
 }

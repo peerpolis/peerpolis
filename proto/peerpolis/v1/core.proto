@@ -36,6 +36,13 @@ enum GroupRole {
   GROUP_ROLE_MEMBER = 3;        // Search, download, share own mounts, donate collective pool
 }
 
+enum SwarmVisibility {
+  SWARM_VISIBILITY_UNSPECIFIED = 0;
+  SWARM_VISIBILITY_ISOLATED = 1;          // Zero public leak; SwarmAuthToken / libp2p stream only
+  SWARM_VISIBILITY_HYBRID_RECIPROCAL = 2; // Private group control plane + reciprocal public BT swarm
+  SWARM_VISIBILITY_PUBLIC_OPEN = 3;       // Open public group + standard public BT swarm
+}
+
 message GroupMember {
   bytes user_pub_key = 1;
   GroupRole role = 2;
@@ -92,6 +99,10 @@ message GroupContract {
   uint32 max_missed_audits = 19;           // Strike limit before peer credit degradation
 
   bytes admin_signature = 20;
+
+  // Swarm Visibility Governance (v1.2+)
+  bool allow_public_swarm_bridge = 21;         // Must be false for SELF; gates HYBRID_RECIPROCAL in PRIVATE/DYADIC
+  SwarmVisibility default_swarm_visibility = 22; // Default visibility applied to newly published content
 }
 
 // ==========================================
@@ -118,6 +129,11 @@ message ContentManifest {
   repeated FileEntry files = 9;
   int64 created_at = 10;
   bytes owner_signature = 11;
+
+  // Swarm Visibility & Public Interoperability (v1.2+)
+  SwarmVisibility swarm_visibility = 12; // Must comply with GroupContract.allow_public_swarm_bridge
+  bytes info_hash_v1 = 13;               // Optional 20-byte SHA-1 hash for v1+v2 hybrid public swarms
+  repeated string public_trackers = 14;  // Optional tracker URLs (strictly ignored if ISOLATED)
 }
 
 message Channel {
@@ -160,7 +176,7 @@ message GroupEvent {
 }
 
 // ==========================================
-// 6. WIRE ENVELOPE & AUDIT MESSAGES
+// 6. WIRE ENVELOPE, PRIVATE PEX & AUDIT MESSAGES
 // ==========================================
 
 message EncryptedGroupEnvelope {
@@ -168,6 +184,16 @@ message EncryptedGroupEnvelope {
   uint64 key_epoch = 2;
   bytes nonce = 3;              // 24 bytes for XChaCha20-Poly1305
   bytes ciphertext = 4;         // Encrypts GroupEvent, SearchQuery, or PrivatePEX
+}
+
+message PrivatePEXAnnouncement {
+  string group_id = 1;
+  bytes info_hash_v2 = 2;
+  string libp2p_peer_id = 3;
+  repeated string direct_addrs = 4; // Optional host:port endpoints for direct SwarmAuthToken dial
+  bool is_seeder = 5;
+  int64 timestamp = 6;
+  bytes signature = 7;
 }
 
 message StorageAuditChallenge {

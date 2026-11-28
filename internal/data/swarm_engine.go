@@ -1,0 +1,826 @@
+package data
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	g "github.com/anacrolix/generics"
+	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/metainfo"
+	infohash_v2 "github.com/anacrolix/torrent/types/infohash-v2"
+	"github.com/peerpolis/peerpolis/internal/contract"
+	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
+	"github.com/peerpolis/peerpolis/internal/indexer"
+	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
+)
+
+// GroupContext provides the group metadata and active contract needed by SwarmEngine
+// to enforce visibility locks and derive SwarmAuthToken without importing internal/control.
+type GroupContext struct {
+	GroupID     string
+	Tier        pbv1.GroupTier
+	GroupSecret []byte
+	Contract    *pbv1.GroupContract
+}
+
+// GroupContextProvider resolves group tier, secret, and active contract for groupID.
+type GroupContextProvider interface {
+	GetGroupContext(ctx context.Context, groupID string) (*GroupContext, error)
+}
+
+// PrivatePEXPublisher announces active local swarm endpoints to a group's encrypted GossipSub topic.
+type PrivatePEXPublisher func(ctx context.Context, groupID string, infoHashV2 []byte, directAddrs []string, isSeeder bool) error
+
+// IndexRequest specifies parameters for indexing and seeding a local file or directory.
+type IndexRequest struct {
+	GroupID              string
+	LocalPath            string
+	Title                string
+	SwarmVisibility      pbv1.SwarmVisibility
+	GenerateHybrid       bool
+	PublicTrackers       []string
+	RequestProactiveSeed bool
+	PieceLength          uint32
+	ExcludeSubpaths      []string
+	CreatedAt            int64
+}
+
+// SwarmStats summarizes live swarm telemetry for a single torrent.
+type SwarmStats struct {
+	GroupID          string
+	InfoHashV2Hex    string
+	InfoHashV1Hex    string
+	Visibility       pbv1.SwarmVisibility
+	ClientPlane      string // "private" or "public"
+	TotalBytes       int64
+	CompletedBytes   int64
+	ActivePeers      int
+	ConnectedSeeders int
+	IsSeeding        bool
+	Complete         bool
+}
+
+// SwarmHandle represents an active download or seed managed by SwarmEngine.
+type SwarmHandle interface {
+	InfoHashV2() []byte
+	Visibility() pbv1.SwarmVisibility
+	ClientPlane() string
+	Stats() SwarmStats
+	WaitComplete(ctx context.Context) error
+}
+
+// SwarmEngineConfig configures the physically separated dual anacrolix/torrent clients.
+type SwarmEngineConfig struct {
+	Identity     *ppcrypto.Identity
+	ManifestsDir string
+	FallbackDir  string
+	Auth         *AuthTransport
+	Groups       GroupContextProvider
+	PublishPEX   PrivatePEXPublisher
+	Logger       *slog.Logger
+
+	// PublicClient network knobs (NoUpload is ALWAYS false and intentionally not configurable).
+	PublicListenAddr     string // e.g. ":0" or "127.0.0.1:0" in hermetic tests
+	EnablePublicDHT      bool
+	EnablePublicTrackers bool
+	EnablePublicPEX      bool
+	DisablePublicUTP     bool
+	DisablePublicIPv6    bool
+}
+
+type activeSwarm struct {
+	groupID     string
+	infoHashV2  infohash_v2.T
+	infoHashV1  metainfo.Hash
+	hasV1       bool
+	visibility  pbv1.SwarmVisibility
+	clientPlane string
+	isSeeder    bool
+	torrent     *torrent.Torrent
+	storage     interface{ Close() error }
+}
+
+// SwarmEngine implements the Milestone 2 Dual-Client BitTorrent v2 Data Plane:
+//   - privateClient: exclusively serves SWARM_VISIBILITY_ISOLATED (NoDHT, DisableTrackers,
+//     DisablePEX, SwarmAuthToken + /peerpolis/bt/1.0.0 authenticated transport only).
+//   - publicClient: exclusively serves SWARM_VISIBILITY_HYBRID_RECIPROCAL and
+//     SWARM_VISIBILITY_PUBLIC_OPEN (standard reciprocal BitTorrent with NoUpload=false
+//     permanently enforced + PrivatePEX group peer injection).
+type SwarmEngine struct {
+	identity     *ppcrypto.Identity
+	manifestsDir string
+	auth         *AuthTransport
+	groups       GroupContextProvider
+	logger       *slog.Logger
+
+	privateClient *torrent.Client
+	publicClient  *torrent.Client
+
+	mu           sync.RWMutex
+	publishPEX   PrivatePEXPublisher
+	swarms       map[string]*activeSwarm // key: groupID + "|" + infoHashV2Hex
+	pendingPeers map[string][]PeerEndpoint
+	closed       bool
+}
+
+// NewSwarmEngine initializes both physically separated anacrolix/torrent clients using
+// strictly pure-Go (Zero-CGo) storage backends.
+func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
+	if cfg.Identity == nil {
+		return nil, errors.New("new swarm engine: identity is required")
+	}
+	if cfg.Auth == nil {
+		return nil, errors.New("new swarm engine: auth transport is required")
+	}
+	if cfg.Groups == nil {
+		return nil, errors.New("new swarm engine: group context provider is required")
+	}
+	if cfg.ManifestsDir == "" {
+		return nil, errors.New("new swarm engine: manifests_dir is required")
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	if err := os.MkdirAll(cfg.ManifestsDir, 0o750); err != nil {
+		return nil, fmt.Errorf("new swarm engine: create manifests dir: %w", err)
+	}
+	fallbackDir := cfg.FallbackDir
+	if fallbackDir == "" {
+		fallbackDir = filepath.Join(cfg.ManifestsDir, ".fallback")
+	}
+	if err := os.MkdirAll(fallbackDir, 0o750); err != nil {
+		return nil, fmt.Errorf("new swarm engine: create fallback dir: %w", err)
+	}
+
+	// 1. privateClient: STRICT ISOLATION (SWARM_VISIBILITY_ISOLATED ONLY).
+	privCfg := torrent.NewDefaultClientConfig()
+	privCfg.DataDir = filepath.Join(fallbackDir, "private")
+	privCfg.DefaultStorage = newFallbackClientStorage(privCfg.DataDir)
+	privCfg.NoDHT = true
+	privCfg.DisableTrackers = true
+	privCfg.DisablePEX = true
+	privCfg.LocalServiceDiscovery = nil
+	privCfg.DisableTCP = true
+	privCfg.DisableUTP = true
+	privCfg.DisableIPv6 = true
+	privCfg.DisableWebtorrent = true
+	privCfg.DisableWebseeds = true
+	privCfg.DialForPeerConns = false
+	privCfg.AcceptPeerConnections = true
+	privCfg.AlwaysWantConns = true
+	privCfg.NoDefaultPortForwarding = true
+	privCfg.DisableAcceptRateLimiting = true
+	privCfg.Seed = true
+	privCfg.NoUpload = false
+	privCfg.HeaderObfuscationPolicy = torrent.HeaderObfuscationPolicy{
+		Preferred:        false,
+		RequirePreferred: false,
+	}
+	privCfg.Slogger = slog.New(slog.DiscardHandler)
+
+	privateClient, err := torrent.NewClient(privCfg)
+	if err != nil {
+		return nil, fmt.Errorf("new swarm engine: init privateClient: %w", err)
+	}
+	privateClient.AddListener(cfg.Auth)
+	privateClient.AddDialer(cfg.Auth)
+
+	// 2. publicClient: RECIPROCAL PUBLIC INTEROP (HYBRID_RECIPROCAL & PUBLIC_OPEN ONLY).
+	// Public Reciprocity Invariant: NoUpload is permanently false and Seed is permanently true.
+	pubCfg := torrent.NewDefaultClientConfig()
+	pubCfg.DataDir = filepath.Join(fallbackDir, "public")
+	pubCfg.DefaultStorage = newFallbackClientStorage(pubCfg.DataDir)
+	if cfg.PublicListenAddr != "" {
+		pubCfg.SetListenAddr(cfg.PublicListenAddr)
+	} else {
+		pubCfg.ListenPort = 0
+	}
+	pubCfg.NoDHT = !cfg.EnablePublicDHT
+	pubCfg.DisableTrackers = !cfg.EnablePublicTrackers
+	pubCfg.DisablePEX = !cfg.EnablePublicPEX
+	pubCfg.DisableUTP = cfg.DisablePublicUTP
+	pubCfg.DisableIPv6 = cfg.DisablePublicIPv6
+	pubCfg.DisableWebtorrent = true
+	pubCfg.NoDefaultPortForwarding = true
+	pubCfg.DisableAcceptRateLimiting = true
+	pubCfg.Seed = true
+	pubCfg.NoUpload = false // NON-NEGOTIABLE: Public Reciprocity Principle
+	pubCfg.Slogger = slog.New(slog.DiscardHandler)
+
+	publicClient, err := torrent.NewClient(pubCfg)
+	if err != nil {
+		privateClient.Close()
+		return nil, fmt.Errorf("new swarm engine: init publicClient: %w", err)
+	}
+
+	return &SwarmEngine{
+		identity:      cfg.Identity,
+		manifestsDir:  cfg.ManifestsDir,
+		auth:          cfg.Auth,
+		groups:        cfg.Groups,
+		logger:        logger,
+		privateClient: privateClient,
+		publicClient:  publicClient,
+		publishPEX:    cfg.PublishPEX,
+		swarms:        make(map[string]*activeSwarm),
+		pendingPeers:  make(map[string][]PeerEndpoint),
+	}, nil
+}
+
+// SetPrivatePEXPublisher wires or replaces the callback used to broadcast PrivatePEXAnnouncements.
+func (e *SwarmEngine) SetPrivatePEXPublisher(fn PrivatePEXPublisher) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.publishPEX = fn
+}
+
+// PublicListenAddr returns the bound host:port of publicClient (standard BitTorrent endpoint).
+func (e *SwarmEngine) PublicListenAddr() string {
+	for _, a := range e.publicClient.ListenAddrs() {
+		if tcpAddr, ok := a.(*net.TCPAddr); ok {
+			return tcpAddr.String()
+		}
+	}
+	if port := e.publicClient.LocalPort(); port > 0 {
+		return fmt.Sprintf("127.0.0.1:%d", port)
+	}
+	return ""
+}
+
+// PrivateTorrentCount returns the number of active torrents on privateClient.
+func (e *SwarmEngine) PrivateTorrentCount() int {
+	return len(e.privateClient.Torrents())
+}
+
+// PublicTorrentCount returns the number of active torrents on publicClient.
+func (e *SwarmEngine) PublicTorrentCount() int {
+	return len(e.publicClient.Torrents())
+}
+
+// IndexAndSeed validates swarm visibility against the group's contract, indexes localPath read-only
+// into a BEP 52 (or v1+v2 hybrid) ContentManifest, persists the .torrent metainfo under ManifestsDir,
+// starts seeding in-place on privateClient or publicClient, and broadcasts PrivatePEX.
+func (e *SwarmEngine) IndexAndSeed(ctx context.Context, req IndexRequest) (*pbv1.ContentManifest, error) {
+	gctx, err := e.groups.GetGroupContext(ctx, req.GroupID)
+	if err != nil {
+		return nil, fmt.Errorf("index and seed group %s: %w", req.GroupID, err)
+	}
+
+	vis, err := contract.ResolveSwarmVisibility(gctx.Tier, gctx.Contract, req.SwarmVisibility)
+	if err != nil {
+		return nil, fmt.Errorf("index and seed group %s: %w", req.GroupID, err)
+	}
+
+	res, err := indexer.IndexPath(ctx, e.identity, indexer.IndexOptions{
+		LocalPath:            req.LocalPath,
+		Title:                req.Title,
+		SwarmVisibility:      vis,
+		GenerateHybrid:       req.GenerateHybrid && vis != pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED,
+		PublicTrackers:       req.PublicTrackers,
+		RequestProactiveSeed: req.RequestProactiveSeed,
+		PieceLength:          req.PieceLength,
+		ExcludeSubpaths:      req.ExcludeSubpaths,
+		CreatedAt:            req.CreatedAt,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("index and seed group %s: %w", req.GroupID, err)
+	}
+
+	if err := e.saveMetaInfoFile(res.InfoHashV2, res.MetaInfoBytes); err != nil {
+		return nil, fmt.Errorf("index and seed group %s: save metainfo: %w", req.GroupID, err)
+	}
+
+	store := newReadOnlyMountStorage(res.RootPath, res.IsDirectory, res.AllowedFiles)
+	spec, err := torrent.TorrentSpecFromMetaInfoErr(res.MetaInfo)
+	if err != nil {
+		_ = store.Close()
+		return nil, fmt.Errorf("index and seed group %s: build torrent spec: %w", req.GroupID, err)
+	}
+	spec.Storage = store
+	spec.DisallowDataDownload = true
+	spec.DisallowDataUpload = false
+
+	client, plane := e.selectClient(vis)
+	if vis == pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED {
+		// Strip any trackers unconditionally on privateClient.
+		spec.Trackers = nil
+		token := ppcrypto.DeriveSwarmAuthToken(gctx.GroupSecret, res.InfoHashV2[:])
+		if err := e.auth.RegisterSwarm(req.GroupID, res.InfoHashV2[:], token); err != nil {
+			_ = store.Close()
+			return nil, fmt.Errorf("index and seed group %s: register auth token: %w", req.GroupID, err)
+		}
+	}
+
+	t, _, err := client.AddTorrentSpec(spec)
+	if err != nil {
+		_ = store.Close()
+		return nil, fmt.Errorf("index and seed group %s: add torrent: %w", req.GroupID, err)
+	}
+
+	select {
+	case <-t.GotInfo():
+	case <-ctx.Done():
+		t.Drop()
+		_ = store.Close()
+		return nil, ctx.Err()
+	}
+
+	// Verify local pieces read-only so the seeder immediately advertises full bitfield.
+	t.VerifyDataContext(ctx)
+
+	key := swarmKey(req.GroupID, res.InfoHashV2[:])
+	as := &activeSwarm{
+		groupID:     req.GroupID,
+		infoHashV2:  res.InfoHashV2,
+		infoHashV1:  res.InfoHashV1,
+		hasV1:       res.HasV1,
+		visibility:  vis,
+		clientPlane: plane,
+		isSeeder:    true,
+		torrent:     t,
+		storage:     store,
+	}
+
+	e.mu.Lock()
+	if prev, exists := e.swarms[key]; exists && prev.torrent != t {
+		prev.torrent.Drop()
+		if prev.storage != nil {
+			_ = prev.storage.Close()
+		}
+	}
+	e.swarms[key] = as
+	pending := append([]PeerEndpoint(nil), e.pendingPeers[key]...)
+	delete(e.pendingPeers, key)
+	pubFn := e.publishPEX
+	e.mu.Unlock()
+
+	for _, ep := range pending {
+		_ = e.injectPeerIntoSwarm(ctx, gctx, as, ep)
+	}
+
+	if pubFn != nil {
+		directAddrs := e.directAddrsForVisibility(vis)
+		if perr := pubFn(ctx, req.GroupID, res.InfoHashV2[:], directAddrs, true); perr != nil {
+			e.logger.Debug("private pex announce after seed failed", "group_id", req.GroupID, "err", perr)
+		}
+	}
+
+	e.logger.Info("seeding content manifest",
+		"group_id", req.GroupID,
+		"info_hash", res.InfoHashV2.HexString(),
+		"visibility", vis.String(),
+		"plane", plane,
+		"files", len(res.Manifest.Files),
+	)
+	return res.Manifest, nil
+}
+
+// EnsureSwarm enforces GroupContract visibility governance, joins the appropriate client
+// (privateClient for ISOLATED, publicClient for HYBRID_RECIPROCAL/PUBLIC_OPEN), and begins
+// downloading and seeding into destDir.
+func (e *SwarmEngine) EnsureSwarm(
+	ctx context.Context,
+	groupID string,
+	manifest *pbv1.ContentManifest,
+	destDir string,
+) (SwarmHandle, error) {
+	if manifest == nil || len(manifest.InfoHashV2) != sha256.Size {
+		return nil, errors.New("ensure swarm: valid manifest with 32-byte info_hash_v2 is required")
+	}
+	if destDir == "" {
+		return nil, errors.New("ensure swarm: dest_dir is required")
+	}
+
+	gctx, err := e.groups.GetGroupContext(ctx, groupID)
+	if err != nil {
+		return nil, fmt.Errorf("ensure swarm group %s: %w", groupID, err)
+	}
+
+	vis, err := contract.ResolveSwarmVisibility(gctx.Tier, gctx.Contract, manifest.SwarmVisibility)
+	if err != nil {
+		return nil, fmt.Errorf("ensure swarm group %s: %w", groupID, err)
+	}
+
+	var v2Hash infohash_v2.T
+	copy(v2Hash[:], manifest.InfoHashV2)
+
+	key := swarmKey(groupID, v2Hash[:])
+	e.mu.RLock()
+	if existing, ok := e.swarms[key]; ok {
+		e.mu.RUnlock()
+		return &swarmHandle{engine: e, swarm: existing}, nil
+	}
+	e.mu.RUnlock()
+
+	if err := os.MkdirAll(destDir, 0o750); err != nil {
+		return nil, fmt.Errorf("ensure swarm group %s: create dest dir: %w", groupID, err)
+	}
+
+	store := newDownloadStorage(destDir)
+
+	var spec *torrent.TorrentSpec
+	if cachedMI, ok := e.loadMetaInfoFile(v2Hash); ok {
+		spec, err = torrent.TorrentSpecFromMetaInfoErr(cachedMI)
+		if err != nil {
+			spec = nil
+		}
+	}
+	if spec == nil {
+		spec = &torrent.TorrentSpec{
+			DisplayName: manifest.Title,
+			AddTorrentOpts: torrent.AddTorrentOpts{
+				InfoHashV2: g.Some(v2Hash),
+			},
+		}
+		if vis != pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED && len(manifest.InfoHashV1) == 20 {
+			copy(spec.InfoHash[:], manifest.InfoHashV1)
+		}
+		if vis != pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED && len(manifest.PublicTrackers) > 0 {
+			tiers := make([][]string, 0, len(manifest.PublicTrackers))
+			for _, tr := range manifest.PublicTrackers {
+				if tr != "" {
+					tiers = append(tiers, []string{tr})
+				}
+			}
+			spec.Trackers = tiers
+		}
+	}
+
+	spec.Storage = store
+	spec.DisallowDataDownload = false
+	spec.DisallowDataUpload = false // Reciprocal uploading always active.
+
+	client, plane := e.selectClient(vis)
+	if vis == pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED {
+		spec.Trackers = nil
+		token := ppcrypto.DeriveSwarmAuthToken(gctx.GroupSecret, v2Hash[:])
+		if err := e.auth.RegisterSwarm(groupID, v2Hash[:], token); err != nil {
+			_ = store.Close()
+			return nil, fmt.Errorf("ensure swarm group %s: register auth token: %w", groupID, err)
+		}
+	}
+
+	t, _, err := client.AddTorrentSpec(spec)
+	if err != nil {
+		_ = store.Close()
+		return nil, fmt.Errorf("ensure swarm group %s: add torrent spec: %w", groupID, err)
+	}
+
+	var v1Hash metainfo.Hash
+	hasV1 := false
+	if vis != pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED && len(manifest.InfoHashV1) == 20 {
+		copy(v1Hash[:], manifest.InfoHashV1)
+		hasV1 = true
+	}
+
+	as := &activeSwarm{
+		groupID:     groupID,
+		infoHashV2:  v2Hash,
+		infoHashV1:  v1Hash,
+		hasV1:       hasV1,
+		visibility:  vis,
+		clientPlane: plane,
+		isSeeder:    false,
+		torrent:     t,
+		storage:     store,
+	}
+
+	e.mu.Lock()
+	e.swarms[key] = as
+	pending := append([]PeerEndpoint(nil), e.pendingPeers[key]...)
+	delete(e.pendingPeers, key)
+	pubFn := e.publishPEX
+	e.mu.Unlock()
+
+	for _, ep := range pending {
+		if ierr := e.injectPeerIntoSwarm(ctx, gctx, as, ep); ierr != nil {
+			e.logger.Debug("inject buffered private pex peer failed", "group_id", groupID, "err", ierr)
+		}
+	}
+
+	// Start downloading as soon as metadata arrives (immediately if cached, or after BEP 9 ut_metadata).
+	go func() {
+		select {
+		case <-t.GotInfo():
+			t.DownloadAll()
+			// Cache raw .torrent metainfo locally once received.
+			mi := t.Metainfo()
+			var buf bytes.Buffer
+			if err := mi.Write(&buf); err == nil {
+				_ = e.saveMetaInfoFile(v2Hash, buf.Bytes())
+			}
+		case <-t.Closed():
+		}
+	}()
+
+	if pubFn != nil {
+		directAddrs := e.directAddrsForVisibility(vis)
+		if perr := pubFn(ctx, groupID, v2Hash[:], directAddrs, false); perr != nil {
+			e.logger.Debug("private pex announce on ensure swarm failed", "group_id", groupID, "err", perr)
+		}
+	}
+
+	return &swarmHandle{engine: e, swarm: as}, nil
+}
+
+// AddGroupPeer injects a PrivatePEX-discovered group peer into an active swarm (or buffers it
+// until EnsureSwarm joins the swarm).
+func (e *SwarmEngine) AddGroupPeer(ctx context.Context, groupID string, infoHashV2 []byte, ep PeerEndpoint) error {
+	if groupID == "" || len(infoHashV2) != sha256.Size {
+		return errors.New("add group peer: group_id and 32-byte info_hash_v2 are required")
+	}
+
+	key := swarmKey(groupID, infoHashV2)
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return errors.New("add group peer: swarm engine closed")
+	}
+	as, ok := e.swarms[key]
+	if !ok {
+		e.pendingPeers[key] = appendUniqueEndpoint(e.pendingPeers[key], ep)
+		e.mu.Unlock()
+		return nil
+	}
+	e.mu.Unlock()
+
+	gctx, err := e.groups.GetGroupContext(ctx, groupID)
+	if err != nil {
+		return fmt.Errorf("add group peer %s: %w", groupID, err)
+	}
+	return e.injectPeerIntoSwarm(ctx, gctx, as, ep)
+}
+
+func (e *SwarmEngine) injectPeerIntoSwarm(_ context.Context, gctx *GroupContext, as *activeSwarm, ep PeerEndpoint) error {
+	if as.visibility == pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED {
+		token := ppcrypto.DeriveSwarmAuthToken(gctx.GroupSecret, as.infoHashV2[:])
+		vaddr, err := e.auth.RegisterPeerRoute(as.groupID, as.infoHashV2[:], token, ep)
+		if err != nil {
+			return err
+		}
+		as.torrent.AddPeers([]torrent.PeerInfo{{
+			Addr:    vaddr,
+			Source:  torrent.PeerSourceDirect,
+			Trusted: true,
+		}})
+		return nil
+	}
+
+	// HYBRID_RECIPROCAL / PUBLIC_OPEN: inject group peer's standard publicClient TCP endpoints.
+	var peers []torrent.PeerInfo
+	for _, addrStr := range ep.DirectAddrs {
+		tcpAddr, err := net.ResolveTCPAddr("tcp", addrStr)
+		if err != nil {
+			continue
+		}
+		peers = append(peers, torrent.PeerInfo{
+			Addr:    tcpAddr,
+			Source:  torrent.PeerSourceDirect,
+			Trusted: true,
+		})
+	}
+	if len(peers) > 0 {
+		as.torrent.AddPeers(peers)
+	}
+	return nil
+}
+
+// DropSwarm stops seeding/downloading for (groupID, infoHashV2) and unregisters its SwarmAuthToken.
+func (e *SwarmEngine) DropSwarm(_ context.Context, groupID string, infoHashV2 []byte, _ bool) error {
+	key := swarmKey(groupID, infoHashV2)
+	e.mu.Lock()
+	as, ok := e.swarms[key]
+	if ok {
+		delete(e.swarms, key)
+	}
+	delete(e.pendingPeers, key)
+	e.mu.Unlock()
+
+	if !ok {
+		return nil
+	}
+	if as.visibility == pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED {
+		e.auth.UnregisterSwarm(groupID, infoHashV2)
+	}
+	as.torrent.Drop()
+	if as.storage != nil {
+		return as.storage.Close()
+	}
+	return nil
+}
+
+// SwarmHealth returns live telemetry for an active swarm.
+func (e *SwarmEngine) SwarmHealth(_ context.Context, groupID string, infoHashV2 []byte) (SwarmStats, error) {
+	key := swarmKey(groupID, infoHashV2)
+	e.mu.RLock()
+	as, ok := e.swarms[key]
+	e.mu.RUnlock()
+	if !ok {
+		return SwarmStats{}, fmt.Errorf("swarm health: swarm %s/%s not active", groupID, hex.EncodeToString(infoHashV2))
+	}
+	return as.stats(), nil
+}
+
+// GetMetaInfoBytes reads the cached BEP 52 / hybrid .torrent file for infoHashV2 from ManifestsDir.
+func (e *SwarmEngine) GetMetaInfoBytes(infoHashV2 []byte) ([]byte, error) {
+	if len(infoHashV2) != sha256.Size {
+		return nil, errors.New("get metainfo bytes: invalid info_hash_v2 length")
+	}
+	path := filepath.Join(e.manifestsDir, hex.EncodeToString(infoHashV2)+".torrent")
+	return os.ReadFile(path)
+}
+
+// Close shuts down both privateClient and publicClient cleanly, followed by AuthTransport.
+func (e *SwarmEngine) Close() error {
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return nil
+	}
+	e.closed = true
+	active := make([]*activeSwarm, 0, len(e.swarms))
+	for _, as := range e.swarms {
+		active = append(active, as)
+	}
+	e.swarms = make(map[string]*activeSwarm)
+	e.pendingPeers = make(map[string][]PeerEndpoint)
+	e.mu.Unlock()
+
+	for _, as := range active {
+		as.torrent.Drop()
+	}
+
+	var errs []error
+	e.privateClient.Close()
+	e.publicClient.Close()
+	for _, as := range active {
+		if as.storage != nil {
+			if err := as.storage.Close(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	if err := e.auth.Close(); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+func (e *SwarmEngine) selectClient(vis pbv1.SwarmVisibility) (*torrent.Client, string) {
+	if vis == pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED {
+		return e.privateClient, "private"
+	}
+	return e.publicClient, "public"
+}
+
+func (e *SwarmEngine) directAddrsForVisibility(vis pbv1.SwarmVisibility) []string {
+	if vis == pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED {
+		return e.auth.DirectAddrs()
+	}
+	if pubAddr := e.PublicListenAddr(); pubAddr != "" {
+		return []string{pubAddr}
+	}
+	return nil
+}
+
+func (e *SwarmEngine) saveMetaInfoFile(v2Hash infohash_v2.T, raw []byte) error {
+	target := filepath.Join(e.manifestsDir, v2Hash.HexString()+".torrent")
+	tmp, err := os.CreateTemp(e.manifestsDir, ".metainfo-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, target); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+func (e *SwarmEngine) loadMetaInfoFile(v2Hash infohash_v2.T) (*metainfo.MetaInfo, bool) {
+	target := filepath.Join(e.manifestsDir, v2Hash.HexString()+".torrent")
+	mi, err := metainfo.LoadFromFile(target)
+	if err != nil {
+		return nil, false
+	}
+	return mi, true
+}
+
+func appendUniqueEndpoint(list []PeerEndpoint, ep PeerEndpoint) []PeerEndpoint {
+	for i := range list {
+		if ep.Libp2pPeerID != "" && list[i].Libp2pPeerID == ep.Libp2pPeerID {
+			list[i] = ep
+			return list
+		}
+	}
+	return append(list, ep)
+}
+
+func (as *activeSwarm) stats() SwarmStats {
+	ts := as.torrent.Stats()
+	var totalBytes, completedBytes int64
+	complete := false
+	if as.torrent.Info() != nil {
+		totalBytes = as.torrent.Length()
+		completedBytes = as.torrent.BytesCompleted()
+		complete = completedBytes == totalBytes && as.torrent.BytesMissing() == 0
+	}
+	var v1Hex string
+	if as.hasV1 {
+		v1Hex = as.infoHashV1.HexString()
+	}
+	return SwarmStats{
+		GroupID:          as.groupID,
+		InfoHashV2Hex:    as.infoHashV2.HexString(),
+		InfoHashV1Hex:    v1Hex,
+		Visibility:       as.visibility,
+		ClientPlane:      as.clientPlane,
+		TotalBytes:       totalBytes,
+		CompletedBytes:   completedBytes,
+		ActivePeers:      ts.ActivePeers,
+		ConnectedSeeders: ts.ConnectedSeeders,
+		IsSeeding:        as.isSeeder || complete,
+		Complete:         complete,
+	}
+}
+
+type swarmHandle struct {
+	engine *SwarmEngine
+	swarm  *activeSwarm
+}
+
+func (h *swarmHandle) InfoHashV2() []byte {
+	return append([]byte(nil), h.swarm.infoHashV2[:]...)
+}
+
+func (h *swarmHandle) Visibility() pbv1.SwarmVisibility {
+	return h.swarm.visibility
+}
+
+func (h *swarmHandle) ClientPlane() string {
+	return h.swarm.clientPlane
+}
+
+func (h *swarmHandle) Stats() SwarmStats {
+	return h.swarm.stats()
+}
+
+func (h *swarmHandle) WaitComplete(ctx context.Context) error {
+	select {
+	case <-h.swarm.torrent.GotInfo():
+	case <-h.swarm.torrent.Closed():
+		return errors.New("wait complete: torrent closed before receiving metadata")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+
+	h.swarm.torrent.DownloadAll()
+
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		if h.swarm.torrent.BytesMissing() == 0 && h.swarm.torrent.BytesCompleted() == h.swarm.torrent.Length() {
+			// Broadcast seeder PrivatePEX upon completing download so peers know we now seed.
+			h.engine.mu.RLock()
+			pubFn := h.engine.publishPEX
+			h.engine.mu.RUnlock()
+			if pubFn != nil {
+				_ = pubFn(ctx, h.swarm.groupID, h.swarm.infoHashV2[:], h.engine.directAddrsForVisibility(h.swarm.visibility), true)
+			}
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-h.swarm.torrent.Closed():
+			return errors.New("wait complete: torrent closed before completion")
+		case <-ticker.C:
+		}
+	}
+}

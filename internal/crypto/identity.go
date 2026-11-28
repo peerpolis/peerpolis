@@ -238,6 +238,16 @@ func (id *Identity) SignGroupContract(c *pbv1.GroupContract) error {
 	return SignGroupContract(id.userPriv, c)
 }
 
+// SignContentManifest populates m.OwnerUserKey, m.ManifestId, and m.OwnerSignature using the master UserKey.
+func (id *Identity) SignContentManifest(m *pbv1.ContentManifest) error {
+	return SignContentManifest(id.userPriv, m)
+}
+
+// SignPrivatePEXAnnouncement signs ann deterministically using the device NodeKey.
+func (id *Identity) SignPrivatePEXAnnouncement(ann *pbv1.PrivatePEXAnnouncement) error {
+	return SignPrivatePEXAnnouncement(id.nodePriv, ann)
+}
+
 // DeriveDeviceIdentity mints a new device NodeKey and signed DeviceCertificate under the same UserKey.
 // Two devices created from the same UserKey automatically authenticate into Tier 0 (Self-Group).
 func (id *Identity) DeriveDeviceIdentity(deviceName string, now time.Time, ttl time.Duration) (*Identity, error) {

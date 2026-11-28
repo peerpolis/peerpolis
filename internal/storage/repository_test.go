@@ -228,3 +228,123 @@ func TestRepositoryGroupEventHeadsAndOrder(t *testing.T) {
 		}
 	})
 }
+
+func TestMilestone2ContractsMountsAndCatalog(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "m2.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = db.Close(context.Background()) }()
+
+	repo := NewRepository(db)
+	secret1, _ := ppcrypto.GenerateGroupSecret()
+	secret2, _ := ppcrypto.GenerateGroupSecret()
+	for _, g := range []GroupRecord{
+		{GroupID: "g1", Name: "Work", Tier: pbv1.GroupTier_GROUP_TIER_PRIVATE, KeyEpoch: 1, GroupSecret: secret1, CreatedAt: 100},
+		{GroupID: "g2", Name: "Projects", Tier: pbv1.GroupTier_GROUP_TIER_PRIVATE, KeyEpoch: 1, GroupSecret: secret2, CreatedAt: 101},
+	} {
+		if err := repo.CreateGroup(ctx, g); err != nil {
+			t.Fatalf("CreateGroup %s: %v", g.GroupID, err)
+		}
+	}
+
+	c1 := &pbv1.GroupContract{
+		ContractId:             "g1:v1",
+		GroupId:                "g1",
+		Version:                1,
+		EffectiveAt:            100,
+		AllowPublicSwarmBridge: false,
+		DefaultSwarmVisibility: pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED,
+	}
+	if err := repo.UpsertGroupContract(ctx, c1); err != nil {
+		t.Fatalf("UpsertGroupContract c1: %v", err)
+	}
+	c2 := &pbv1.GroupContract{
+		ContractId:             "g1:v2",
+		GroupId:                "g1",
+		Version:                2,
+		EffectiveAt:            200,
+		AllowPublicSwarmBridge: true,
+		DefaultSwarmVisibility: pbv1.SwarmVisibility_SWARM_VISIBILITY_HYBRID_RECIPROCAL,
+	}
+	if err := repo.UpsertGroupContract(ctx, c2); err != nil {
+		t.Fatalf("UpsertGroupContract c2: %v", err)
+	}
+	active, err := repo.GetActiveGroupContract(ctx, "g1")
+	if err != nil {
+		t.Fatalf("GetActiveGroupContract: %v", err)
+	}
+	if active.Version != 2 || !active.AllowPublicSwarmBridge || active.DefaultSwarmVisibility != pbv1.SwarmVisibility_SWARM_VISIBILITY_HYBRID_RECIPROCAL {
+		t.Fatalf("unexpected active contract: %+v", active)
+	}
+
+	base := t.TempDir()
+	workPath := filepath.Join(base, "work")
+	projPath := filepath.Join(workPath, "projects")
+	v2Hash := make([]byte, 32)
+	v2Hash[0] = 0x11
+	v1Hash := make([]byte, 20)
+	v1Hash[0] = 0x22
+
+	if err := repo.UpsertShareMount(ctx, ShareMountRecord{
+		MountID:         "m1",
+		LocalPath:       workPath,
+		GroupID:         "g1",
+		SwarmVisibility: pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED,
+		InfoHashV2:      v2Hash,
+		LastIndexedAt:   100,
+	}); err != nil {
+		t.Fatalf("UpsertShareMount m1: %v", err)
+	}
+	if err := repo.UpsertShareMount(ctx, ShareMountRecord{
+		MountID:         "m2",
+		LocalPath:       projPath,
+		GroupID:         "g2",
+		SwarmVisibility: pbv1.SwarmVisibility_SWARM_VISIBILITY_HYBRID_RECIPROCAL,
+		InfoHashV2:      v2Hash,
+		InfoHashV1:      v1Hash,
+		LastIndexedAt:   101,
+	}); err != nil {
+		t.Fatalf("UpsertShareMount m2: %v", err)
+	}
+
+	excludes, err := repo.ListChildMountsOtherGroups(ctx, workPath, "g1")
+	if err != nil {
+		t.Fatalf("ListChildMountsOtherGroups: %v", err)
+	}
+	if !reflect.DeepEqual(excludes, []string{filepath.Clean(projPath)}) {
+		t.Fatalf("excludes = %v, want [%s]", excludes, projPath)
+	}
+
+	ancestors, err := repo.ListAncestorMountsOtherGroups(ctx, projPath, "g2")
+	if err != nil {
+		t.Fatalf("ListAncestorMountsOtherGroups: %v", err)
+	}
+	if len(ancestors) != 1 || ancestors[0].GroupID != "g1" {
+		t.Fatalf("ancestors = %+v, want [g1]", ancestors)
+	}
+
+	manifest := &pbv1.ContentManifest{
+		ManifestId:      "man-1",
+		InfoHashV2:      v2Hash,
+		InfoHashV1:      v1Hash,
+		SwarmVisibility: pbv1.SwarmVisibility_SWARM_VISIBILITY_HYBRID_RECIPROCAL,
+		CreatedAt:       300,
+		Files: []*pbv1.FileEntry{
+			{RelativePath: "readme.txt", SizeBytes: 128, PiecesRoot: v2Hash, MimeType: "text/plain"},
+		},
+	}
+	if err := repo.IndexManifestFiles(ctx, "g2", "user-alice", manifest); err != nil {
+		t.Fatalf("IndexManifestFiles: %v", err)
+	}
+	catalog, err := repo.ListCatalogManifests(ctx, "g2")
+	if err != nil {
+		t.Fatalf("ListCatalogManifests: %v", err)
+	}
+	if len(catalog) != 1 || catalog[0].FileCount != 1 || catalog[0].TotalSizeBytes != 128 || len(catalog[0].InfoHashV1) != 20 {
+		t.Fatalf("unexpected catalog summary: %+v", catalog)
+	}
+}

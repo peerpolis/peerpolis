@@ -258,3 +258,63 @@ func VerifyGroupContract(adminPub ed25519.PublicKey, c *pbv1.GroupContract) erro
 	}
 	return nil
 }
+
+// SignPrivatePEXAnnouncement signs ann deterministically with the device's Ed25519 NodeKey.
+func SignPrivatePEXAnnouncement(nodePriv ed25519.PrivateKey, ann *pbv1.PrivatePEXAnnouncement) error {
+	if len(nodePriv) != ed25519.PrivateKeySize {
+		return errors.New("sign private pex: invalid ed25519 private key length")
+	}
+	if ann == nil {
+		return errors.New("sign private pex: nil announcement")
+	}
+
+	cloned, ok := proto.Clone(ann).(*pbv1.PrivatePEXAnnouncement)
+	if !ok {
+		return errors.New("sign private pex: unexpected clone type")
+	}
+	cloned.Signature = nil
+
+	canonical, err := MarshalDeterministic(cloned)
+	if err != nil {
+		return fmt.Errorf("sign private pex: %w", err)
+	}
+	ann.Signature = ed25519.Sign(nodePriv, canonical)
+	return nil
+}
+
+// VerifyPrivatePEXAnnouncement validates ann.Signature using nodePub (extracted from libp2p_peer_id).
+func VerifyPrivatePEXAnnouncement(nodePub ed25519.PublicKey, ann *pbv1.PrivatePEXAnnouncement) error {
+	if len(nodePub) != ed25519.PublicKeySize {
+		return errors.New("verify private pex: invalid node public key length")
+	}
+	if ann == nil {
+		return errors.New("verify private pex: nil announcement")
+	}
+	if len(ann.Signature) != ed25519.SignatureSize {
+		return errors.New("verify private pex: invalid signature length")
+	}
+	if ann.GroupId == "" {
+		return errors.New("verify private pex: empty group_id")
+	}
+	if len(ann.InfoHashV2) != sha256.Size {
+		return fmt.Errorf("verify private pex: invalid info_hash_v2 length %d", len(ann.InfoHashV2))
+	}
+	if ann.Libp2PPeerId == "" {
+		return errors.New("verify private pex: empty libp2p_peer_id")
+	}
+
+	cloned, ok := proto.Clone(ann).(*pbv1.PrivatePEXAnnouncement)
+	if !ok {
+		return errors.New("verify private pex: unexpected clone type")
+	}
+	cloned.Signature = nil
+
+	canonical, err := MarshalDeterministic(cloned)
+	if err != nil {
+		return fmt.Errorf("verify private pex: %w", err)
+	}
+	if !ed25519.Verify(nodePub, canonical, ann.Signature) {
+		return errors.New("verify private pex: invalid signature")
+	}
+	return nil
+}

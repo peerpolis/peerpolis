@@ -12,7 +12,9 @@ import (
 	"time"
 
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
+	libp2pcrypto "github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/peerpolis/peerpolis/internal/contract"
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
 	"github.com/peerpolis/peerpolis/internal/storage"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
@@ -23,7 +25,16 @@ const (
 	defaultRotationCheckInterval = time.Minute
 	defaultDiscoveryInterval     = 5 * time.Minute
 	selfGroupDefaultName         = "Personal Self-Group"
+	maxPrivatePEXClockSkew       = 10 * time.Minute
 )
+
+// privatePEXMagicPrefix distinguishes encrypted PrivatePEXAnnouncement payloads from raw GroupEvent
+// payloads inside EncryptedGroupEnvelope.Ciphertext. Starting with 0x00 (illegal protobuf3 wire tag)
+// prevents any collision with GroupEvent while keeping 100% compatibility with M1 wire envelopes.
+var privatePEXMagicPrefix = []byte{0x00, 'P', 'E', 'X', 0x01}
+
+// PrivatePEXHandler receives cryptographically verified PrivatePEXAnnouncements from group GossipSub.
+type PrivatePEXHandler func(ctx context.Context, ann *pbv1.PrivatePEXAnnouncement)
 
 // GroupManagerConfig tunes GroupManager lifecycle behavior and testability.
 type GroupManagerConfig struct {
@@ -64,6 +75,7 @@ type GroupManager struct {
 	runtimes     map[string]*groupRuntime
 	subscribers  map[string][]chan *pbv1.GroupEvent
 	syncInFlight map[string]struct{}
+	pexHandler   PrivatePEXHandler
 	closed       bool
 }
 
@@ -210,21 +222,58 @@ func (gm *GroupManager) EnsureSelfGroup(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("ensure self group: reload group: %w", err)
 	}
+	if _, cerr := gm.repo.GetActiveGroupContract(ctx, groupID); errors.Is(cerr, storage.ErrNotFound) {
+		selfContract := &pbv1.GroupContract{
+			ContractId:             groupID + ":v1",
+			GroupId:                groupID,
+			Version:                1,
+			EffectiveAt:            nowUnix,
+			AllowPublicSwarmBridge: false,
+			DefaultSwarmVisibility: pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED,
+		}
+		if serr := gm.identity.SignGroupContract(selfContract); serr != nil {
+			return "", fmt.Errorf("ensure self group: sign contract: %w", serr)
+		}
+		if uerr := gm.repo.UpsertGroupContract(ctx, selfContract); uerr != nil {
+			return "", fmt.Errorf("ensure self group: persist contract: %w", uerr)
+		}
+	}
 	if err := gm.ensureGroupTopic(stored); err != nil {
 		return "", fmt.Errorf("ensure self group: join topic: %w", err)
 	}
 	return groupID, nil
 }
 
-// CreateGroup creates a new Tier 0, Tier 1 (Dyadic), or Tier N (Private) group, joins its
-// encrypted GossipSub topic, and emits an initial signed MEMBER_UPDATE genesis event.
+// CreateGroup creates a new Tier 0, Tier 1 (Dyadic), or Tier N (Private) group with default
+// strict ISOLATED visibility governance (allow_public_swarm_bridge = false).
 func (gm *GroupManager) CreateGroup(
 	ctx context.Context,
 	name string,
 	tier pbv1.GroupTier,
 	localPoolCapBytes uint64,
 ) (*pbv1.GroupSummary, error) {
+	return gm.CreateGroupWithPolicy(ctx, name, tier, localPoolCapBytes, false, pbv1.SwarmVisibility_SWARM_VISIBILITY_UNSPECIFIED)
+}
+
+// CreateGroupWithPolicy creates a new group with explicit SwarmVisibility governance settings,
+// validates tier invariants via contract.ValidateContractVisibility, persists the initial signed
+// GroupContract, and emits MEMBER_UPDATE + CONTRACT_UPDATE genesis events.
+func (gm *GroupManager) CreateGroupWithPolicy(
+	ctx context.Context,
+	name string,
+	tier pbv1.GroupTier,
+	localPoolCapBytes uint64,
+	allowPublicSwarmBridge bool,
+	defaultVisibility pbv1.SwarmVisibility,
+) (*pbv1.GroupSummary, error) {
 	if tier == pbv1.GroupTier_GROUP_TIER_SELF {
+		if allowPublicSwarmBridge {
+			return nil, fmt.Errorf("create group: %w", contract.ErrSelfGroupBridgeForbidden)
+		}
+		if defaultVisibility != pbv1.SwarmVisibility_SWARM_VISIBILITY_UNSPECIFIED &&
+			defaultVisibility != pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED {
+			return nil, fmt.Errorf("create group: %w", contract.ErrSelfGroupBridgeForbidden)
+		}
 		gid, err := gm.EnsureSelfGroup(ctx)
 		if err != nil {
 			return nil, err
@@ -235,7 +284,24 @@ func (gm *GroupManager) CreateGroup(
 		return nil, errors.New("create group: name must not be empty")
 	}
 	if tier != pbv1.GroupTier_GROUP_TIER_PRIVATE && tier != pbv1.GroupTier_GROUP_TIER_DYADIC {
-		return nil, fmt.Errorf("create group: unsupported Milestone 1 tier %s", tier.String())
+		return nil, fmt.Errorf("create group: unsupported tier %s", tier.String())
+	}
+
+	resolvedDefault := defaultVisibility
+	if resolvedDefault == pbv1.SwarmVisibility_SWARM_VISIBILITY_UNSPECIFIED {
+		var derr error
+		resolvedDefault, derr = contract.DefaultSwarmVisibilityForTier(tier)
+		if derr != nil {
+			return nil, fmt.Errorf("create group: %w", derr)
+		}
+	}
+
+	previewContract := &pbv1.GroupContract{
+		AllowPublicSwarmBridge: allowPublicSwarmBridge,
+		DefaultSwarmVisibility: resolvedDefault,
+	}
+	if err := contract.ValidateContractVisibility(tier, previewContract); err != nil {
+		return nil, fmt.Errorf("create group: %w", err)
 	}
 
 	groupID, err := ppcrypto.GenerateGroupID()
@@ -270,6 +336,21 @@ func (gm *GroupManager) CreateGroup(
 		return nil, err
 	}
 
+	initialContract := &pbv1.GroupContract{
+		ContractId:             groupID + ":v1",
+		GroupId:                groupID,
+		Version:                1,
+		EffectiveAt:            nowUnix,
+		AllowPublicSwarmBridge: allowPublicSwarmBridge,
+		DefaultSwarmVisibility: resolvedDefault,
+	}
+	if err := gm.identity.SignGroupContract(initialContract); err != nil {
+		return nil, fmt.Errorf("create group %s: sign initial contract: %w", groupID, err)
+	}
+	if err := gm.repo.UpsertGroupContract(ctx, initialContract); err != nil {
+		return nil, fmt.Errorf("create group %s: persist initial contract: %w", groupID, err)
+	}
+
 	if err := gm.ensureGroupTopic(&rec); err != nil {
 		return nil, fmt.Errorf("create group %s: join topic: %w", groupID, err)
 	}
@@ -285,6 +366,14 @@ func (gm *GroupManager) CreateGroup(
 	}
 	if _, err := gm.PublishEvent(ctx, groupID, "MEMBER_UPDATE", memberPayload); err != nil {
 		return nil, fmt.Errorf("create group %s: publish genesis event: %w", groupID, err)
+	}
+
+	contractPayload, err := ppcrypto.MarshalDeterministic(initialContract)
+	if err != nil {
+		return nil, fmt.Errorf("create group %s: marshal initial contract: %w", groupID, err)
+	}
+	if _, err := gm.PublishEvent(ctx, groupID, "CONTRACT_UPDATE", contractPayload); err != nil {
+		return nil, fmt.Errorf("create group %s: publish initial contract event: %w", groupID, err)
 	}
 
 	return gm.groupSummary(ctx, groupID)
@@ -448,9 +537,9 @@ func (gm *GroupManager) PublishEvent(ctx context.Context, groupID string, eventT
 		return nil, fmt.Errorf("publish event %s: sign: %w", groupID, err)
 	}
 
-	inserted, err := gm.repo.InsertGroupEvent(ctx, ev, gm.identity.UserID())
+	inserted, err := gm.validateAndPersistEvent(ctx, group, ev)
 	if err != nil {
-		return nil, fmt.Errorf("publish event %s: persist: %w", groupID, err)
+		return nil, fmt.Errorf("publish event %s: %w", groupID, err)
 	}
 
 	evBytes, err := ppcrypto.MarshalDeterministic(ev)
@@ -475,10 +564,139 @@ func (gm *GroupManager) PublishEvent(ctx context.Context, groupID string, eventT
 		}
 	}
 
-	if inserted {
-		gm.notifySubscribers(groupID, ev)
-	}
+	_ = inserted
 	return ev, nil
+}
+
+// PublishManifest signs (if needed), enforces group visibility policy, persists files_catalog,
+// and publishes a MANIFEST_PUBLISH GroupEvent into groupID.
+func (gm *GroupManager) PublishManifest(ctx context.Context, groupID string, manifest *pbv1.ContentManifest) (*pbv1.GroupEvent, error) {
+	if manifest == nil {
+		return nil, errors.New("publish manifest: nil manifest")
+	}
+	payload, err := ppcrypto.MarshalDeterministic(manifest)
+	if err != nil {
+		return nil, fmt.Errorf("publish manifest %s: marshal: %w", groupID, err)
+	}
+	return gm.PublishEvent(ctx, groupID, "MANIFEST_PUBLISH", payload)
+}
+
+// SetPrivatePEXHandler registers a callback receiving verified PrivatePEXAnnouncements from GossipSub.
+func (gm *GroupManager) SetPrivatePEXHandler(fn PrivatePEXHandler) {
+	gm.mu.Lock()
+	defer gm.mu.Unlock()
+	gm.pexHandler = fn
+}
+
+// PublishPrivatePEX signs a PrivatePEXAnnouncement with the device NodeKey, wraps it in an
+// EncryptedGroupEnvelope (XChaCha20-Poly1305), and publishes it on the group's GossipSub topic.
+func (gm *GroupManager) PublishPrivatePEX(
+	ctx context.Context,
+	groupID string,
+	infoHashV2 []byte,
+	directAddrs []string,
+	isSeeder bool,
+) error {
+	group, err := gm.repo.GetGroup(ctx, groupID)
+	if err != nil {
+		return fmt.Errorf("publish private pex %s: %w", groupID, err)
+	}
+	if err := gm.ensureGroupTopic(group); err != nil {
+		return fmt.Errorf("publish private pex %s: ensure topic: %w", groupID, err)
+	}
+
+	ann := &pbv1.PrivatePEXAnnouncement{
+		GroupId:      groupID,
+		InfoHashV2:   append([]byte(nil), infoHashV2...),
+		Libp2PPeerId: gm.host.PeerID().String(),
+		DirectAddrs:  append([]string(nil), directAddrs...),
+		IsSeeder:     isSeeder,
+		Timestamp:    gm.clock().UTC().Unix(),
+	}
+	if err := gm.identity.SignPrivatePEXAnnouncement(ann); err != nil {
+		return fmt.Errorf("publish private pex %s: sign: %w", groupID, err)
+	}
+
+	wire, err := EncodePrivatePEXPlaintext(ann)
+	if err != nil {
+		return fmt.Errorf("publish private pex %s: encode: %w", groupID, err)
+	}
+	env, err := ppcrypto.SealGroupEnvelope(group.GroupID, group.KeyEpoch, group.GroupSecret, wire)
+	if err != nil {
+		return fmt.Errorf("publish private pex %s: seal: %w", groupID, err)
+	}
+	envBytes, err := ppcrypto.MarshalDeterministic(env)
+	if err != nil {
+		return fmt.Errorf("publish private pex %s: marshal envelope: %w", groupID, err)
+	}
+
+	gm.mu.RLock()
+	rt := gm.runtimes[groupID]
+	gm.mu.RUnlock()
+	if rt == nil || rt.topic == nil {
+		return fmt.Errorf("publish private pex %s: group topic not active", groupID)
+	}
+	if err := rt.topic.Publish(ctx, envBytes); err != nil && !errors.Is(err, context.Canceled) {
+		return fmt.Errorf("publish private pex %s: gossipsub publish: %w", groupID, err)
+	}
+	return nil
+}
+
+// EncodePrivatePEXPlaintext prefixes a deterministically marshaled PrivatePEXAnnouncement with
+// privatePEXMagicPrefix for multiplexing inside EncryptedGroupEnvelope.Ciphertext.
+func EncodePrivatePEXPlaintext(ann *pbv1.PrivatePEXAnnouncement) ([]byte, error) {
+	body, err := ppcrypto.MarshalDeterministic(ann)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]byte, 0, len(privatePEXMagicPrefix)+len(body))
+	out = append(out, privatePEXMagicPrefix...)
+	out = append(out, body...)
+	return out, nil
+}
+
+// DecodePrivatePEXPlaintext decodes and cryptographically verifies a PrivatePEXAnnouncement
+// from plaintext previously encoded with EncodePrivatePEXPlaintext.
+func DecodePrivatePEXPlaintext(plaintext []byte) (*pbv1.PrivatePEXAnnouncement, error) {
+	if !bytes.HasPrefix(plaintext, privatePEXMagicPrefix) {
+		return nil, errors.New("decode private pex: missing magic prefix")
+	}
+	var ann pbv1.PrivatePEXAnnouncement
+	if err := proto.Unmarshal(plaintext[len(privatePEXMagicPrefix):], &ann); err != nil {
+		return nil, fmt.Errorf("decode private pex: unmarshal: %w", err)
+	}
+	pid, err := peer.Decode(ann.Libp2PPeerId)
+	if err != nil {
+		return nil, fmt.Errorf("decode private pex: invalid libp2p_peer_id %q: %w", ann.Libp2PPeerId, err)
+	}
+	pub, err := pid.ExtractPublicKey()
+	if err != nil {
+		return nil, fmt.Errorf("decode private pex: extract pubkey from peer_id: %w", err)
+	}
+	if pub.Type() != libp2pcrypto.Ed25519 {
+		return nil, fmt.Errorf("decode private pex: unsupported peer key type %s", pub.Type().String())
+	}
+	rawPub, err := pub.Raw()
+	if err != nil {
+		return nil, fmt.Errorf("decode private pex: raw pubkey: %w", err)
+	}
+	if err := ppcrypto.VerifyPrivatePEXAnnouncement(ed25519.PublicKey(rawPub), &ann); err != nil {
+		return nil, err
+	}
+	return &ann, nil
+}
+
+// GetGroupAndContract returns the persisted group record and its active GroupContract (nil if none yet).
+func (gm *GroupManager) GetGroupAndContract(ctx context.Context, groupID string) (*storage.GroupRecord, *pbv1.GroupContract, error) {
+	group, err := gm.repo.GetGroup(ctx, groupID)
+	if err != nil {
+		return nil, nil, err
+	}
+	c, err := gm.repo.GetActiveGroupContract(ctx, groupID)
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return nil, nil, err
+	}
+	return group, c, nil
 }
 
 // IngestEnvelope decrypts, authenticates, verifies, and persists an inbound EncryptedGroupEnvelope.
@@ -502,6 +720,37 @@ func (gm *GroupManager) IngestEnvelope(ctx context.Context, expectedGroupID stri
 	plaintext, err := ppcrypto.OpenGroupEnvelope(env, group.GroupSecret)
 	if err != nil {
 		return nil, fmt.Errorf("ingest envelope %s: %w", group.GroupID, err)
+	}
+
+	// Demultiplex encrypted PrivatePEXAnnouncement messages riding on the group's GossipSub topic.
+	if bytes.HasPrefix(plaintext, privatePEXMagicPrefix) {
+		ann, perr := DecodePrivatePEXPlaintext(plaintext)
+		if perr != nil {
+			return nil, fmt.Errorf("ingest private pex %s: %w", group.GroupID, perr)
+		}
+		if ann.GroupId != group.GroupID {
+			return nil, fmt.Errorf("ingest private pex: group_id mismatch (got %q, want %q)", ann.GroupId, group.GroupID)
+		}
+		if fromPeer != "" && ann.Libp2PPeerId != fromPeer.String() {
+			return nil, fmt.Errorf("ingest private pex: peer_id mismatch (payload %q, sender %q)", ann.Libp2PPeerId, fromPeer.String())
+		}
+		nowUnix := gm.clock().UTC().Unix()
+		if ann.Timestamp > 0 {
+			diff := nowUnix - ann.Timestamp
+			if diff < 0 {
+				diff = -diff
+			}
+			if time.Duration(diff)*time.Second > maxPrivatePEXClockSkew {
+				return nil, fmt.Errorf("ingest private pex %s: stale announcement timestamp", group.GroupID)
+			}
+		}
+		gm.mu.RLock()
+		handler := gm.pexHandler
+		gm.mu.RUnlock()
+		if handler != nil {
+			handler(ctx, ann)
+		}
+		return nil, nil
 	}
 
 	var ev pbv1.GroupEvent
@@ -559,11 +808,72 @@ func (gm *GroupManager) validateAndPersistEvent(ctx context.Context, group *stor
 		return false, fmt.Errorf("validate event: derive author user_id: %w", err)
 	}
 
+	// Pre-persistence domain validation for CONTRACT_UPDATE and MANIFEST_PUBLISH events.
+	var (
+		parsedContract *pbv1.GroupContract
+		parsedManifest *pbv1.ContentManifest
+	)
+	switch ev.EventType {
+	case "CONTRACT_UPDATE":
+		var c pbv1.GroupContract
+		if err := proto.Unmarshal(ev.Payload, &c); err != nil {
+			return false, fmt.Errorf("validate contract update: unmarshal: %w", err)
+		}
+		if c.GroupId != group.GroupID {
+			return false, fmt.Errorf("validate contract update: group_id mismatch (got %q, want %q)", c.GroupId, group.GroupID)
+		}
+		if err := ppcrypto.VerifyGroupContract(ed25519.PublicKey(ev.AuthorUserKey), &c); err != nil {
+			return false, fmt.Errorf("validate contract update: %w", err)
+		}
+		if err := contract.ValidateContractVisibility(group.Tier, &c); err != nil {
+			return false, fmt.Errorf("validate contract update: %w", err)
+		}
+		parsedContract = &c
+
+	case "MANIFEST_PUBLISH":
+		var m pbv1.ContentManifest
+		if err := proto.Unmarshal(ev.Payload, &m); err != nil {
+			return false, fmt.Errorf("validate manifest publish: unmarshal: %w", err)
+		}
+		if err := ppcrypto.VerifyContentManifest(&m); err != nil {
+			return false, fmt.Errorf("validate manifest publish: %w", err)
+		}
+		if !bytes.Equal(m.OwnerUserKey, ev.AuthorUserKey) {
+			return false, errors.New("validate manifest publish: manifest owner_user_key does not match event author")
+		}
+		activeContract, cerr := gm.repo.GetActiveGroupContract(ctx, group.GroupID)
+		if cerr != nil && !errors.Is(cerr, storage.ErrNotFound) {
+			return false, fmt.Errorf("validate manifest publish: load active contract: %w", cerr)
+		}
+		vis := m.SwarmVisibility
+		if vis == pbv1.SwarmVisibility_SWARM_VISIBILITY_UNSPECIFIED {
+			var rerr error
+			vis, rerr = contract.ResolveSwarmVisibility(group.Tier, activeContract, vis)
+			if rerr != nil {
+				return false, fmt.Errorf("validate manifest publish: %w", rerr)
+			}
+			m.SwarmVisibility = vis
+		} else if err := contract.ValidateSwarmVisibility(group.Tier, activeContract, vis); err != nil {
+			return false, fmt.Errorf("validate manifest publish: %w", err)
+		}
+		parsedManifest = &m
+	}
+
 	inserted, err := gm.repo.InsertGroupEvent(ctx, ev, authorUserID)
 	if err != nil {
 		return false, err
 	}
 	if inserted {
+		if parsedContract != nil {
+			if err := gm.repo.UpsertGroupContract(ctx, parsedContract); err != nil {
+				return false, fmt.Errorf("project contract update %s: %w", ev.EventId, err)
+			}
+		}
+		if parsedManifest != nil {
+			if err := gm.repo.IndexManifestFiles(ctx, group.GroupID, authorUserID, parsedManifest); err != nil {
+				return false, fmt.Errorf("project manifest publish %s: %w", ev.EventId, err)
+			}
+		}
 		gm.notifySubscribers(group.GroupID, ev)
 	}
 	return inserted, nil
@@ -685,16 +995,27 @@ func (gm *GroupManager) groupSummaryFromRecord(ctx context.Context, g *storage.G
 		return nil, err
 	}
 	activePeers, _ := gm.ActiveGroupPeers(ctx, g.GroupID)
+	activeContract, _ := gm.repo.GetActiveGroupContract(ctx, g.GroupID)
+	allowBridge := false
+	defaultVis, _ := contract.DefaultSwarmVisibilityForTier(g.Tier)
+	if activeContract != nil {
+		allowBridge = activeContract.AllowPublicSwarmBridge
+		if activeContract.DefaultSwarmVisibility != pbv1.SwarmVisibility_SWARM_VISIBILITY_UNSPECIFIED {
+			defaultVis = activeContract.DefaultSwarmVisibility
+		}
+	}
 	return &pbv1.GroupSummary{
-		GroupId:           g.GroupID,
-		Name:              g.Name,
-		Tier:              g.Tier,
-		KeyEpoch:          g.KeyEpoch,
-		LocalPoolCapBytes: g.LocalPoolCapBytes,
-		MemberCount:       uint32(memberCount),
-		EventCount:        uint32(eventCount),
-		ActivePeerCount:   uint32(len(activePeers)),
-		CreatedAt:         g.CreatedAt,
+		GroupId:                g.GroupID,
+		Name:                   g.Name,
+		Tier:                   g.Tier,
+		KeyEpoch:               g.KeyEpoch,
+		LocalPoolCapBytes:      g.LocalPoolCapBytes,
+		MemberCount:            uint32(memberCount),
+		EventCount:             uint32(eventCount),
+		ActivePeerCount:        uint32(len(activePeers)),
+		CreatedAt:              g.CreatedAt,
+		AllowPublicSwarmBridge: allowBridge,
+		DefaultSwarmVisibility: defaultVis,
 	}, nil
 }
 

@@ -16,7 +16,10 @@ import (
 	"github.com/peerpolis/peerpolis/internal/config"
 	"github.com/peerpolis/peerpolis/internal/control"
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
+	"github.com/peerpolis/peerpolis/internal/data"
+	"github.com/peerpolis/peerpolis/internal/indexer"
 	"github.com/peerpolis/peerpolis/internal/storage"
+	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -151,10 +154,115 @@ func run(args []string) error {
 		}
 	}()
 
+	authTransport, err := data.NewAuthTransport(host.Raw(), data.AuthTransportConfig{
+		DirectListenAddr: cfg.DataPlane.PrivateDirectAddr,
+		Logger:           logger,
+	})
+	if err != nil {
+		return fmt.Errorf("start auth transport: %w", err)
+	}
+
+	swarmEngine, err := data.NewSwarmEngine(data.SwarmEngineConfig{
+		Identity:             id,
+		ManifestsDir:         paths.ManifestsDir,
+		Auth:                 authTransport,
+		Groups:               &groupContextAdapter{gm: groupMgr},
+		PublishPEX:           groupMgr.PublishPrivatePEX,
+		Logger:               logger,
+		PublicListenAddr:     cfg.DataPlane.PublicListenAddr,
+		EnablePublicDHT:      cfg.DataPlane.EnablePublicDHT && !disableDHT,
+		EnablePublicTrackers: cfg.DataPlane.EnablePublicTrackers,
+		EnablePublicPEX:      cfg.DataPlane.EnablePublicPEX,
+	})
+	if err != nil {
+		_ = authTransport.Close()
+		return fmt.Errorf("start swarm engine: %w", err)
+	}
+	defer func() {
+		if cerr := swarmEngine.Close(); cerr != nil {
+			logger.Error("failed closing swarm engine", "err", cerr)
+		}
+	}()
+
+	groupMgr.SetPrivatePEXHandler(func(ctx context.Context, ann *pbv1.PrivatePEXAnnouncement) {
+		if err := swarmEngine.AddGroupPeer(ctx, ann.GroupId, ann.InfoHashV2, data.PeerEndpoint{
+			Libp2pPeerID: ann.Libp2PPeerId,
+			DirectAddrs:  ann.DirectAddrs,
+			IsSeeder:     ann.IsSeeder,
+		}); err != nil {
+			logger.Debug("add group peer from private pex failed", "group_id", ann.GroupId, "err", err)
+		}
+	})
+
+	mountWatcher, err := indexer.NewWatcher(func(ctx context.Context, target indexer.WatchTarget) {
+		mounts, merr := repo.ListShareMounts(ctx, target.GroupID)
+		if merr != nil {
+			logger.Warn("reindex watcher: list share mounts failed", "group_id", target.GroupID, "err", merr)
+			return
+		}
+		for _, m := range mounts {
+			if m.LocalPath != target.LocalPath {
+				continue
+			}
+			excludes, _ := repo.ListChildMountsOtherGroups(ctx, m.LocalPath, m.GroupID)
+			manifest, ierr := swarmEngine.IndexAndSeed(ctx, data.IndexRequest{
+				GroupID:              m.GroupID,
+				LocalPath:            m.LocalPath,
+				SwarmVisibility:      m.SwarmVisibility,
+				GenerateHybrid:       len(m.InfoHashV1) == 20,
+				RequestProactiveSeed: m.RequestProactiveSeed,
+				ExcludeSubpaths:      excludes,
+			})
+			if ierr != nil {
+				logger.Warn("reindex watcher: index failed", "group_id", m.GroupID, "path", m.LocalPath, "err", ierr)
+				continue
+			}
+			m.InfoHashV2 = manifest.InfoHashV2
+			m.InfoHashV1 = manifest.InfoHashV1
+			m.LastIndexedAt = manifest.CreatedAt
+			_ = repo.UpsertShareMount(ctx, m)
+			if _, perr := groupMgr.PublishManifest(ctx, m.GroupID, manifest); perr != nil {
+				logger.Warn("reindex watcher: publish manifest failed", "group_id", m.GroupID, "err", perr)
+			}
+		}
+	}, 0, logger)
+	if err != nil {
+		return fmt.Errorf("start mount watcher: %w", err)
+	}
+	defer func() {
+		if cerr := mountWatcher.Close(); cerr != nil {
+			logger.Error("failed closing mount watcher", "err", cerr)
+		}
+	}()
+
+	// Restore persisted local ShareMounts so seeding resumes across daemon restarts.
+	if savedMounts, merr := repo.ListShareMounts(sigCtx, ""); merr == nil {
+		for _, m := range savedMounts {
+			excludes, _ := repo.ListChildMountsOtherGroups(sigCtx, m.LocalPath, m.GroupID)
+			if _, ierr := swarmEngine.IndexAndSeed(sigCtx, data.IndexRequest{
+				GroupID:              m.GroupID,
+				LocalPath:            m.LocalPath,
+				SwarmVisibility:      m.SwarmVisibility,
+				GenerateHybrid:       len(m.InfoHashV1) == 20,
+				RequestProactiveSeed: m.RequestProactiveSeed,
+				ExcludeSubpaths:      excludes,
+			}); ierr != nil {
+				logger.Warn("failed restoring share mount on startup", "group_id", m.GroupID, "path", m.LocalPath, "err", ierr)
+				continue
+			}
+			_ = mountWatcher.AddMount(indexer.WatchTarget{
+				GroupID:         m.GroupID,
+				LocalPath:       m.LocalPath,
+				ExcludeSubpaths: excludes,
+			})
+		}
+	}
+
 	grpcSrv, err := api.NewGRPCServer(cfg.Listen.GRPCAddr, host, groupMgr)
 	if err != nil {
 		return fmt.Errorf("start grpc server: %w", err)
 	}
+	grpcSrv.AttachDataPlane(repo, swarmEngine, mountWatcher)
 	defer grpcSrv.Stop()
 
 	logger.Info("peerpolisd started",
@@ -162,12 +270,17 @@ func run(args []string) error {
 		"peer_id", host.PeerID().String(),
 		"grpc_addr", grpcSrv.Addr(),
 		"p2p_addrs", host.FullAddrs(),
+		"private_bt_addr", authTransport.DirectAddr(),
+		"public_bt_addr", swarmEngine.PublicListenAddr(),
 		"data_dir", paths.DataDir,
 	)
 
 	eg, gctx := errgroup.WithContext(sigCtx)
 	eg.Go(func() error {
 		return groupMgr.Run(gctx)
+	})
+	eg.Go(func() error {
+		return mountWatcher.Run(gctx)
 	})
 	eg.Go(func() error {
 		return grpcSrv.Serve(gctx)
@@ -179,6 +292,23 @@ func run(args []string) error {
 
 	logger.Info("peerpolisd shutting down cleanly")
 	return nil
+}
+
+type groupContextAdapter struct {
+	gm *control.GroupManager
+}
+
+func (a *groupContextAdapter) GetGroupContext(ctx context.Context, groupID string) (*data.GroupContext, error) {
+	group, c, err := a.gm.GetGroupAndContract(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	return &data.GroupContext{
+		GroupID:     group.GroupID,
+		Tier:        group.Tier,
+		GroupSecret: group.GroupSecret,
+		Contract:    c,
+	}, nil
 }
 
 func loadOrCreateIdentity(paths config.Paths, deviceName string, passphrase []byte, logger *slog.Logger) (*ppcrypto.Identity, error) {
