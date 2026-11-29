@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -85,8 +88,11 @@ func run(args []string, out io.Writer) error {
 		if asJSON {
 			return writeJSON(out, resp)
 		}
-		if _, err := fmt.Fprintf(out, "user_id: %s\nnode_peer_id: %s\ndevice_name: %s\n",
-			resp.GetUserId(), resp.GetNodePeerId(), resp.GetDeviceCertificate().GetDeviceName()); err != nil {
+		if _, err := fmt.Fprintf(out, "user_id: %s\nuser_pub_key: %s\nnode_peer_id: %s\ndevice_name: %s\n",
+			resp.GetUserId(),
+			hex.EncodeToString(resp.GetDeviceCertificate().GetUserPubKey()),
+			resp.GetNodePeerId(),
+			resp.GetDeviceCertificate().GetDeviceName()); err != nil {
 			return err
 		}
 		for _, a := range resp.GetListenAddrs() {
@@ -107,6 +113,12 @@ func run(args []string, out io.Writer) error {
 
 	case "swarm":
 		return runSwarmCommand(ctx, client, rest[1:], asJSON, out)
+
+	case "search":
+		return runSearchCommand(ctx, client, rest[1:], asJSON, out)
+
+	case "channel":
+		return runChannelCommand(ctx, client, rest[1:], asJSON, out)
 
 	default:
 		printUsage(out)
@@ -505,6 +517,288 @@ func runSwarmCommand(ctx context.Context, client pbv1.DaemonServiceClient, args 
 	return err
 }
 
+type stringListFlag []string
+
+func (s *stringListFlag) String() string {
+	return strings.Join(*s, ",")
+}
+
+func (s *stringListFlag) Set(val string) error {
+	for _, part := range strings.Split(val, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			*s = append(*s, trimmed)
+		}
+	}
+	return nil
+}
+
+func runSearchCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	fs := flag.NewFlagSet("search", flag.ContinueOnError)
+	var (
+		groups     stringListFlag
+		mimePrefix string
+		limit      uint
+		offset     uint
+	)
+	fs.Var(&groups, "group", "Filter search to group ID (repeatable or comma-separated)")
+	fs.StringVar(&mimePrefix, "mime", "", "Optional MIME type prefix filter (e.g. audio/)")
+	fs.UintVar(&limit, "limit", 50, "Maximum number of results")
+	fs.UintVar(&offset, "offset", 0, "Result offset for pagination")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	query := strings.TrimSpace(strings.Join(fs.Args(), " "))
+	if query == "" {
+		return errors.New("usage: peerpolis-cli search [--group <group_id>...] [--mime <prefix>] [--limit N] <query>")
+	}
+
+	resp, err := client.Search(ctx, &pbv1.SearchRequest{
+		Query:          query,
+		GroupIds:       groups,
+		MimeTypePrefix: mimePrefix,
+		Limit:          uint32(limit),
+		Offset:         uint32(offset),
+	})
+	if err != nil {
+		return fmt.Errorf("search: %w", err)
+	}
+	if asJSON {
+		return writeJSON(out, resp.GetHits())
+	}
+	for _, h := range resp.GetHits() {
+		tagStr := formatTagsInline(h.GetTags())
+		if _, err := fmt.Fprintf(out, "%s\tgroup=%s(%s)\tvis=%s\tsize=%d\tmime=%s\tinfo_hash_v2=%s\tpieces_root=%s\ttags=%s\n",
+			h.GetRelativePath(), h.GetGroupName(), h.GetGroupId(), h.GetSwarmVisibility().String(),
+			h.GetSizeBytes(), h.GetMimeType(), h.GetInfoHashV2Hex(), h.GetPiecesRootHex(), tagStr); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func runChannelCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("usage: peerpolis-cli channel <create|list|publish|subscribe|releases> [flags]")
+	}
+
+	switch args[0] {
+	case "create":
+		fs := flag.NewFlagSet("channel create", flag.ContinueOnError)
+		var (
+			name           string
+			description    string
+			groups         stringListFlag
+			maintainersHex stringListFlag
+		)
+		fs.StringVar(&name, "name", "", "Channel name")
+		fs.StringVar(&description, "description", "", "Optional channel description")
+		fs.Var(&groups, "group", "Bound group ID (repeatable or comma-separated)")
+		fs.Var(&groups, "groups", "Comma-separated bound group IDs")
+		fs.Var(&maintainersHex, "maintainer", "Additional co-maintainer Ed25519 user_pub_key hex (repeatable or comma-separated)")
+		fs.Var(&maintainersHex, "maintainers", "Comma-separated co-maintainer Ed25519 user_pub_key hex values")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if strings.TrimSpace(name) == "" || len(groups) == 0 {
+			return errors.New("--name and at least one --group/--groups are required")
+		}
+		maintainerKeys := make([][]byte, 0, len(maintainersHex))
+		for _, hexKey := range maintainersHex {
+			raw, err := hex.DecodeString(strings.TrimSpace(hexKey))
+			if err != nil || len(raw) != ed25519.PublicKeySize {
+				return fmt.Errorf("invalid maintainer public key hex %q (must be 64 hex chars)", hexKey)
+			}
+			maintainerKeys = append(maintainerKeys, raw)
+		}
+		resp, err := client.CreateChannel(ctx, &pbv1.CreateChannelRequest{
+			Name:              name,
+			Description:       description,
+			BoundGroupIds:     groups,
+			MaintainerPubKeys: maintainerKeys,
+		})
+		if err != nil {
+			return fmt.Errorf("channel create: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp.GetChannel())
+		}
+		ci := resp.GetChannel()
+		ch := ci.GetChannel()
+		_, err = fmt.Fprintf(out, "created channel %s (%s) v%d groups=%s maintainers=%d\n",
+			ch.GetChannelId(), ch.GetName(), ch.GetVersion(),
+			strings.Join(ch.GetBoundGroupIds(), ","), len(ch.GetMaintainerPubKeys()))
+		return err
+
+	case "list":
+		fs := flag.NewFlagSet("channel list", flag.ContinueOnError)
+		var groupID string
+		fs.StringVar(&groupID, "group", "", "Optional group ID filter")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		resp, err := client.ListChannels(ctx, &pbv1.ListChannelsRequest{GroupId: groupID})
+		if err != nil {
+			return fmt.Errorf("channel list: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp.GetChannels())
+		}
+		for _, ci := range resp.GetChannels() {
+			ch := ci.GetChannel()
+			if _, err := fmt.Fprintf(out, "%s\t%s\tv%d\tgroups=%s\tmaintainers=%d\tsubscribed=%t\tauto_seed=%t\tlatest_seq=%d\n",
+				ch.GetChannelId(), ch.GetName(), ch.GetVersion(),
+				strings.Join(ch.GetBoundGroupIds(), ","), len(ch.GetMaintainerPubKeys()),
+				ci.GetSubscribed(), ci.GetAutoSeed(), ci.GetLatestSequence()); err != nil {
+				return err
+			}
+		}
+		return nil
+
+	case "publish":
+		fs := flag.NewFlagSet("channel publish", flag.ContinueOnError)
+		var (
+			channelID     string
+			localPath     string
+			notes         string
+			proactiveSeed bool
+			visStr        string
+		)
+		fs.StringVar(&channelID, "channel", "", "Channel ID")
+		fs.StringVar(&localPath, "path", "", "Local file or directory path to publish (read-only)")
+		fs.StringVar(&notes, "notes", "", "Optional release notes")
+		fs.BoolVar(&proactiveSeed, "proactive-seed", false, "Mark release with request_proactive_seed=true")
+		fs.StringVar(&visStr, "visibility", "", "Swarm visibility: isolated, hybrid, public (defaults to strictest bound group)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if channelID == "" || localPath == "" {
+			return errors.New("--channel and --path are required")
+		}
+		vis, err := parseVisibility(visStr, true)
+		if err != nil {
+			return err
+		}
+		resp, err := client.PublishChannelRelease(ctx, &pbv1.PublishChannelReleaseRequest{
+			ChannelId:            channelID,
+			LocalPath:            localPath,
+			ReleaseNotes:         notes,
+			RequestProactiveSeed: proactiveSeed,
+			SwarmVisibility:      vis,
+		})
+		if err != nil {
+			return fmt.Errorf("channel publish: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp.GetRelease())
+		}
+		rel := resp.GetRelease()
+		_, err = fmt.Fprintf(out, "published release %s channel=%s seq=%d visibility=%s info_hash_v2=%s files=%d\n",
+			rel.GetReleaseId(), rel.GetChannelId(), rel.GetSequenceNumber(),
+			rel.GetManifest().GetSwarmVisibility().String(),
+			hex.EncodeToString(rel.GetManifest().GetInfoHashV2()),
+			len(rel.GetManifest().GetFiles()))
+		return err
+
+	case "subscribe":
+		fs := flag.NewFlagSet("channel subscribe", flag.ContinueOnError)
+		var (
+			channelID   string
+			unsubscribe bool
+			autoSeed    bool
+		)
+		fs.StringVar(&channelID, "channel", "", "Channel ID")
+		fs.BoolVar(&unsubscribe, "unsubscribe", false, "Unsubscribe from channel (disables auto-seed)")
+		fs.BoolVar(&autoSeed, "auto-seed", false, "Automatically download and seed incoming channel releases")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if channelID == "" && fs.NArg() > 0 {
+			channelID = fs.Arg(0)
+		}
+		if channelID == "" {
+			return errors.New("--channel is required")
+		}
+		subscribed := !unsubscribe
+		if !subscribed {
+			autoSeed = false
+		}
+		resp, err := client.SetChannelSubscription(ctx, &pbv1.SetChannelSubscriptionRequest{
+			ChannelId:  channelID,
+			Subscribed: subscribed,
+			AutoSeed:   autoSeed,
+		})
+		if err != nil {
+			return fmt.Errorf("channel subscribe: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp.GetChannel())
+		}
+		ci := resp.GetChannel()
+		_, err = fmt.Fprintf(out, "channel %s subscribed=%t auto_seed=%t\n",
+			ci.GetChannel().GetChannelId(), ci.GetSubscribed(), ci.GetAutoSeed())
+		return err
+
+	case "releases":
+		fs := flag.NewFlagSet("channel releases", flag.ContinueOnError)
+		var (
+			channelID string
+			limit     uint
+		)
+		fs.StringVar(&channelID, "channel", "", "Channel ID")
+		fs.UintVar(&limit, "limit", 0, "Maximum number of releases to return")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if channelID == "" && fs.NArg() > 0 {
+			channelID = fs.Arg(0)
+		}
+		if channelID == "" {
+			return errors.New("--channel is required")
+		}
+		resp, err := client.ListChannelReleases(ctx, &pbv1.ListChannelReleasesRequest{
+			ChannelId: channelID,
+			Limit:     uint32(limit),
+		})
+		if err != nil {
+			return fmt.Errorf("channel releases: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp.GetReleases())
+		}
+		for _, ri := range resp.GetReleases() {
+			rel := ri.GetRelease()
+			if _, err := fmt.Fprintf(out, "seq=%d\t%s\tgroup=%s\tvis=%s\tinfo_hash_v2=%s\tpublished=%d\tnotes=%s\n",
+				rel.GetSequenceNumber(), rel.GetReleaseId(), ri.GetGroupId(),
+				rel.GetManifest().GetSwarmVisibility().String(),
+				hex.EncodeToString(rel.GetManifest().GetInfoHashV2()),
+				rel.GetPublishedAt(), rel.GetReleaseNotes()); err != nil {
+				return err
+			}
+		}
+		return nil
+
+	default:
+		return fmt.Errorf("unknown channel subcommand %q", args[0])
+	}
+}
+
+func formatTagsInline(tags map[string]string) string {
+	if len(tags) == 0 {
+		return "{}"
+	}
+	keys := make([]string, 0, len(tags))
+	for k := range tags {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%s", k, tags[k]))
+	}
+	return strings.Join(parts, ",")
+}
+
 func writeJSON(out io.Writer, v any) error {
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
@@ -526,5 +820,11 @@ Commands:
   share add --group <group_id> --path <path> [--visibility isolated|hybrid|public] [--hybrid] [--trackers <csv>]
   share list [--group <group_id>]
   download --group <group_id> --info-hash <hex> --dest <dir> [--wait]
-  swarm status --group <group_id> --info-hash <hex>`)
+  swarm status --group <group_id> --info-hash <hex>
+  search [--group <group_id>...] [--mime <prefix>] [--limit N] <query>
+  channel create --name <name> [--description <text>] --groups <gid1,gid2> [--maintainers <hex_pub1,hex_pub2>]
+  channel list [--group <group_id>]
+  channel publish --channel <channel_id> --path <path> [--notes <text>] [--proactive-seed] [--visibility isolated|hybrid|public]
+  channel subscribe --channel <channel_id> [--unsubscribe] [--auto-seed]
+  channel releases --channel <channel_id> [--limit N]`)
 }

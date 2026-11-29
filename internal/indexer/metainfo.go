@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"mime"
 	"os"
 	"path"
 	"path/filepath"
@@ -64,6 +63,7 @@ type scannedFile struct {
 	relPOSIX     string
 	size         int64
 	mimeType     string
+	tags         map[string]string
 	piecesRoot   [sha256.Size]byte
 	hasRoot      bool
 	pieceLayer   string
@@ -147,6 +147,13 @@ func IndexPath(ctx context.Context, id *ppcrypto.Identity, opts IndexOptions) (*
 		if err := hashFileBEP52(ctx, &files[i], int64(pieceLen)); err != nil {
 			return nil, fmt.Errorf("index path %q: hash %s: %w", evalRoot, files[i].relPOSIX, err)
 		}
+		meta := ExtractMediaMetadata(files[i].absPath)
+		if meta.MimeType != "" {
+			files[i].mimeType = meta.MimeType
+		}
+		if len(meta.Tags) > 0 {
+			files[i].tags = meta.Tags
+		}
 		if files[i].hasRoot && files[i].pieceLayer != "" {
 			pieceLayers[string(files[i].piecesRoot[:])] = files[i].pieceLayer
 		}
@@ -223,11 +230,19 @@ func IndexPath(ctx context.Context, id *ppcrypto.Identity, opts IndexOptions) (*
 		if f.hasRoot {
 			rootSlice = append([]byte(nil), f.piecesRoot[:]...)
 		}
+		var tagsCopy map[string]string
+		if len(f.tags) > 0 {
+			tagsCopy = make(map[string]string, len(f.tags))
+			for k, v := range f.tags {
+				tagsCopy[k] = v
+			}
+		}
 		manifestFiles = append(manifestFiles, &pbv1.FileEntry{
 			RelativePath: f.relPOSIX,
 			SizeBytes:    uint64(f.size),
 			PiecesRoot:   rootSlice,
 			MimeType:     f.mimeType,
+			Tags:         tagsCopy,
 		})
 	}
 
@@ -425,17 +440,6 @@ func choosePieceLength(requested uint32, totalSize int64) (uint32, error) {
 	default:
 		return 1024 * 1024, nil
 	}
-}
-
-func detectMimeType(fileName string) string {
-	ext := strings.ToLower(filepath.Ext(fileName))
-	if ext == "" {
-		return "application/octet-stream"
-	}
-	if mt := mime.TypeByExtension(ext); mt != "" {
-		return mt
-	}
-	return "application/octet-stream"
 }
 
 // hashFileBEP52 computes the BEP 52 SHA-256 Merkle root and piece layer hashes for a single file.

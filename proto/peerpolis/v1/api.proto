@@ -26,6 +26,14 @@ service DaemonService {
   rpc ListShares(ListSharesRequest) returns (ListSharesResponse);
   rpc DownloadContent(DownloadContentRequest) returns (DownloadContentResponse);
   rpc GetSwarmStatus(GetSwarmStatusRequest) returns (GetSwarmStatusResponse);
+
+  // Milestone 3: Multi-Group Search (Pull) & Multi-Author Channels (Push)
+  rpc Search(SearchRequest) returns (SearchResponse);
+  rpc CreateChannel(CreateChannelRequest) returns (CreateChannelResponse);
+  rpc ListChannels(ListChannelsRequest) returns (ListChannelsResponse);
+  rpc PublishChannelRelease(PublishChannelReleaseRequest) returns (PublishChannelReleaseResponse);
+  rpc ListChannelReleases(ListChannelReleasesRequest) returns (ListChannelReleasesResponse);
+  rpc SetChannelSubscription(SetChannelSubscriptionRequest) returns (SetChannelSubscriptionResponse);
 }
 
 message PingRequest {}
@@ -216,4 +224,99 @@ message GetSwarmStatusRequest {
 
 message GetSwarmStatusResponse {
   SwarmStatus status = 1;
+}
+
+// Milestone 3: Multi-Group Search (Pull) & Multi-Author Channels (Push) messages
+
+message SearchRequest {
+  string query = 1;
+  repeated string group_ids = 2;
+  string mime_type_prefix = 3;
+  uint32 limit = 4;
+  uint32 offset = 5;
+}
+
+message SearchHit {
+  string group_id = 1;
+  string group_name = 2;
+  string manifest_id = 3;
+  string owner_user_id = 4;
+  string info_hash_v2_hex = 5;
+  string info_hash_v1_hex = 6;
+  SwarmVisibility swarm_visibility = 7;
+  string pieces_root_hex = 8;
+  string relative_path = 9;
+  string file_name = 10;
+  uint64 size_bytes = 11;
+  string mime_type = 12;
+  map<string, string> tags = 13;
+  int64 created_at = 14;
+  double rank = 15;
+}
+
+message SearchResponse {
+  repeated SearchHit hits = 1;
+}
+
+message ChannelInfo {
+  Channel channel = 1;
+  bool subscribed = 2;
+  bool auto_seed = 3;
+  uint64 latest_sequence = 4;
+}
+
+message CreateChannelRequest {
+  string name = 1;
+  string description = 2;
+  repeated string bound_group_ids = 3;
+  repeated bytes maintainer_pub_keys = 4;
+}
+
+message CreateChannelResponse {
+  ChannelInfo channel = 1;
+}
+
+message ListChannelsRequest {
+  string group_id = 1;
+}
+
+message ListChannelsResponse {
+  repeated ChannelInfo channels = 1;
+}
+
+message PublishChannelReleaseRequest {
+  string channel_id = 1;
+  string local_path = 2;
+  string release_notes = 3;
+  bool request_proactive_seed = 4;
+  SwarmVisibility swarm_visibility = 5;
+}
+
+message PublishChannelReleaseResponse {
+  ChannelReleaseEvent release = 1;
+}
+
+message ChannelReleaseInfo {
+  ChannelReleaseEvent release = 1;
+  string group_id = 2;
+  int64 expires_at = 3;
+}
+
+message ListChannelReleasesRequest {
+  string channel_id = 1;
+  uint32 limit = 2;
+}
+
+message ListChannelReleasesResponse {
+  repeated ChannelReleaseInfo releases = 1;
+}
+
+message SetChannelSubscriptionRequest {
+  string channel_id = 1;
+  bool subscribed = 2;
+  bool auto_seed = 3;
+}
+
+message SetChannelSubscriptionResponse {
+  ChannelInfo channel = 1;
 }

@@ -18,6 +18,7 @@ import (
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
 	"github.com/peerpolis/peerpolis/internal/data"
 	"github.com/peerpolis/peerpolis/internal/indexer"
+	"github.com/peerpolis/peerpolis/internal/search"
 	"github.com/peerpolis/peerpolis/internal/storage"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"golang.org/x/sync/errgroup"
@@ -194,6 +195,21 @@ func run(args []string) error {
 		}
 	})
 
+	searchIdx, err := search.NewLocalFTSIndex(repo)
+	if err != nil {
+		return fmt.Errorf("init search index: %w", err)
+	}
+	groupMgr.SetCatalogIndexer(searchIdx)
+
+	channelMgr, err := control.NewChannelManager(groupMgr, repo, control.ChannelManagerConfig{
+		GroupPoolDir: paths.GroupPoolDir,
+		Swarm:        &channelSwarmAdapter{engine: swarmEngine},
+		Logger:       logger,
+	})
+	if err != nil {
+		return fmt.Errorf("init channel service: %w", err)
+	}
+
 	mountWatcher, err := indexer.NewWatcher(func(ctx context.Context, target indexer.WatchTarget) {
 		mounts, merr := repo.ListShareMounts(ctx, target.GroupID)
 		if merr != nil {
@@ -263,6 +279,7 @@ func run(args []string) error {
 		return fmt.Errorf("start grpc server: %w", err)
 	}
 	grpcSrv.AttachDataPlane(repo, swarmEngine, mountWatcher)
+	grpcSrv.AttachSearchAndChannels(searchIdx, channelMgr)
 	defer grpcSrv.Stop()
 
 	logger.Info("peerpolisd started",
@@ -309,6 +326,27 @@ func (a *groupContextAdapter) GetGroupContext(ctx context.Context, groupID strin
 		GroupSecret: group.GroupSecret,
 		Contract:    c,
 	}, nil
+}
+
+type channelSwarmAdapter struct {
+	engine *data.SwarmEngine
+}
+
+func (a *channelSwarmAdapter) IndexAndSeedForChannel(ctx context.Context, req control.ChannelIndexRequest) (*pbv1.ContentManifest, error) {
+	return a.engine.IndexAndSeed(ctx, data.IndexRequest{
+		GroupID:              req.GroupID,
+		LocalPath:            req.LocalPath,
+		Title:                req.Title,
+		SwarmVisibility:      req.SwarmVisibility,
+		GenerateHybrid:       req.SwarmVisibility != pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED,
+		RequestProactiveSeed: req.RequestProactiveSeed,
+		CreatedAt:            req.CreatedAt,
+	})
+}
+
+func (a *channelSwarmAdapter) EnsureChannelSwarm(ctx context.Context, groupID string, manifest *pbv1.ContentManifest, destDir string) error {
+	_, err := a.engine.EnsureSwarm(ctx, groupID, manifest, destDir)
+	return err
 }
 
 func loadOrCreateIdentity(paths config.Paths, deviceName string, passphrase []byte, logger *slog.Logger) (*ppcrypto.Identity, error) {

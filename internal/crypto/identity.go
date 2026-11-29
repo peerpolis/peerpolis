@@ -248,6 +248,17 @@ func (id *Identity) SignPrivatePEXAnnouncement(ann *pbv1.PrivatePEXAnnouncement)
 	return SignPrivatePEXAnnouncement(id.nodePriv, ann)
 }
 
+// SignChannel signs ch deterministically using the master UserKey.
+func (id *Identity) SignChannel(ch *pbv1.Channel) error {
+	return SignChannel(id.userPriv, ch)
+}
+
+// SignChannelRelease populates rel.MaintainerPubKey, rel.ReleaseId, and rel.MaintainerSignature
+// deterministically using the master UserKey.
+func (id *Identity) SignChannelRelease(rel *pbv1.ChannelReleaseEvent) error {
+	return SignChannelRelease(id.userPriv, rel)
+}
+
 // DeriveDeviceIdentity mints a new device NodeKey and signed DeviceCertificate under the same UserKey.
 // Two devices created from the same UserKey automatically authenticate into Tier 0 (Self-Group).
 func (id *Identity) DeriveDeviceIdentity(deviceName string, now time.Time, ttl time.Duration) (*Identity, error) {
@@ -303,6 +314,15 @@ func GenerateGroupID() (string, error) {
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return "", fmt.Errorf("generate group id: %w", err)
+	}
+	return hex.EncodeToString(MultihashSHA256(pub)), nil
+}
+
+// GenerateChannelID derives a globally unique ChannelID from a fresh Ed25519 public key multihash.
+func GenerateChannelID() (string, error) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", fmt.Errorf("generate channel id: %w", err)
 	}
 	return hex.EncodeToString(MultihashSHA256(pub)), nil
 }

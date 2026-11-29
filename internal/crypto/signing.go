@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
@@ -315,6 +316,228 @@ func VerifyPrivatePEXAnnouncement(nodePub ed25519.PublicKey, ann *pbv1.PrivatePE
 	}
 	if !ed25519.Verify(nodePub, canonical, ann.Signature) {
 		return errors.New("verify private pex: invalid signature")
+	}
+	return nil
+}
+
+// HasMaintainerKey reports whether pubKey appears in maintainers.
+func HasMaintainerKey(maintainers [][]byte, pubKey []byte) bool {
+	if len(pubKey) != ed25519.PublicKeySize {
+		return false
+	}
+	for _, k := range maintainers {
+		if bytes.Equal(k, pubKey) {
+			return true
+		}
+	}
+	return false
+}
+
+// SignChannel signs ch deterministically with priv (after zeroing ch.Signature).
+func SignChannel(priv ed25519.PrivateKey, ch *pbv1.Channel) error {
+	if len(priv) != ed25519.PrivateKeySize {
+		return errors.New("sign channel: invalid ed25519 private key length")
+	}
+	if ch == nil {
+		return errors.New("sign channel: nil channel")
+	}
+	if ch.ChannelId == "" {
+		return errors.New("sign channel: channel_id must not be empty")
+	}
+	if ch.Name == "" {
+		return errors.New("sign channel: name must not be empty")
+	}
+	if ch.Version == 0 {
+		return errors.New("sign channel: version must be >= 1")
+	}
+	if len(ch.BoundGroupIds) == 0 {
+		return errors.New("sign channel: at least one bound_group_id is required")
+	}
+	if len(ch.MaintainerPubKeys) == 0 {
+		return errors.New("sign channel: at least one maintainer_pub_key is required")
+	}
+	for i, k := range ch.MaintainerPubKeys {
+		if len(k) != ed25519.PublicKeySize {
+			return fmt.Errorf("sign channel: maintainer_pub_keys[%d] invalid length %d", i, len(k))
+		}
+	}
+
+	cloned, ok := proto.Clone(ch).(*pbv1.Channel)
+	if !ok {
+		return errors.New("sign channel: unexpected clone type")
+	}
+	cloned.Signature = nil
+
+	canonical, err := MarshalDeterministic(cloned)
+	if err != nil {
+		return fmt.Errorf("sign channel: %w", err)
+	}
+	ch.Signature = ed25519.Sign(priv, canonical)
+	return nil
+}
+
+// VerifyChannel validates ch's structural fields and verifies ch.Signature against signerPub.
+func VerifyChannel(signerPub ed25519.PublicKey, ch *pbv1.Channel) error {
+	if len(signerPub) != ed25519.PublicKeySize {
+		return errors.New("verify channel: invalid signer public key length")
+	}
+	if ch == nil {
+		return errors.New("verify channel: nil channel")
+	}
+	if ch.ChannelId == "" {
+		return errors.New("verify channel: empty channel_id")
+	}
+	if ch.Name == "" {
+		return errors.New("verify channel: empty name")
+	}
+	if ch.Version == 0 {
+		return errors.New("verify channel: version must be >= 1")
+	}
+	if len(ch.BoundGroupIds) == 0 {
+		return errors.New("verify channel: empty bound_group_ids")
+	}
+	if len(ch.MaintainerPubKeys) == 0 {
+		return errors.New("verify channel: empty maintainer_pub_keys")
+	}
+	for i, k := range ch.MaintainerPubKeys {
+		if len(k) != ed25519.PublicKeySize {
+			return fmt.Errorf("verify channel: maintainer_pub_keys[%d] invalid length %d", i, len(k))
+		}
+	}
+	if len(ch.Signature) != ed25519.SignatureSize {
+		return errors.New("verify channel: invalid signature length")
+	}
+
+	cloned, ok := proto.Clone(ch).(*pbv1.Channel)
+	if !ok {
+		return errors.New("verify channel: unexpected clone type")
+	}
+	cloned.Signature = nil
+
+	canonical, err := MarshalDeterministic(cloned)
+	if err != nil {
+		return fmt.Errorf("verify channel: %w", err)
+	}
+	if !ed25519.Verify(signerPub, canonical, ch.Signature) {
+		return errors.New("verify channel: invalid signature")
+	}
+	return nil
+}
+
+// ComputeChannelReleaseID returns the hex SHA-256 of the canonical ChannelReleaseEvent body
+// with release_id and maintainer_signature zeroed.
+func ComputeChannelReleaseID(rel *pbv1.ChannelReleaseEvent) (string, error) {
+	if rel == nil {
+		return "", errors.New("compute release_id: nil channel release")
+	}
+	cloned, ok := proto.Clone(rel).(*pbv1.ChannelReleaseEvent)
+	if !ok {
+		return "", errors.New("compute release_id: unexpected clone type")
+	}
+	cloned.ReleaseId = ""
+	cloned.MaintainerSignature = nil
+
+	b, err := MarshalDeterministic(cloned)
+	if err != nil {
+		return "", fmt.Errorf("compute release_id: %w", err)
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// SignChannelRelease populates rel.MaintainerPubKey, rel.ReleaseId, and rel.MaintainerSignature deterministically.
+func SignChannelRelease(priv ed25519.PrivateKey, rel *pbv1.ChannelReleaseEvent) error {
+	if len(priv) != ed25519.PrivateKeySize {
+		return errors.New("sign channel release: invalid ed25519 private key length")
+	}
+	if rel == nil {
+		return errors.New("sign channel release: nil channel release")
+	}
+	if rel.ChannelId == "" {
+		return errors.New("sign channel release: empty channel_id")
+	}
+	if rel.SequenceNumber == 0 {
+		return errors.New("sign channel release: sequence_number must be >= 1")
+	}
+	if rel.Manifest == nil {
+		return errors.New("sign channel release: nil manifest")
+	}
+
+	rel.MaintainerPubKey = append([]byte(nil), priv.Public().(ed25519.PublicKey)...)
+	releaseID, err := ComputeChannelReleaseID(rel)
+	if err != nil {
+		return fmt.Errorf("sign channel release: %w", err)
+	}
+	rel.ReleaseId = releaseID
+
+	cloned, ok := proto.Clone(rel).(*pbv1.ChannelReleaseEvent)
+	if !ok {
+		return errors.New("sign channel release: unexpected clone type")
+	}
+	cloned.MaintainerSignature = nil
+
+	canonical, err := MarshalDeterministic(cloned)
+	if err != nil {
+		return fmt.Errorf("sign channel release: %w", err)
+	}
+	rel.MaintainerSignature = ed25519.Sign(priv, canonical)
+	return nil
+}
+
+// VerifyChannelRelease verifies rel's release_id, maintainer authorization against activeChannel,
+// deterministic Ed25519 signature, and embedded ContentManifest signature/ownership.
+func VerifyChannelRelease(rel *pbv1.ChannelReleaseEvent, activeChannel *pbv1.Channel) error {
+	if rel == nil {
+		return errors.New("verify channel release: nil channel release")
+	}
+	if activeChannel == nil {
+		return errors.New("verify channel release: nil active channel")
+	}
+	if rel.ChannelId == "" || rel.ChannelId != activeChannel.ChannelId {
+		return fmt.Errorf("verify channel release: channel_id mismatch (got %q, want %q)", rel.ChannelId, activeChannel.ChannelId)
+	}
+	if rel.SequenceNumber == 0 {
+		return errors.New("verify channel release: sequence_number must be >= 1")
+	}
+	if len(rel.MaintainerPubKey) != ed25519.PublicKeySize {
+		return errors.New("verify channel release: invalid maintainer_pub_key length")
+	}
+	if len(rel.MaintainerSignature) != ed25519.SignatureSize {
+		return errors.New("verify channel release: invalid maintainer_signature length")
+	}
+	if !HasMaintainerKey(activeChannel.MaintainerPubKeys, rel.MaintainerPubKey) {
+		return errors.New("verify channel release: maintainer_pub_key is not authorized for channel")
+	}
+	if rel.Manifest == nil {
+		return errors.New("verify channel release: nil manifest")
+	}
+	if err := VerifyContentManifest(rel.Manifest); err != nil {
+		return fmt.Errorf("verify channel release: invalid manifest: %w", err)
+	}
+	if !bytes.Equal(rel.Manifest.OwnerUserKey, rel.MaintainerPubKey) {
+		return errors.New("verify channel release: manifest owner_user_key does not match maintainer_pub_key")
+	}
+
+	expectedID, err := ComputeChannelReleaseID(rel)
+	if err != nil {
+		return fmt.Errorf("verify channel release: %w", err)
+	}
+	if rel.ReleaseId != expectedID {
+		return fmt.Errorf("verify channel release: release_id mismatch (got %q, want %q)", rel.ReleaseId, expectedID)
+	}
+
+	cloned, ok := proto.Clone(rel).(*pbv1.ChannelReleaseEvent)
+	if !ok {
+		return errors.New("verify channel release: unexpected clone type")
+	}
+	cloned.MaintainerSignature = nil
+
+	canonical, err := MarshalDeterministic(cloned)
+	if err != nil {
+		return fmt.Errorf("verify channel release: %w", err)
+	}
+	if !ed25519.Verify(ed25519.PublicKey(rel.MaintainerPubKey), canonical, rel.MaintainerSignature) {
+		return errors.New("verify channel release: invalid maintainer signature")
 	}
 	return nil
 }

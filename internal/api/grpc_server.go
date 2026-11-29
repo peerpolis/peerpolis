@@ -15,6 +15,7 @@ import (
 	"github.com/peerpolis/peerpolis/internal/control"
 	"github.com/peerpolis/peerpolis/internal/data"
 	"github.com/peerpolis/peerpolis/internal/indexer"
+	"github.com/peerpolis/peerpolis/internal/search"
 	"github.com/peerpolis/peerpolis/internal/storage"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"google.golang.org/grpc"
@@ -22,7 +23,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const daemonVersion = "0.2.0-m2"
+const daemonVersion = "0.3.0-m3"
 
 // GRPCServer exposes the local DaemonService Control API over local TCP or Unix socket.
 type GRPCServer struct {
@@ -33,6 +34,8 @@ type GRPCServer struct {
 	repo      *storage.Repository
 	swarm     *data.SwarmEngine
 	watcher   *indexer.Watcher
+	searchIdx search.SearchIndex
+	channels  *control.ChannelManager
 	startedAt time.Time
 	server    *grpc.Server
 	listener  net.Listener
@@ -45,6 +48,12 @@ func (s *GRPCServer) AttachDataPlane(repo *storage.Repository, swarm *data.Swarm
 	s.repo = repo
 	s.swarm = swarm
 	s.watcher = watcher
+}
+
+// AttachSearchAndChannels wires the Milestone 3 SearchIndex and ChannelManager into the gRPC server.
+func (s *GRPCServer) AttachSearchAndChannels(searchIdx search.SearchIndex, channels *control.ChannelManager) {
+	s.searchIdx = searchIdx
+	s.channels = channels
 }
 
 // NewGRPCServer binds a local gRPC listener (127.0.0.1:<port> or unix:///path/to/sock)
@@ -421,6 +430,170 @@ func (s *GRPCServer) GetSwarmStatus(ctx context.Context, req *pbv1.GetSwarmStatu
 	return &pbv1.GetSwarmStatusResponse{
 		Status: swarmStatsToProto(st),
 	}, nil
+}
+
+func (s *GRPCServer) Search(ctx context.Context, req *pbv1.SearchRequest) (*pbv1.SearchResponse, error) {
+	if s.searchIdx == nil {
+		return nil, status.Error(codes.FailedPrecondition, "search index is not initialized")
+	}
+	if strings.TrimSpace(req.GetQuery()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "query is required")
+	}
+
+	hits, err := s.searchIdx.Query(ctx, search.SearchRequest{
+		Query:          req.GetQuery(),
+		GroupIDs:       req.GetGroupIds(),
+		MimeTypePrefix: req.GetMimeTypePrefix(),
+		Limit:          int(req.GetLimit()),
+		Offset:         int(req.GetOffset()),
+	})
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "search: %v", err)
+	}
+
+	out := make([]*pbv1.SearchHit, 0, len(hits))
+	for _, h := range hits {
+		out = append(out, &pbv1.SearchHit{
+			GroupId:         h.GroupID,
+			GroupName:       h.GroupName,
+			ManifestId:      h.ManifestID,
+			OwnerUserId:     h.OwnerUserID,
+			InfoHashV2Hex:   hex.EncodeToString(h.InfoHashV2),
+			InfoHashV1Hex:   hex.EncodeToString(h.InfoHashV1),
+			SwarmVisibility: h.SwarmVisibility,
+			PiecesRootHex:   hex.EncodeToString(h.PiecesRoot),
+			RelativePath:    h.RelativePath,
+			FileName:        h.FileName,
+			SizeBytes:       h.SizeBytes,
+			MimeType:        h.MimeType,
+			Tags:            h.Tags,
+			CreatedAt:       h.CreatedAt,
+			Rank:            h.Rank,
+		})
+	}
+	return &pbv1.SearchResponse{Hits: out}, nil
+}
+
+func (s *GRPCServer) CreateChannel(ctx context.Context, req *pbv1.CreateChannelRequest) (*pbv1.CreateChannelResponse, error) {
+	if s.channels == nil {
+		return nil, status.Error(codes.FailedPrecondition, "channel service is not initialized")
+	}
+	if strings.TrimSpace(req.GetName()) == "" || len(req.GetBoundGroupIds()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "name and at least one bound_group_id are required")
+	}
+
+	ch, err := s.channels.CreateChannelWithDescription(
+		ctx,
+		req.GetName(),
+		req.GetDescription(),
+		req.GetBoundGroupIds(),
+		req.GetMaintainerPubKeys(),
+	)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "create channel: %v", err)
+	}
+
+	rec, err := s.channels.GetChannel(ctx, ch.ChannelId)
+	if err != nil {
+		return &pbv1.CreateChannelResponse{
+			Channel: &pbv1.ChannelInfo{Channel: ch},
+		}, nil
+	}
+	return &pbv1.CreateChannelResponse{
+		Channel: channelRecordToProto(*rec),
+	}, nil
+}
+
+func (s *GRPCServer) ListChannels(ctx context.Context, req *pbv1.ListChannelsRequest) (*pbv1.ListChannelsResponse, error) {
+	if s.channels == nil {
+		return nil, status.Error(codes.FailedPrecondition, "channel service is not initialized")
+	}
+	records, err := s.channels.ListChannels(ctx, req.GetGroupId())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list channels: %v", err)
+	}
+	out := make([]*pbv1.ChannelInfo, 0, len(records))
+	for _, rec := range records {
+		out = append(out, channelRecordToProto(rec))
+	}
+	return &pbv1.ListChannelsResponse{Channels: out}, nil
+}
+
+func (s *GRPCServer) PublishChannelRelease(ctx context.Context, req *pbv1.PublishChannelReleaseRequest) (*pbv1.PublishChannelReleaseResponse, error) {
+	if s.channels == nil {
+		return nil, status.Error(codes.FailedPrecondition, "channel service is not initialized")
+	}
+	if req.GetChannelId() == "" || req.GetLocalPath() == "" {
+		return nil, status.Error(codes.InvalidArgument, "channel_id and local_path are required")
+	}
+	rel, err := s.channels.PublishRelease(
+		ctx,
+		req.GetChannelId(),
+		req.GetLocalPath(),
+		req.GetReleaseNotes(),
+		req.GetRequestProactiveSeed(),
+		req.GetSwarmVisibility(),
+	)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "publish channel release: %v", err)
+	}
+	return &pbv1.PublishChannelReleaseResponse{Release: rel}, nil
+}
+
+func (s *GRPCServer) ListChannelReleases(ctx context.Context, req *pbv1.ListChannelReleasesRequest) (*pbv1.ListChannelReleasesResponse, error) {
+	if s.channels == nil {
+		return nil, status.Error(codes.FailedPrecondition, "channel service is not initialized")
+	}
+	if req.GetChannelId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "channel_id is required")
+	}
+	records, err := s.channels.ListChannelReleases(ctx, req.GetChannelId(), int(req.GetLimit()))
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, status.Errorf(codes.NotFound, "channel %s not found", req.GetChannelId())
+		}
+		return nil, status.Errorf(codes.Internal, "list channel releases: %v", err)
+	}
+	out := make([]*pbv1.ChannelReleaseInfo, 0, len(records))
+	for _, rec := range records {
+		out = append(out, &pbv1.ChannelReleaseInfo{
+			Release:   rec.Release,
+			GroupId:   rec.GroupID,
+			ExpiresAt: rec.ExpiresAt,
+		})
+	}
+	return &pbv1.ListChannelReleasesResponse{Releases: out}, nil
+}
+
+func (s *GRPCServer) SetChannelSubscription(ctx context.Context, req *pbv1.SetChannelSubscriptionRequest) (*pbv1.SetChannelSubscriptionResponse, error) {
+	if s.channels == nil {
+		return nil, status.Error(codes.FailedPrecondition, "channel service is not initialized")
+	}
+	if req.GetChannelId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "channel_id is required")
+	}
+	if err := s.channels.SetSubscription(ctx, req.GetChannelId(), req.GetSubscribed(), req.GetAutoSeed()); err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, status.Errorf(codes.NotFound, "channel %s not found", req.GetChannelId())
+		}
+		return nil, status.Errorf(codes.InvalidArgument, "set channel subscription: %v", err)
+	}
+	rec, err := s.channels.GetChannel(ctx, req.GetChannelId())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "reload channel: %v", err)
+	}
+	return &pbv1.SetChannelSubscriptionResponse{
+		Channel: channelRecordToProto(*rec),
+	}, nil
+}
+
+func channelRecordToProto(rec storage.ChannelRecord) *pbv1.ChannelInfo {
+	return &pbv1.ChannelInfo{
+		Channel:        rec.Channel,
+		Subscribed:     rec.Subscribed,
+		AutoSeed:       rec.AutoSeed,
+		LatestSequence: rec.LatestSequence,
+	}
 }
 
 func normalizeLocalMountPath(p string) (string, error) {

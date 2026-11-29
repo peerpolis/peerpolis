@@ -19,18 +19,24 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	DaemonService_Ping_FullMethodName              = "/peerpolis.v1.DaemonService/Ping"
-	DaemonService_GetIdentity_FullMethodName       = "/peerpolis.v1.DaemonService/GetIdentity"
-	DaemonService_CreateGroup_FullMethodName       = "/peerpolis.v1.DaemonService/CreateGroup"
-	DaemonService_CreateInvite_FullMethodName      = "/peerpolis.v1.DaemonService/CreateInvite"
-	DaemonService_JoinGroup_FullMethodName         = "/peerpolis.v1.DaemonService/JoinGroup"
-	DaemonService_ListGroups_FullMethodName        = "/peerpolis.v1.DaemonService/ListGroups"
-	DaemonService_ListGroupEvents_FullMethodName   = "/peerpolis.v1.DaemonService/ListGroupEvents"
-	DaemonService_PublishGroupEvent_FullMethodName = "/peerpolis.v1.DaemonService/PublishGroupEvent"
-	DaemonService_AddShare_FullMethodName          = "/peerpolis.v1.DaemonService/AddShare"
-	DaemonService_ListShares_FullMethodName        = "/peerpolis.v1.DaemonService/ListShares"
-	DaemonService_DownloadContent_FullMethodName   = "/peerpolis.v1.DaemonService/DownloadContent"
-	DaemonService_GetSwarmStatus_FullMethodName    = "/peerpolis.v1.DaemonService/GetSwarmStatus"
+	DaemonService_Ping_FullMethodName                   = "/peerpolis.v1.DaemonService/Ping"
+	DaemonService_GetIdentity_FullMethodName            = "/peerpolis.v1.DaemonService/GetIdentity"
+	DaemonService_CreateGroup_FullMethodName            = "/peerpolis.v1.DaemonService/CreateGroup"
+	DaemonService_CreateInvite_FullMethodName           = "/peerpolis.v1.DaemonService/CreateInvite"
+	DaemonService_JoinGroup_FullMethodName              = "/peerpolis.v1.DaemonService/JoinGroup"
+	DaemonService_ListGroups_FullMethodName             = "/peerpolis.v1.DaemonService/ListGroups"
+	DaemonService_ListGroupEvents_FullMethodName        = "/peerpolis.v1.DaemonService/ListGroupEvents"
+	DaemonService_PublishGroupEvent_FullMethodName      = "/peerpolis.v1.DaemonService/PublishGroupEvent"
+	DaemonService_AddShare_FullMethodName               = "/peerpolis.v1.DaemonService/AddShare"
+	DaemonService_ListShares_FullMethodName             = "/peerpolis.v1.DaemonService/ListShares"
+	DaemonService_DownloadContent_FullMethodName        = "/peerpolis.v1.DaemonService/DownloadContent"
+	DaemonService_GetSwarmStatus_FullMethodName         = "/peerpolis.v1.DaemonService/GetSwarmStatus"
+	DaemonService_Search_FullMethodName                 = "/peerpolis.v1.DaemonService/Search"
+	DaemonService_CreateChannel_FullMethodName          = "/peerpolis.v1.DaemonService/CreateChannel"
+	DaemonService_ListChannels_FullMethodName           = "/peerpolis.v1.DaemonService/ListChannels"
+	DaemonService_PublishChannelRelease_FullMethodName  = "/peerpolis.v1.DaemonService/PublishChannelRelease"
+	DaemonService_ListChannelReleases_FullMethodName    = "/peerpolis.v1.DaemonService/ListChannelReleases"
+	DaemonService_SetChannelSubscription_FullMethodName = "/peerpolis.v1.DaemonService/SetChannelSubscription"
 )
 
 // DaemonServiceClient is the client API for DaemonService service.
@@ -55,6 +61,13 @@ type DaemonServiceClient interface {
 	ListShares(ctx context.Context, in *ListSharesRequest, opts ...grpc.CallOption) (*ListSharesResponse, error)
 	DownloadContent(ctx context.Context, in *DownloadContentRequest, opts ...grpc.CallOption) (*DownloadContentResponse, error)
 	GetSwarmStatus(ctx context.Context, in *GetSwarmStatusRequest, opts ...grpc.CallOption) (*GetSwarmStatusResponse, error)
+	// Milestone 3: Multi-Group Search (Pull) & Multi-Author Channels (Push)
+	Search(ctx context.Context, in *SearchRequest, opts ...grpc.CallOption) (*SearchResponse, error)
+	CreateChannel(ctx context.Context, in *CreateChannelRequest, opts ...grpc.CallOption) (*CreateChannelResponse, error)
+	ListChannels(ctx context.Context, in *ListChannelsRequest, opts ...grpc.CallOption) (*ListChannelsResponse, error)
+	PublishChannelRelease(ctx context.Context, in *PublishChannelReleaseRequest, opts ...grpc.CallOption) (*PublishChannelReleaseResponse, error)
+	ListChannelReleases(ctx context.Context, in *ListChannelReleasesRequest, opts ...grpc.CallOption) (*ListChannelReleasesResponse, error)
+	SetChannelSubscription(ctx context.Context, in *SetChannelSubscriptionRequest, opts ...grpc.CallOption) (*SetChannelSubscriptionResponse, error)
 }
 
 type daemonServiceClient struct {
@@ -185,6 +198,66 @@ func (c *daemonServiceClient) GetSwarmStatus(ctx context.Context, in *GetSwarmSt
 	return out, nil
 }
 
+func (c *daemonServiceClient) Search(ctx context.Context, in *SearchRequest, opts ...grpc.CallOption) (*SearchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SearchResponse)
+	err := c.cc.Invoke(ctx, DaemonService_Search_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) CreateChannel(ctx context.Context, in *CreateChannelRequest, opts ...grpc.CallOption) (*CreateChannelResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateChannelResponse)
+	err := c.cc.Invoke(ctx, DaemonService_CreateChannel_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ListChannels(ctx context.Context, in *ListChannelsRequest, opts ...grpc.CallOption) (*ListChannelsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListChannelsResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ListChannels_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) PublishChannelRelease(ctx context.Context, in *PublishChannelReleaseRequest, opts ...grpc.CallOption) (*PublishChannelReleaseResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublishChannelReleaseResponse)
+	err := c.cc.Invoke(ctx, DaemonService_PublishChannelRelease_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ListChannelReleases(ctx context.Context, in *ListChannelReleasesRequest, opts ...grpc.CallOption) (*ListChannelReleasesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListChannelReleasesResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ListChannelReleases_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) SetChannelSubscription(ctx context.Context, in *SetChannelSubscriptionRequest, opts ...grpc.CallOption) (*SetChannelSubscriptionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetChannelSubscriptionResponse)
+	err := c.cc.Invoke(ctx, DaemonService_SetChannelSubscription_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DaemonServiceServer is the server API for DaemonService service.
 // All implementations must embed UnimplementedDaemonServiceServer
 // for forward compatibility.
@@ -207,6 +280,13 @@ type DaemonServiceServer interface {
 	ListShares(context.Context, *ListSharesRequest) (*ListSharesResponse, error)
 	DownloadContent(context.Context, *DownloadContentRequest) (*DownloadContentResponse, error)
 	GetSwarmStatus(context.Context, *GetSwarmStatusRequest) (*GetSwarmStatusResponse, error)
+	// Milestone 3: Multi-Group Search (Pull) & Multi-Author Channels (Push)
+	Search(context.Context, *SearchRequest) (*SearchResponse, error)
+	CreateChannel(context.Context, *CreateChannelRequest) (*CreateChannelResponse, error)
+	ListChannels(context.Context, *ListChannelsRequest) (*ListChannelsResponse, error)
+	PublishChannelRelease(context.Context, *PublishChannelReleaseRequest) (*PublishChannelReleaseResponse, error)
+	ListChannelReleases(context.Context, *ListChannelReleasesRequest) (*ListChannelReleasesResponse, error)
+	SetChannelSubscription(context.Context, *SetChannelSubscriptionRequest) (*SetChannelSubscriptionResponse, error)
 	mustEmbedUnimplementedDaemonServiceServer()
 }
 
@@ -252,6 +332,24 @@ func (UnimplementedDaemonServiceServer) DownloadContent(context.Context, *Downlo
 }
 func (UnimplementedDaemonServiceServer) GetSwarmStatus(context.Context, *GetSwarmStatusRequest) (*GetSwarmStatusResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetSwarmStatus not implemented")
+}
+func (UnimplementedDaemonServiceServer) Search(context.Context, *SearchRequest) (*SearchResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Search not implemented")
+}
+func (UnimplementedDaemonServiceServer) CreateChannel(context.Context, *CreateChannelRequest) (*CreateChannelResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateChannel not implemented")
+}
+func (UnimplementedDaemonServiceServer) ListChannels(context.Context, *ListChannelsRequest) (*ListChannelsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListChannels not implemented")
+}
+func (UnimplementedDaemonServiceServer) PublishChannelRelease(context.Context, *PublishChannelReleaseRequest) (*PublishChannelReleaseResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PublishChannelRelease not implemented")
+}
+func (UnimplementedDaemonServiceServer) ListChannelReleases(context.Context, *ListChannelReleasesRequest) (*ListChannelReleasesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListChannelReleases not implemented")
+}
+func (UnimplementedDaemonServiceServer) SetChannelSubscription(context.Context, *SetChannelSubscriptionRequest) (*SetChannelSubscriptionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetChannelSubscription not implemented")
 }
 func (UnimplementedDaemonServiceServer) mustEmbedUnimplementedDaemonServiceServer() {}
 func (UnimplementedDaemonServiceServer) testEmbeddedByValue()                       {}
@@ -490,6 +588,114 @@ func _DaemonService_GetSwarmStatus_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_Search_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SearchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).Search(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_Search_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).Search(ctx, req.(*SearchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_CreateChannel_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateChannelRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).CreateChannel(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_CreateChannel_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).CreateChannel(ctx, req.(*CreateChannelRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ListChannels_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListChannelsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ListChannels(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ListChannels_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ListChannels(ctx, req.(*ListChannelsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_PublishChannelRelease_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PublishChannelReleaseRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).PublishChannelRelease(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_PublishChannelRelease_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).PublishChannelRelease(ctx, req.(*PublishChannelReleaseRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ListChannelReleases_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListChannelReleasesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ListChannelReleases(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ListChannelReleases_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ListChannelReleases(ctx, req.(*ListChannelReleasesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_SetChannelSubscription_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetChannelSubscriptionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).SetChannelSubscription(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_SetChannelSubscription_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).SetChannelSubscription(ctx, req.(*SetChannelSubscriptionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DaemonService_ServiceDesc is the grpc.ServiceDesc for DaemonService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -544,6 +750,30 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetSwarmStatus",
 			Handler:    _DaemonService_GetSwarmStatus_Handler,
+		},
+		{
+			MethodName: "Search",
+			Handler:    _DaemonService_Search_Handler,
+		},
+		{
+			MethodName: "CreateChannel",
+			Handler:    _DaemonService_CreateChannel_Handler,
+		},
+		{
+			MethodName: "ListChannels",
+			Handler:    _DaemonService_ListChannels_Handler,
+		},
+		{
+			MethodName: "PublishChannelRelease",
+			Handler:    _DaemonService_PublishChannelRelease_Handler,
+		},
+		{
+			MethodName: "ListChannelReleases",
+			Handler:    _DaemonService_ListChannelReleases_Handler,
+		},
+		{
+			MethodName: "SetChannelSubscription",
+			Handler:    _DaemonService_SetChannelSubscription_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

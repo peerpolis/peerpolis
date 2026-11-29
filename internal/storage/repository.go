@@ -88,6 +88,66 @@ type CatalogManifestRecord struct {
 	CreatedAt       int64
 }
 
+// FileSearchRecord represents a matched file row returned from SQLite FTS5 search.
+type FileSearchRecord struct {
+	GroupID         string
+	GroupName       string
+	ManifestID      string
+	OwnerUserID     string
+	InfoHashV2      []byte
+	InfoHashV1      []byte
+	SwarmVisibility pbv1.SwarmVisibility
+	PiecesRoot      []byte
+	RelativePath    string
+	FileName        string
+	SizeBytes       uint64
+	MimeType        string
+	Tags            map[string]string
+	CreatedAt       int64
+	Rank            float64
+}
+
+// ChannelRecord pairs a persisted Channel protobuf with local subscription preferences.
+type ChannelRecord struct {
+	Channel        *pbv1.Channel
+	Subscribed     bool
+	AutoSeed       bool
+	LatestSequence uint64
+}
+
+// ChannelReleaseRecord mirrors a row in the channel_releases table.
+type ChannelReleaseRecord struct {
+	Release     *pbv1.ChannelReleaseEvent
+	GroupID     string
+	ManifestID  string
+	SequenceNum uint64
+	PublishedAt int64
+	ExpiresAt   int64
+}
+
+const (
+	// Storage lease types matching SPEC.md Section 5.2 (storage_leases.lease_type).
+	LeaseTypeUserPin         = 0
+	LeaseTypeProactivePool   = 1
+	LeaseTypeRedundancyHeal  = 2
+	LeaseTypeChannelAutoSeed = 3
+	LeaseTypeSelfBackup      = 4
+)
+
+// StorageLeaseRecord mirrors a row in the storage_leases table.
+type StorageLeaseRecord struct {
+	LeaseID       string
+	GroupID       string
+	InfoHashV2    []byte
+	PiecesRoot    []byte
+	LeaseType     int
+	SizeBytes     uint64
+	LocalDiskPath string
+	CreatedAt     int64
+	ExpiresAt     int64
+	LastServedAt  int64
+}
+
 // Repository provides parameterized SQLite persistence for Control Plane entities.
 type Repository struct {
 	db *DB
@@ -1031,12 +1091,12 @@ func (r *Repository) ListCatalogManifests(ctx context.Context, groupID string) (
 }
 
 // GetManifestByInfoHash returns the latest published ContentManifest matching (groupID, infoHashV2)
-// from the group's persisted MANIFEST_PUBLISH event log.
+// from the group's persisted MANIFEST_PUBLISH or CHANNEL_RELEASE event log.
 func (r *Repository) GetManifestByInfoHash(ctx context.Context, groupID string, infoHashV2 []byte) (*pbv1.ContentManifest, error) {
 	rows, err := r.db.SQL().QueryContext(
 		ctx,
-		`SELECT raw_protobuf FROM group_events
-		 WHERE group_id = ? AND event_type = 'MANIFEST_PUBLISH'
+		`SELECT event_type, raw_protobuf FROM group_events
+		 WHERE group_id = ? AND event_type IN ('MANIFEST_PUBLISH', 'CHANNEL_RELEASE')
 		 ORDER BY timestamp DESC, event_id DESC`,
 		groupID,
 	)
@@ -1046,24 +1106,584 @@ func (r *Repository) GetManifestByInfoHash(ctx context.Context, groupID string, 
 	defer func() { _ = rows.Close() }()
 
 	for rows.Next() {
+		var eventType string
 		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
+		if err := rows.Scan(&eventType, &raw); err != nil {
 			return nil, fmt.Errorf("scan manifest event %s: %w", groupID, err)
 		}
 		var ev pbv1.GroupEvent
 		if err := proto.Unmarshal(raw, &ev); err != nil {
 			continue
 		}
-		var m pbv1.ContentManifest
-		if err := proto.Unmarshal(ev.Payload, &m); err != nil {
-			continue
-		}
-		if bytes.Equal(m.InfoHashV2, infoHashV2) {
-			return &m, nil
+		switch eventType {
+		case "MANIFEST_PUBLISH":
+			var m pbv1.ContentManifest
+			if err := proto.Unmarshal(ev.Payload, &m); err != nil {
+				continue
+			}
+			if bytes.Equal(m.InfoHashV2, infoHashV2) {
+				return &m, nil
+			}
+		case "CHANNEL_RELEASE":
+			var rel pbv1.ChannelReleaseEvent
+			if err := proto.Unmarshal(ev.Payload, &rel); err != nil || rel.Manifest == nil {
+				continue
+			}
+			if bytes.Equal(rel.Manifest.InfoHashV2, infoHashV2) {
+				return rel.Manifest, nil
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate manifest events %s: %w", groupID, err)
 	}
 	return nil, ErrNotFound
+}
+
+// GetGroupMember retrieves a single member record for (groupID, userID), or ErrNotFound.
+func (r *Repository) GetGroupMember(ctx context.Context, groupID, userID string) (*GroupMemberRecord, error) {
+	var rec GroupMemberRecord
+	var role int32
+	var accepted int
+	err := r.db.SQL().QueryRowContext(
+		ctx,
+		`SELECT group_id, user_id, role, contract_accepted, joined_at
+		 FROM group_members WHERE group_id = ? AND user_id = ?`,
+		groupID, userID,
+	).Scan(&rec.GroupID, &rec.UserID, &role, &accepted, &rec.JoinedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get group member %s/%s: %w", groupID, userID, err)
+	}
+	rec.Role = pbv1.GroupRole(role)
+	rec.ContractAccepted = accepted != 0
+	return &rec, nil
+}
+
+// DeleteManifestFiles removes all files_catalog rows for (groupID, manifestID),
+// firing the files_catalog_ad trigger to keep files_fts in sync.
+func (r *Repository) DeleteManifestFiles(ctx context.Context, groupID, manifestID string) error {
+	if groupID == "" || manifestID == "" {
+		return fmt.Errorf("delete manifest files: group_id and manifest_id are required")
+	}
+	if _, err := r.db.SQL().ExecContext(
+		ctx,
+		`DELETE FROM files_catalog WHERE group_id = ? AND manifest_id = ?`,
+		groupID, manifestID,
+	); err != nil {
+		return fmt.Errorf("delete manifest files %s/%s: %w", groupID, manifestID, err)
+	}
+	return nil
+}
+
+// GetManifestOwner returns the owner_user_id of manifestID in groupID from files_catalog, or ErrNotFound.
+func (r *Repository) GetManifestOwner(ctx context.Context, groupID, manifestID string) (string, error) {
+	var owner string
+	err := r.db.SQL().QueryRowContext(
+		ctx,
+		`SELECT owner_user_id FROM files_catalog WHERE group_id = ? AND manifest_id = ? LIMIT 1`,
+		groupID, manifestID,
+	).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("get manifest owner %s/%s: %w", groupID, manifestID, err)
+	}
+	return owner, nil
+}
+
+// SearchFilesFTS executes a parameterized SQLite FTS5 search over files_catalog joined with groups.
+// matchExpr must already be sanitized for FTS5 MATCH syntax.
+func (r *Repository) SearchFilesFTS(
+	ctx context.Context,
+	matchExpr string,
+	groupIDs []string,
+	mimeTypePrefix string,
+	limit int,
+	offset int,
+) ([]FileSearchRecord, error) {
+	if strings.TrimSpace(matchExpr) == "" {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
+	var query strings.Builder
+	args := make([]any, 0, len(groupIDs)+4)
+
+	query.WriteString(`
+		SELECT c.group_id, g.name, c.manifest_id, c.owner_user_id,
+		       c.info_hash_v2, c.info_hash_v1, c.swarm_visibility, c.pieces_root,
+		       c.relative_path, c.file_name, c.size_bytes, c.mime_type,
+		       c.tags_json, c.created_at, bm25(files_fts) AS rank
+		FROM files_fts f
+		JOIN files_catalog c ON c.id = f.rowid
+		JOIN groups g ON g.group_id = c.group_id
+		WHERE files_fts MATCH ?`)
+	args = append(args, matchExpr)
+
+	if len(groupIDs) > 0 {
+		placeholders := make([]string, len(groupIDs))
+		for i, gid := range groupIDs {
+			placeholders[i] = "?"
+			args = append(args, gid)
+		}
+		query.WriteString(" AND c.group_id IN (")
+		query.WriteString(strings.Join(placeholders, ","))
+		query.WriteString(")")
+	}
+
+	if mimeTypePrefix != "" {
+		query.WriteString(" AND c.mime_type LIKE ?")
+		args = append(args, mimeTypePrefix+"%")
+	}
+
+	query.WriteString(" ORDER BY rank ASC, c.created_at DESC, c.id ASC LIMIT ? OFFSET ?")
+	args = append(args, limit, offset)
+
+	rows, err := r.db.SQL().QueryContext(ctx, query.String(), args...)
+	if err != nil {
+		return nil, fmt.Errorf("search files fts: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []FileSearchRecord
+	for rows.Next() {
+		var rec FileSearchRecord
+		var vis int32
+		var tagsJSON string
+		if err := rows.Scan(
+			&rec.GroupID, &rec.GroupName, &rec.ManifestID, &rec.OwnerUserID,
+			&rec.InfoHashV2, &rec.InfoHashV1, &vis, &rec.PiecesRoot,
+			&rec.RelativePath, &rec.FileName, &rec.SizeBytes, &rec.MimeType,
+			&tagsJSON, &rec.CreatedAt, &rec.Rank,
+		); err != nil {
+			return nil, fmt.Errorf("scan search result: %w", err)
+		}
+		rec.SwarmVisibility = pbv1.SwarmVisibility(vis)
+		if tagsJSON != "" && tagsJSON != "{}" {
+			var tags map[string]string
+			if uerr := json.Unmarshal([]byte(tagsJSON), &tags); uerr == nil && len(tags) > 0 {
+				rec.Tags = tags
+			}
+		}
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate search results: %w", err)
+	}
+	return out, nil
+}
+
+// UpsertChannel persists a verified Channel while preserving local subscribed/auto_seed preferences,
+// and synchronizes channel_groups bindings for all locally joined groups.
+func (r *Repository) UpsertChannel(ctx context.Context, ch *pbv1.Channel) error {
+	if ch == nil || ch.ChannelId == "" || ch.Name == "" {
+		return fmt.Errorf("upsert channel: channel_id and name are required")
+	}
+	raw, err := ppcrypto.MarshalDeterministic(ch)
+	if err != nil {
+		return fmt.Errorf("upsert channel %s: marshal: %w", ch.ChannelId, err)
+	}
+
+	tx, err := r.db.SQL().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("upsert channel %s: begin tx: %w", ch.ChannelId, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(
+		ctx,
+		`INSERT INTO channels (channel_id, name, description, version, subscribed, auto_seed, raw_protobuf)
+		 VALUES (?, ?, ?, ?, 0, 0, ?)
+		 ON CONFLICT(channel_id) DO UPDATE SET
+		   name = excluded.name,
+		   description = excluded.description,
+		   version = excluded.version,
+		   raw_protobuf = excluded.raw_protobuf`,
+		ch.ChannelId, ch.Name, ch.Description, ch.Version, raw,
+	); err != nil {
+		return fmt.Errorf("upsert channel %s: insert: %w", ch.ChannelId, err)
+	}
+
+	if _, err := tx.ExecContext(
+		ctx,
+		`DELETE FROM channel_groups WHERE channel_id = ?`,
+		ch.ChannelId,
+	); err != nil {
+		return fmt.Errorf("upsert channel %s: clear bindings: %w", ch.ChannelId, err)
+	}
+
+	seen := make(map[string]struct{}, len(ch.BoundGroupIds))
+	for _, gid := range ch.BoundGroupIds {
+		if gid == "" {
+			continue
+		}
+		if _, dup := seen[gid]; dup {
+			continue
+		}
+		seen[gid] = struct{}{}
+
+		// Only insert bindings for groups present locally so multi-group channels respect FK constraints.
+		var groupExists int
+		if err := tx.QueryRowContext(
+			ctx,
+			`SELECT COUNT(1) FROM groups WHERE group_id = ?`,
+			gid,
+		).Scan(&groupExists); err != nil {
+			return fmt.Errorf("upsert channel %s: check bound group %s: %w", ch.ChannelId, gid, err)
+		}
+		if groupExists == 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(
+			ctx,
+			`INSERT OR IGNORE INTO channel_groups (channel_id, group_id) VALUES (?, ?)`,
+			ch.ChannelId, gid,
+		); err != nil {
+			return fmt.Errorf("upsert channel %s: bind group %s: %w", ch.ChannelId, gid, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("upsert channel %s: commit: %w", ch.ChannelId, err)
+	}
+	return nil
+}
+
+// GetChannel retrieves a persisted channel and its local subscription settings, or ErrNotFound.
+func (r *Repository) GetChannel(ctx context.Context, channelID string) (*ChannelRecord, error) {
+	var (
+		raw        []byte
+		subscribed int
+		autoSeed   int
+		latestSeq  uint64
+	)
+	err := r.db.SQL().QueryRowContext(
+		ctx,
+		`SELECT c.raw_protobuf, c.subscribed, c.auto_seed,
+		        COALESCE((SELECT MAX(sequence_num) FROM channel_releases cr WHERE cr.channel_id = c.channel_id), 0)
+		 FROM channels c
+		 WHERE c.channel_id = ?`,
+		channelID,
+	).Scan(&raw, &subscribed, &autoSeed, &latestSeq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get channel %s: %w", channelID, err)
+	}
+
+	var ch pbv1.Channel
+	if err := proto.Unmarshal(raw, &ch); err != nil {
+		return nil, fmt.Errorf("get channel %s: unmarshal: %w", channelID, err)
+	}
+	return &ChannelRecord{
+		Channel:        &ch,
+		Subscribed:     subscribed != 0,
+		AutoSeed:       autoSeed != 0,
+		LatestSequence: latestSeq,
+	}, nil
+}
+
+// ListChannels lists persisted channels, optionally filtered to those bound to groupID.
+func (r *Repository) ListChannels(ctx context.Context, groupID string) ([]ChannelRecord, error) {
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if groupID != "" {
+		rows, err = r.db.SQL().QueryContext(
+			ctx,
+			`SELECT c.raw_protobuf, c.subscribed, c.auto_seed,
+			        COALESCE((SELECT MAX(sequence_num) FROM channel_releases cr WHERE cr.channel_id = c.channel_id), 0)
+			 FROM channels c
+			 JOIN channel_groups cg ON cg.channel_id = c.channel_id
+			 WHERE cg.group_id = ?
+			 ORDER BY c.name ASC, c.channel_id ASC`,
+			groupID,
+		)
+	} else {
+		rows, err = r.db.SQL().QueryContext(
+			ctx,
+			`SELECT c.raw_protobuf, c.subscribed, c.auto_seed,
+			        COALESCE((SELECT MAX(sequence_num) FROM channel_releases cr WHERE cr.channel_id = c.channel_id), 0)
+			 FROM channels c
+			 ORDER BY c.name ASC, c.channel_id ASC`,
+		)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list channels: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []ChannelRecord
+	for rows.Next() {
+		var (
+			raw        []byte
+			subscribed int
+			autoSeed   int
+			latestSeq  uint64
+		)
+		if err := rows.Scan(&raw, &subscribed, &autoSeed, &latestSeq); err != nil {
+			return nil, fmt.Errorf("scan channel: %w", err)
+		}
+		var ch pbv1.Channel
+		if err := proto.Unmarshal(raw, &ch); err != nil {
+			return nil, fmt.Errorf("unmarshal channel: %w", err)
+		}
+		out = append(out, ChannelRecord{
+			Channel:        &ch,
+			Subscribed:     subscribed != 0,
+			AutoSeed:       autoSeed != 0,
+			LatestSequence: latestSeq,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate channels: %w", err)
+	}
+	return out, nil
+}
+
+// SetChannelSubscription updates local subscription and auto_seed flags for channelID.
+func (r *Repository) SetChannelSubscription(ctx context.Context, channelID string, subscribed, autoSeed bool) error {
+	if channelID == "" {
+		return fmt.Errorf("set channel subscription: channel_id is required")
+	}
+	subInt := 0
+	autoInt := 0
+	if subscribed {
+		subInt = 1
+		if autoSeed {
+			autoInt = 1
+		}
+	}
+	res, err := r.db.SQL().ExecContext(
+		ctx,
+		`UPDATE channels SET subscribed = ?, auto_seed = ? WHERE channel_id = ?`,
+		subInt, autoInt, channelID,
+	)
+	if err != nil {
+		return fmt.Errorf("set channel subscription %s: %w", channelID, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("set channel subscription %s: rows affected: %w", channelID, err)
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// InsertChannelRelease idempotently inserts a verified ChannelReleaseEvent into channel_releases.
+// Returns inserted=false if release_id already exists.
+func (r *Repository) InsertChannelRelease(ctx context.Context, groupID string, rel *pbv1.ChannelReleaseEvent, expiresAt int64) (bool, error) {
+	if rel == nil || rel.ReleaseId == "" || rel.ChannelId == "" || rel.Manifest == nil || groupID == "" {
+		return false, fmt.Errorf("insert channel release: invalid release arguments")
+	}
+	raw, err := ppcrypto.MarshalDeterministic(rel)
+	if err != nil {
+		return false, fmt.Errorf("insert channel release %s: marshal: %w", rel.ReleaseId, err)
+	}
+	res, err := r.db.SQL().ExecContext(
+		ctx,
+		`INSERT OR IGNORE INTO channel_releases (
+			release_id, channel_id, group_id, manifest_id, sequence_num, published_at, expires_at, raw_protobuf
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		rel.ReleaseId, rel.ChannelId, groupID, rel.Manifest.ManifestId,
+		rel.SequenceNumber, rel.PublishedAt, expiresAt, raw,
+	)
+	if err != nil {
+		return false, fmt.Errorf("insert channel release %s: %w", rel.ReleaseId, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("insert channel release %s: rows affected: %w", rel.ReleaseId, err)
+	}
+	return affected > 0, nil
+}
+
+// GetChannelRelease fetches a stored release by releaseID, or ErrNotFound.
+func (r *Repository) GetChannelRelease(ctx context.Context, releaseID string) (*ChannelReleaseRecord, error) {
+	var (
+		rec ChannelReleaseRecord
+		raw []byte
+	)
+	err := r.db.SQL().QueryRowContext(
+		ctx,
+		`SELECT group_id, manifest_id, sequence_num, published_at, expires_at, raw_protobuf
+		 FROM channel_releases WHERE release_id = ?`,
+		releaseID,
+	).Scan(&rec.GroupID, &rec.ManifestID, &rec.SequenceNum, &rec.PublishedAt, &rec.ExpiresAt, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get channel release %s: %w", releaseID, err)
+	}
+	var rel pbv1.ChannelReleaseEvent
+	if err := proto.Unmarshal(raw, &rel); err != nil {
+		return nil, fmt.Errorf("get channel release %s: unmarshal: %w", releaseID, err)
+	}
+	rec.Release = &rel
+	return &rec, nil
+}
+
+// MaxChannelSequence returns the highest persisted sequence_num for channelID (0 if none yet).
+func (r *Repository) MaxChannelSequence(ctx context.Context, channelID string) (uint64, error) {
+	var maxSeq uint64
+	if err := r.db.SQL().QueryRowContext(
+		ctx,
+		`SELECT COALESCE(MAX(sequence_num), 0) FROM channel_releases WHERE channel_id = ?`,
+		channelID,
+	).Scan(&maxSeq); err != nil {
+		return 0, fmt.Errorf("max channel sequence %s: %w", channelID, err)
+	}
+	return maxSeq, nil
+}
+
+// ListChannelReleases returns releases for channelID ordered by newest sequence first.
+func (r *Repository) ListChannelReleases(ctx context.Context, channelID string, limit int) ([]ChannelReleaseRecord, error) {
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if limit > 0 {
+		rows, err = r.db.SQL().QueryContext(
+			ctx,
+			`SELECT group_id, manifest_id, sequence_num, published_at, expires_at, raw_protobuf
+			 FROM channel_releases
+			 WHERE channel_id = ?
+			 ORDER BY sequence_num DESC, published_at DESC, release_id ASC
+			 LIMIT ?`,
+			channelID, limit,
+		)
+	} else {
+		rows, err = r.db.SQL().QueryContext(
+			ctx,
+			`SELECT group_id, manifest_id, sequence_num, published_at, expires_at, raw_protobuf
+			 FROM channel_releases
+			 WHERE channel_id = ?
+			 ORDER BY sequence_num DESC, published_at DESC, release_id ASC`,
+			channelID,
+		)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list channel releases %s: %w", channelID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []ChannelReleaseRecord
+	for rows.Next() {
+		var (
+			rec ChannelReleaseRecord
+			raw []byte
+		)
+		if err := rows.Scan(&rec.GroupID, &rec.ManifestID, &rec.SequenceNum, &rec.PublishedAt, &rec.ExpiresAt, &raw); err != nil {
+			return nil, fmt.Errorf("scan channel release %s: %w", channelID, err)
+		}
+		var rel pbv1.ChannelReleaseEvent
+		if err := proto.Unmarshal(raw, &rel); err != nil {
+			return nil, fmt.Errorf("unmarshal channel release %s: %w", channelID, err)
+		}
+		rec.Release = &rel
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate channel releases %s: %w", channelID, err)
+	}
+	return out, nil
+}
+
+// UpsertStorageLease inserts or updates a storage_leases entry (e.g. CHANNEL_AUTO_SEED in M3).
+func (r *Repository) UpsertStorageLease(ctx context.Context, l StorageLeaseRecord) error {
+	if l.LeaseID == "" || l.GroupID == "" || len(l.InfoHashV2) == 0 || l.LocalDiskPath == "" {
+		return fmt.Errorf("upsert storage lease: lease_id, group_id, info_hash_v2, and local_disk_path are required")
+	}
+	piecesRoot := l.PiecesRoot
+	if piecesRoot == nil {
+		piecesRoot = []byte{}
+	}
+	_, err := r.db.SQL().ExecContext(
+		ctx,
+		`INSERT INTO storage_leases (
+			lease_id, group_id, info_hash_v2, pieces_root, lease_type,
+			size_bytes, local_disk_path, created_at, expires_at, last_served_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(lease_id) DO UPDATE SET
+			size_bytes = excluded.size_bytes,
+			local_disk_path = excluded.local_disk_path,
+			expires_at = excluded.expires_at,
+			last_served_at = MAX(storage_leases.last_served_at, excluded.last_served_at)`,
+		l.LeaseID, l.GroupID, l.InfoHashV2, piecesRoot, l.LeaseType,
+		l.SizeBytes, filepath.Clean(l.LocalDiskPath), l.CreatedAt, l.ExpiresAt, l.LastServedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("upsert storage lease %s: %w", l.LeaseID, err)
+	}
+	return nil
+}
+
+// ListStorageLeases returns persisted storage_leases filtered by groupID and optional leaseType (-1 for all).
+func (r *Repository) ListStorageLeases(ctx context.Context, groupID string, leaseType int) ([]StorageLeaseRecord, error) {
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	switch {
+	case groupID != "" && leaseType >= 0:
+		rows, err = r.db.SQL().QueryContext(
+			ctx,
+			`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
+			        size_bytes, local_disk_path, created_at, expires_at, last_served_at
+			 FROM storage_leases WHERE group_id = ? AND lease_type = ?
+			 ORDER BY created_at DESC, lease_id ASC`,
+			groupID, leaseType,
+		)
+	case groupID != "":
+		rows, err = r.db.SQL().QueryContext(
+			ctx,
+			`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
+			        size_bytes, local_disk_path, created_at, expires_at, last_served_at
+			 FROM storage_leases WHERE group_id = ?
+			 ORDER BY created_at DESC, lease_id ASC`,
+			groupID,
+		)
+	default:
+		rows, err = r.db.SQL().QueryContext(
+			ctx,
+			`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
+			        size_bytes, local_disk_path, created_at, expires_at, last_served_at
+			 FROM storage_leases
+			 ORDER BY created_at DESC, lease_id ASC`,
+		)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list storage leases: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []StorageLeaseRecord
+	for rows.Next() {
+		var rec StorageLeaseRecord
+		if err := rows.Scan(
+			&rec.LeaseID, &rec.GroupID, &rec.InfoHashV2, &rec.PiecesRoot, &rec.LeaseType,
+			&rec.SizeBytes, &rec.LocalDiskPath, &rec.CreatedAt, &rec.ExpiresAt, &rec.LastServedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan storage lease: %w", err)
+		}
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate storage leases: %w", err)
+	}
+	return out, nil
 }
