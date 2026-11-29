@@ -14,6 +14,7 @@ import (
 
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	libp2pcrypto "github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/peerpolis/peerpolis/internal/contract"
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
@@ -46,6 +47,29 @@ type CatalogIndexer interface {
 
 // ChannelReleaseHook receives verified CHANNEL_RELEASE events after SQLite persistence and FTS5 indexing.
 type ChannelReleaseHook func(ctx context.Context, groupID string, release *pbv1.ChannelReleaseEvent)
+
+// GroupEventHook receives every newly persisted and projected GroupEvent for groupID.
+type GroupEventHook func(ctx context.Context, groupID string, ev *pbv1.GroupEvent)
+
+// AuthenticatedPeer records a verified libp2p PeerID <-> UserID binding established via DeviceCertificate.
+type AuthenticatedPeer struct {
+	PeerID     peer.ID
+	UserID     string
+	UserPubKey []byte
+	DeviceName string
+}
+
+// ObservedPEXPeer captures a verified PrivatePEXAnnouncement observed in a group.
+type ObservedPEXPeer struct {
+	GroupID     string
+	InfoHashV2  []byte
+	PeerID      string
+	UserID      string
+	DirectAddrs []string
+	IsSeeder    bool
+	Timestamp   int64
+	ObservedAt  int64
+}
 
 // GroupManagerConfig tunes GroupManager lifecycle behavior and testability.
 type GroupManagerConfig struct {
@@ -86,9 +110,13 @@ type GroupManager struct {
 	runtimes           map[string]*groupRuntime
 	subscribers        map[string][]chan *pbv1.GroupEvent
 	syncInFlight       map[string]struct{}
+	peerUsers          map[peer.ID]AuthenticatedPeer
+	syncedGroupPeers   map[string]map[peer.ID]struct{}
+	pexObserved        map[string]map[string]ObservedPEXPeer // key1: groupID|infoHashHex, key2: peerID
 	pexHandler         PrivatePEXHandler
 	catalogIndexer     CatalogIndexer
 	channelReleaseHook ChannelReleaseHook
+	eventHook          GroupEventHook
 	closed             bool
 }
 
@@ -130,6 +158,16 @@ func NewGroupManager(ctx context.Context, host *Host, repo *storage.Repository, 
 		runtimes:          make(map[string]*groupRuntime),
 		subscribers:       make(map[string][]chan *pbv1.GroupEvent),
 		syncInFlight:      make(map[string]struct{}),
+		peerUsers:         make(map[peer.ID]AuthenticatedPeer),
+		syncedGroupPeers:  make(map[string]map[peer.ID]struct{}),
+		pexObserved:       make(map[string]map[string]ObservedPEXPeer),
+	}
+
+	gm.peerUsers[host.PeerID()] = AuthenticatedPeer{
+		PeerID:     host.PeerID(),
+		UserID:     gm.identity.UserID(),
+		UserPubKey: gm.identity.UserPublicKey(),
+		DeviceName: gm.identity.DeviceCertificate().GetDeviceName(),
 	}
 
 	nowUnix := clock().UTC().Unix()
@@ -625,6 +663,236 @@ func (gm *GroupManager) SetPrivatePEXHandler(fn PrivatePEXHandler) {
 	gm.pexHandler = fn
 }
 
+// SetEventHook registers a callback invoked after any newly persisted GroupEvent is projected.
+func (gm *GroupManager) SetEventHook(fn GroupEventHook) {
+	gm.mu.Lock()
+	defer gm.mu.Unlock()
+	gm.eventHook = fn
+}
+
+// SetGroupPoolCap updates local_pool_cap_bytes for groupID and returns the updated GroupSummary.
+func (gm *GroupManager) SetGroupPoolCap(ctx context.Context, groupID string, capBytes uint64) (*pbv1.GroupSummary, error) {
+	if err := gm.repo.UpdateGroupPoolCap(ctx, groupID, capBytes); err != nil {
+		return nil, fmt.Errorf("set group pool cap %s: %w", groupID, err)
+	}
+	return gm.groupSummary(ctx, groupID)
+}
+
+// PublishContractUpdate validates visibility invariants, signs c with the local UserKey,
+// persists it, and broadcasts a CONTRACT_UPDATE GroupEvent in groupID.
+func (gm *GroupManager) PublishContractUpdate(ctx context.Context, groupID string, c *pbv1.GroupContract) (*pbv1.GroupEvent, error) {
+	if c == nil {
+		return nil, errors.New("publish contract update: nil contract")
+	}
+	group, err := gm.repo.GetGroup(ctx, groupID)
+	if err != nil {
+		return nil, fmt.Errorf("publish contract update %s: %w", groupID, err)
+	}
+	cloned := proto.Clone(c).(*pbv1.GroupContract)
+	cloned.GroupId = groupID
+	if cloned.EffectiveAt <= 0 {
+		cloned.EffectiveAt = gm.clock().UTC().Unix()
+	}
+	if cloned.Version == 0 {
+		cloned.Version = 1
+	}
+	if cloned.ContractId == "" {
+		cloned.ContractId = fmt.Sprintf("%s:v%d", groupID, cloned.Version)
+	}
+	if err := contract.ValidateContractVisibility(group.Tier, cloned); err != nil {
+		return nil, fmt.Errorf("publish contract update %s: %w", groupID, err)
+	}
+	if err := gm.identity.SignGroupContract(cloned); err != nil {
+		return nil, fmt.Errorf("publish contract update %s: sign: %w", groupID, err)
+	}
+	payload, err := ppcrypto.MarshalDeterministic(cloned)
+	if err != nil {
+		return nil, fmt.Errorf("publish contract update %s: marshal: %w", groupID, err)
+	}
+	return gm.PublishEvent(ctx, groupID, "CONTRACT_UPDATE", payload)
+}
+
+func (gm *GroupManager) recordAuthenticatedPeer(groupID string, remotePeer peer.ID, userID string, userPubKey []byte, deviceName string) {
+	if remotePeer == "" || userID == "" {
+		return
+	}
+	gm.mu.Lock()
+	defer gm.mu.Unlock()
+	gm.peerUsers[remotePeer] = AuthenticatedPeer{
+		PeerID:     remotePeer,
+		UserID:     userID,
+		UserPubKey: append([]byte(nil), userPubKey...),
+		DeviceName: deviceName,
+	}
+	if groupID != "" {
+		if gm.syncedGroupPeers[groupID] == nil {
+			gm.syncedGroupPeers[groupID] = make(map[peer.ID]struct{})
+		}
+		gm.syncedGroupPeers[groupID][remotePeer] = struct{}{}
+	}
+	// Backfill user_id on any already-cached PEX entries from this peer.
+	pidStr := remotePeer.String()
+	for k, byPeer := range gm.pexObserved {
+		if obs, ok := byPeer[pidStr]; ok && obs.UserID == "" {
+			obs.UserID = userID
+			byPeer[pidStr] = obs
+			gm.pexObserved[k] = byPeer
+		}
+	}
+}
+
+func (gm *GroupManager) recordObservedPEX(ann *pbv1.PrivatePEXAnnouncement) {
+	if ann == nil || ann.GroupId == "" || len(ann.InfoHashV2) == 0 || ann.Libp2PPeerId == "" {
+		return
+	}
+	key := ann.GroupId + "|" + hex.EncodeToString(ann.InfoHashV2)
+	nowUnix := gm.clock().UTC().Unix()
+
+	gm.mu.Lock()
+	defer gm.mu.Unlock()
+
+	var userID string
+	if pid, err := peer.Decode(ann.Libp2PPeerId); err == nil {
+		if ap, ok := gm.peerUsers[pid]; ok {
+			userID = ap.UserID
+		}
+	}
+	if gm.pexObserved[key] == nil {
+		gm.pexObserved[key] = make(map[string]ObservedPEXPeer)
+	}
+	gm.pexObserved[key][ann.Libp2PPeerId] = ObservedPEXPeer{
+		GroupID:     ann.GroupId,
+		InfoHashV2:  append([]byte(nil), ann.InfoHashV2...),
+		PeerID:      ann.Libp2PPeerId,
+		UserID:      userID,
+		DirectAddrs: append([]string(nil), ann.DirectAddrs...),
+		IsSeeder:    ann.IsSeeder,
+		Timestamp:   ann.Timestamp,
+		ObservedAt:  nowUnix,
+	}
+}
+
+// PeerUserID resolves an authenticated libp2p PeerID string to its verified UserID.
+func (gm *GroupManager) PeerUserID(peerID string) (string, bool) {
+	pid, err := peer.Decode(peerID)
+	if err != nil {
+		return "", false
+	}
+	gm.mu.RLock()
+	defer gm.mu.RUnlock()
+	ap, ok := gm.peerUsers[pid]
+	if !ok {
+		return "", false
+	}
+	return ap.UserID, true
+}
+
+// UserPeerIDs returns all currently connected libp2p PeerID strings authenticated for userID.
+func (gm *GroupManager) UserPeerIDs(userID string) []string {
+	if userID == "" {
+		return nil
+	}
+	gm.mu.RLock()
+	defer gm.mu.RUnlock()
+	var out []string
+	for pid, ap := range gm.peerUsers {
+		if ap.UserID != userID {
+			continue
+		}
+		if pid == gm.host.PeerID() || gm.host.Raw().Network().Connectedness(pid) == network.Connected {
+			out = append(out, pid.String())
+		}
+	}
+	return out
+}
+
+// OnlineGroupUsers returns the deduplicated set of currently online UserIDs in groupID
+// (always including the local UserID, plus every connected peer observed on the group's topic
+// or authenticated via /peerpolis/sync/1.0.0 for that group).
+func (gm *GroupManager) OnlineGroupUsers(_ context.Context, groupID string) ([]string, error) {
+	gm.mu.RLock()
+	rt := gm.runtimes[groupID]
+	synced := make([]peer.ID, 0, len(gm.syncedGroupPeers[groupID]))
+	for pid := range gm.syncedGroupPeers[groupID] {
+		synced = append(synced, pid)
+	}
+	peerUsersCopy := make(map[peer.ID]AuthenticatedPeer, len(gm.peerUsers))
+	for k, v := range gm.peerUsers {
+		peerUsersCopy[k] = v
+	}
+	gm.mu.RUnlock()
+
+	seen := map[string]struct{}{
+		gm.identity.UserID(): {},
+	}
+	addPeer := func(pid peer.ID) {
+		if pid == gm.host.PeerID() {
+			return
+		}
+		if gm.host.Raw().Network().Connectedness(pid) != network.Connected {
+			return
+		}
+		if ap, ok := peerUsersCopy[pid]; ok && ap.UserID != "" {
+			seen[ap.UserID] = struct{}{}
+		}
+	}
+	if rt != nil && rt.topic != nil {
+		for _, pid := range rt.topic.ListPeers() {
+			addPeer(pid)
+		}
+	}
+	for _, pid := range synced {
+		addPeer(pid)
+	}
+
+	out := make([]string, 0, len(seen))
+	for uid := range seen {
+		out = append(out, uid)
+	}
+	return out, nil
+}
+
+// ObservedSeeders returns fresh PrivatePEX seeder announcements for (groupID, infoHashV2)
+// whose announcing peers are currently connected (or local) and within maxAge.
+func (gm *GroupManager) ObservedSeeders(groupID string, infoHashV2 []byte, maxAge time.Duration) []ObservedPEXPeer {
+	if groupID == "" || len(infoHashV2) == 0 {
+		return nil
+	}
+	key := groupID + "|" + hex.EncodeToString(infoHashV2)
+	nowUnix := gm.clock().UTC().Unix()
+
+	gm.mu.RLock()
+	defer gm.mu.RUnlock()
+
+	byPeer := gm.pexObserved[key]
+	if len(byPeer) == 0 {
+		return nil
+	}
+	var out []ObservedPEXPeer
+	for _, obs := range byPeer {
+		if !obs.IsSeeder {
+			continue
+		}
+		if maxAge > 0 && nowUnix-obs.ObservedAt > int64(maxAge.Seconds()) {
+			continue
+		}
+		pid, err := peer.Decode(obs.PeerID)
+		if err != nil {
+			continue
+		}
+		if pid != gm.host.PeerID() && gm.host.Raw().Network().Connectedness(pid) != network.Connected {
+			continue
+		}
+		if obs.UserID == "" {
+			if ap, ok := gm.peerUsers[pid]; ok {
+				obs.UserID = ap.UserID
+			}
+		}
+		out = append(out, obs)
+	}
+	return out
+}
+
 // PublishPrivatePEX signs a PrivatePEXAnnouncement with the device NodeKey, wraps it in an
 // EncryptedGroupEnvelope (XChaCha20-Poly1305), and publishes it on the group's GossipSub topic.
 func (gm *GroupManager) PublishPrivatePEX(
@@ -653,6 +921,7 @@ func (gm *GroupManager) PublishPrivatePEX(
 	if err := gm.identity.SignPrivatePEXAnnouncement(ann); err != nil {
 		return fmt.Errorf("publish private pex %s: sign: %w", groupID, err)
 	}
+	gm.recordObservedPEX(ann)
 
 	wire, err := EncodePrivatePEXPlaintext(ann)
 	if err != nil {
@@ -781,6 +1050,7 @@ func (gm *GroupManager) IngestEnvelope(ctx context.Context, expectedGroupID stri
 				return nil, fmt.Errorf("ingest private pex %s: stale announcement timestamp", group.GroupID)
 			}
 		}
+		gm.recordObservedPEX(ann)
 		gm.mu.RLock()
 		handler := gm.pexHandler
 		gm.mu.RUnlock()
@@ -1056,6 +1326,7 @@ func (gm *GroupManager) validateAndPersistEvent(ctx context.Context, group *stor
 		gm.mu.RLock()
 		catIdx := gm.catalogIndexer
 		relHook := gm.channelReleaseHook
+		evHook := gm.eventHook
 		gm.mu.RUnlock()
 
 		if parsedContract != nil {
@@ -1106,6 +1377,9 @@ func (gm *GroupManager) validateAndPersistEvent(ctx context.Context, group *stor
 			if relHook != nil {
 				relHook(ctx, group.GroupID, proto.Clone(parsedRelease).(*pbv1.ChannelReleaseEvent))
 			}
+		}
+		if evHook != nil {
+			evHook(ctx, group.GroupID, proto.Clone(ev).(*pbv1.GroupEvent))
 		}
 		gm.notifySubscribers(group.GroupID, ev)
 	}
@@ -1365,16 +1639,20 @@ func (gm *GroupManager) consumeTopic(ctx context.Context, rt *groupRuntime) {
 		if err != nil {
 			return
 		}
-		if msg.ReceivedFrom == gm.host.PeerID() {
+		originPeer := msg.GetFrom()
+		if originPeer == "" {
+			originPeer = msg.ReceivedFrom
+		}
+		if msg.ReceivedFrom == gm.host.PeerID() || originPeer == gm.host.PeerID() {
 			continue
 		}
 		var env pbv1.EncryptedGroupEnvelope
 		if err := proto.Unmarshal(msg.Data, &env); err != nil {
-			gm.logger.Debug("gossipsub: ignoring non-envelope payload", "group_id", rt.groupID, "peer_id", msg.ReceivedFrom.String())
+			gm.logger.Debug("gossipsub: ignoring non-envelope payload", "group_id", rt.groupID, "peer_id", originPeer.String())
 			continue
 		}
-		if _, err := gm.IngestEnvelope(ctx, rt.groupID, &env, msg.ReceivedFrom); err != nil {
-			gm.logger.Warn("gossipsub: rejected invalid envelope", "group_id", rt.groupID, "peer_id", msg.ReceivedFrom.String(), "err", err)
+		if _, err := gm.IngestEnvelope(ctx, rt.groupID, &env, originPeer); err != nil {
+			gm.logger.Warn("gossipsub: rejected invalid envelope", "group_id", rt.groupID, "peer_id", originPeer.String(), "err", err)
 		}
 	}
 }

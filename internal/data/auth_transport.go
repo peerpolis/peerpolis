@@ -46,6 +46,11 @@ type PeerEndpoint struct {
 	IsSeeder     bool
 }
 
+// PeerAdmissionFunc checks whether an authenticated private group peer (libp2p PeerID)
+// is permitted to download/leech under the group's RatioPolicy (e.g. STRICT_RATIO).
+// Applies EXCLUSIVELY to privateClient / AuthTransport; publicClient never uses it.
+type PeerAdmissionFunc func(ctx context.Context, groupID string, remotePeerID string) (bool, error)
+
 type registeredSwarm struct {
 	groupID    string
 	infoHashV2 []byte
@@ -87,6 +92,7 @@ type AuthTransport struct {
 	swarms       map[string]registeredSwarm // key: groupID + "|" + hex(infoHashV2)
 	routesByAddr map[string]peerRoute       // key: virtualAddr.String()
 	routesByKey  map[string]*net.TCPAddr    // key: groupID + "|" + hex(infoHashV2) + "|" + peerKey
+	admissionFn  PeerAdmissionFunc
 	closed       bool
 
 	nextOutID atomic.Uint32
@@ -149,6 +155,14 @@ func (t *AuthTransport) DirectAddrs() []string {
 		return []string{a}
 	}
 	return nil
+}
+
+// SetPeerAdmissionFunc installs an optional admission check (e.g. ContractEngine.ValidateDownloadAllowed)
+// invoked on authenticated inbound private /peerpolis/bt/1.0.0 streams.
+func (t *AuthTransport) SetPeerAdmissionFunc(fn PeerAdmissionFunc) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.admissionFn = fn
 }
 
 // RegisterSwarm registers an authorized ISOLATED swarm's SwarmAuthToken so inbound connections
@@ -377,6 +391,30 @@ func (t *AuthTransport) handleInboundConn(conn net.Conn, transportKind, remoteLa
 			_ = conn.Close()
 		}
 		return
+	}
+
+	// Enforce private group reciprocity admission (STRICT_RATIO) on authenticated libp2p peers.
+	t.mu.RLock()
+	admitFn := t.admissionFn
+	t.mu.RUnlock()
+	if admitFn != nil && transportKind == "libp2p" && remoteLabel != "" {
+		admitCtx, cancel := context.WithTimeout(t.ctx, authHandshakeTimeout)
+		allowed, aerr := admitFn(admitCtx, sw.groupID, remoteLabel)
+		cancel()
+		if aerr != nil || !allowed {
+			t.logger.Info("auth transport: rejected peer by group reciprocity policy",
+				"group_id", sw.groupID,
+				"remote", remoteLabel,
+				"allowed", allowed,
+				"err", aerr,
+			)
+			if onReject != nil {
+				onReject()
+			} else {
+				_ = conn.Close()
+			}
+			return
+		}
 	}
 
 	// Wrap direct TCP conns with synthetic loopback address if needed so privateClient accepts cleanly.

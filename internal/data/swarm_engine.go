@@ -17,6 +17,7 @@ import (
 	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
+	torrentstorage "github.com/anacrolix/torrent/storage"
 	infohash_v2 "github.com/anacrolix/torrent/types/infohash-v2"
 	"github.com/peerpolis/peerpolis/internal/contract"
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
@@ -64,6 +65,8 @@ type SwarmStats struct {
 	ClientPlane      string // "private" or "public"
 	TotalBytes       int64
 	CompletedBytes   int64
+	BytesUploaded    int64
+	BytesDownloaded  int64
 	ActivePeers      int
 	ConnectedSeeders int
 	IsSeeding        bool
@@ -84,6 +87,7 @@ type SwarmEngineConfig struct {
 	Identity     *ppcrypto.Identity
 	ManifestsDir string
 	FallbackDir  string
+	DedupStore   *DedupStore
 	Auth         *AuthTransport
 	Groups       GroupContextProvider
 	PublishPEX   PrivatePEXPublisher
@@ -99,15 +103,18 @@ type SwarmEngineConfig struct {
 }
 
 type activeSwarm struct {
-	groupID     string
-	infoHashV2  infohash_v2.T
-	infoHashV1  metainfo.Hash
-	hasV1       bool
-	visibility  pbv1.SwarmVisibility
-	clientPlane string
-	isSeeder    bool
-	torrent     *torrent.Torrent
-	storage     interface{ Close() error }
+	groupID        string
+	infoHashV2     infohash_v2.T
+	infoHashV1     metainfo.Hash
+	hasV1          bool
+	visibility     pbv1.SwarmVisibility
+	clientPlane    string
+	isSeeder       bool
+	isMount        bool
+	dedupHolderKey string
+	poolDestDir    string
+	torrent        *torrent.Torrent
+	storage        interface{ Close() error }
 }
 
 // SwarmEngine implements the Milestone 2 Dual-Client BitTorrent v2 Data Plane:
@@ -119,6 +126,7 @@ type activeSwarm struct {
 type SwarmEngine struct {
 	identity     *ppcrypto.Identity
 	manifestsDir string
+	dedupStore   *DedupStore
 	auth         *AuthTransport
 	groups       GroupContextProvider
 	logger       *slog.Logger
@@ -228,6 +236,7 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 	return &SwarmEngine{
 		identity:      cfg.Identity,
 		manifestsDir:  cfg.ManifestsDir,
+		dedupStore:    cfg.DedupStore,
 		auth:          cfg.Auth,
 		groups:        cfg.Groups,
 		logger:        logger,
@@ -237,6 +246,11 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		swarms:        make(map[string]*activeSwarm),
 		pendingPeers:  make(map[string][]PeerEndpoint),
 	}, nil
+}
+
+// DedupStore returns the privateClient cross-swarm deduplication store, if configured.
+func (e *SwarmEngine) DedupStore() *DedupStore {
+	return e.dedupStore
 }
 
 // SetPrivatePEXPublisher wires or replaces the callback used to broadcast PrivatePEXAnnouncements.
@@ -340,6 +354,20 @@ func (e *SwarmEngine) IndexAndSeed(ctx context.Context, req IndexRequest) (*pbv1
 	// Verify local pieces read-only so the seeder immediately advertises full bitfield.
 	t.VerifyDataContext(ctx)
 
+	// Register read-only ShareMount files with private DedupStore for cross-group ISOLATED reuse.
+	if vis == pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED && e.dedupStore != nil {
+		for _, fe := range res.Manifest.Files {
+			if len(fe.PiecesRoot) != sha256.Size || fe.SizeBytes == 0 {
+				continue
+			}
+			filePath := res.RootPath
+			if res.IsDirectory {
+				filePath = filepath.Join(res.RootPath, filepath.FromSlash(fe.RelativePath))
+			}
+			_ = e.dedupStore.RegisterReadOnlySource(fe.PiecesRoot, filePath, int64(fe.SizeBytes))
+		}
+	}
+
 	key := swarmKey(req.GroupID, res.InfoHashV2[:])
 	as := &activeSwarm{
 		groupID:     req.GroupID,
@@ -349,6 +377,7 @@ func (e *SwarmEngine) IndexAndSeed(ctx context.Context, req IndexRequest) (*pbv1
 		visibility:  vis,
 		clientPlane: plane,
 		isSeeder:    true,
+		isMount:     true,
 		torrent:     t,
 		storage:     store,
 	}
@@ -396,6 +425,29 @@ func (e *SwarmEngine) EnsureSwarm(
 	manifest *pbv1.ContentManifest,
 	destDir string,
 ) (SwarmHandle, error) {
+	return e.ensureSwarmInternal(ctx, groupID, manifest, destDir, false)
+}
+
+// EnsurePoolSwarm joins a collective pool or self-backup swarm. For SWARM_VISIBILITY_ISOLATED
+// when DedupStore is configured, blocks are stored once by BEP 52 pieces_root across authorized
+// private groups without touching publicClient. For HYBRID_RECIPROCAL / PUBLIC_OPEN, data is
+// stored strictly inside destDir on publicClient.
+func (e *SwarmEngine) EnsurePoolSwarm(
+	ctx context.Context,
+	groupID string,
+	manifest *pbv1.ContentManifest,
+	destDir string,
+) (SwarmHandle, error) {
+	return e.ensureSwarmInternal(ctx, groupID, manifest, destDir, true)
+}
+
+func (e *SwarmEngine) ensureSwarmInternal(
+	ctx context.Context,
+	groupID string,
+	manifest *pbv1.ContentManifest,
+	destDir string,
+	usePoolDedup bool,
+) (SwarmHandle, error) {
 	if manifest == nil || len(manifest.InfoHashV2) != sha256.Size {
 		return nil, errors.New("ensure swarm: valid manifest with 32-byte info_hash_v2 is required")
 	}
@@ -424,11 +476,32 @@ func (e *SwarmEngine) EnsureSwarm(
 	}
 	e.mu.RUnlock()
 
-	if err := os.MkdirAll(destDir, 0o750); err != nil {
-		return nil, fmt.Errorf("ensure swarm group %s: create dest dir: %w", groupID, err)
+	var (
+		store          torrentstorage.ClientImplCloser
+		dedupHolderKey string
+		poolDestDir    string
+	)
+	if usePoolDedup && vis == pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED && e.dedupStore != nil {
+		// Strictly isolated private pool deduplication keyed by BEP 52 pieces_root.
+		dedupHolderKey = "lease:" + groupID + ":" + v2Hash.HexString()
+		for _, fe := range manifest.Files {
+			if len(fe.PiecesRoot) == sha256.Size && fe.SizeBytes > 0 {
+				if _, aerr := e.dedupStore.AcquireRef(dedupHolderKey, fe.PiecesRoot, int64(fe.SizeBytes)); aerr != nil {
+					_, _ = e.dedupStore.ReleaseHolder(dedupHolderKey)
+					return nil, fmt.Errorf("ensure pool swarm group %s: acquire dedup ref: %w", groupID, aerr)
+				}
+			}
+		}
+		store = e.dedupStore.ClientForSwarm(dedupHolderKey)
+	} else {
+		if err := os.MkdirAll(destDir, 0o750); err != nil {
+			return nil, fmt.Errorf("ensure swarm group %s: create dest dir: %w", groupID, err)
+		}
+		store = newDownloadStorage(destDir)
+		if usePoolDedup {
+			poolDestDir = filepath.Clean(destDir)
+		}
 	}
-
-	store := newDownloadStorage(destDir)
 
 	var spec *torrent.TorrentSpec
 	if cachedMI, ok := e.loadMetaInfoFile(v2Hash); ok {
@@ -468,6 +541,9 @@ func (e *SwarmEngine) EnsureSwarm(
 		token := ppcrypto.DeriveSwarmAuthToken(gctx.GroupSecret, v2Hash[:])
 		if err := e.auth.RegisterSwarm(groupID, v2Hash[:], token); err != nil {
 			_ = store.Close()
+			if dedupHolderKey != "" {
+				_, _ = e.dedupStore.ReleaseHolder(dedupHolderKey)
+			}
 			return nil, fmt.Errorf("ensure swarm group %s: register auth token: %w", groupID, err)
 		}
 	}
@@ -475,6 +551,9 @@ func (e *SwarmEngine) EnsureSwarm(
 	t, _, err := client.AddTorrentSpec(spec)
 	if err != nil {
 		_ = store.Close()
+		if dedupHolderKey != "" {
+			_, _ = e.dedupStore.ReleaseHolder(dedupHolderKey)
+		}
 		return nil, fmt.Errorf("ensure swarm group %s: add torrent spec: %w", groupID, err)
 	}
 
@@ -486,15 +565,17 @@ func (e *SwarmEngine) EnsureSwarm(
 	}
 
 	as := &activeSwarm{
-		groupID:     groupID,
-		infoHashV2:  v2Hash,
-		infoHashV1:  v1Hash,
-		hasV1:       hasV1,
-		visibility:  vis,
-		clientPlane: plane,
-		isSeeder:    false,
-		torrent:     t,
-		storage:     store,
+		groupID:        groupID,
+		infoHashV2:     v2Hash,
+		infoHashV1:     v1Hash,
+		hasV1:          hasV1,
+		visibility:     vis,
+		clientPlane:    plane,
+		isSeeder:       false,
+		dedupHolderKey: dedupHolderKey,
+		poolDestDir:    poolDestDir,
+		torrent:        t,
+		storage:        store,
 	}
 
 	e.mu.Lock()
@@ -520,6 +601,15 @@ func (e *SwarmEngine) EnsureSwarm(
 			var buf bytes.Buffer
 			if err := mi.Write(&buf); err == nil {
 				_ = e.saveMetaInfoFile(v2Hash, buf.Bytes())
+			}
+			// If already 100% complete (e.g. instant DedupStore hit), immediately announce as seeder.
+			if t.BytesMissing() == 0 && t.BytesCompleted() == t.Length() {
+				e.mu.RLock()
+				announceFn := e.publishPEX
+				e.mu.RUnlock()
+				if announceFn != nil {
+					_ = announceFn(context.Background(), groupID, v2Hash[:], e.directAddrsForVisibility(vis), true)
+				}
 			}
 		case <-t.Closed():
 		}
@@ -597,8 +687,9 @@ func (e *SwarmEngine) injectPeerIntoSwarm(_ context.Context, gctx *GroupContext,
 	return nil
 }
 
-// DropSwarm stops seeding/downloading for (groupID, infoHashV2) and unregisters its SwarmAuthToken.
-func (e *SwarmEngine) DropSwarm(_ context.Context, groupID string, infoHashV2 []byte, _ bool) error {
+// DropSwarm stops seeding/downloading for (groupID, infoHashV2), unregisters its SwarmAuthToken,
+// and when deleteData is true safely releases DedupStore refs or deletes pool data (never touching ShareMounts).
+func (e *SwarmEngine) DropSwarm(_ context.Context, groupID string, infoHashV2 []byte, deleteData bool) error {
 	key := swarmKey(groupID, infoHashV2)
 	e.mu.Lock()
 	as, ok := e.swarms[key]
@@ -609,16 +700,36 @@ func (e *SwarmEngine) DropSwarm(_ context.Context, groupID string, infoHashV2 []
 	e.mu.Unlock()
 
 	if !ok {
+		if deleteData && e.dedupStore != nil && len(infoHashV2) == sha256.Size {
+			holderKey := "lease:" + groupID + ":" + hex.EncodeToString(infoHashV2)
+			_, err := e.dedupStore.ReleaseHolder(holderKey)
+			return err
+		}
 		return nil
 	}
 	if as.visibility == pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED {
 		e.auth.UnregisterSwarm(groupID, infoHashV2)
 	}
 	as.torrent.Drop()
+
+	var errs []error
 	if as.storage != nil {
-		return as.storage.Close()
+		if err := as.storage.Close(); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	return nil
+	if deleteData && !as.isMount {
+		if as.dedupHolderKey != "" && e.dedupStore != nil {
+			if _, err := e.dedupStore.ReleaseHolder(as.dedupHolderKey); err != nil {
+				errs = append(errs, err)
+			}
+		} else if as.poolDestDir != "" {
+			if err := os.RemoveAll(as.poolDestDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // SwarmHealth returns live telemetry for an active swarm.
@@ -762,6 +873,8 @@ func (as *activeSwarm) stats() SwarmStats {
 		ClientPlane:      as.clientPlane,
 		TotalBytes:       totalBytes,
 		CompletedBytes:   completedBytes,
+		BytesUploaded:    ts.BytesWrittenData.Int64(),
+		BytesDownloaded:  ts.BytesReadData.Int64(),
 		ActivePeers:      ts.ActivePeers,
 		ConnectedSeeders: ts.ConnectedSeeders,
 		IsSeeding:        as.isSeeder || complete,

@@ -146,6 +146,29 @@ type StorageLeaseRecord struct {
 	CreatedAt     int64
 	ExpiresAt     int64
 	LastServedAt  int64
+	ChannelID     string
+	ServeCount    uint64
+}
+
+// PeerAccountingRecord mirrors a row in the peer_accounting table.
+type PeerAccountingRecord struct {
+	GroupID         string
+	UserID          string
+	BytesUploaded   uint64
+	BytesDownloaded uint64
+	GBHoursSeeded   float64
+	MissedAudits    uint32
+	UpdatedAt       int64
+}
+
+// GroupManifestEntry pairs a published ContentManifest with optional channel provenance.
+type GroupManifestEntry struct {
+	GroupID              string
+	Manifest             *pbv1.ContentManifest
+	ChannelID            string
+	ChannelSequence      uint64
+	RequestProactiveSeed bool
+	PublishedAt          int64
 }
 
 // Repository provides parameterized SQLite persistence for Control Plane entities.
@@ -279,6 +302,29 @@ func (r *Repository) ListGroups(ctx context.Context) ([]GroupRecord, error) {
 		return nil, fmt.Errorf("iterate groups: %w", err)
 	}
 	return out, nil
+}
+
+// UpdateGroupPoolCap updates groups.local_pool_cap_bytes for groupID.
+func (r *Repository) UpdateGroupPoolCap(ctx context.Context, groupID string, capBytes uint64) error {
+	if groupID == "" {
+		return fmt.Errorf("update group pool cap: group_id is required")
+	}
+	res, err := r.db.SQL().ExecContext(
+		ctx,
+		`UPDATE groups SET local_pool_cap_bytes = ? WHERE group_id = ?`,
+		capBytes, groupID,
+	)
+	if err != nil {
+		return fmt.Errorf("update group pool cap %s: %w", groupID, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("update group pool cap %s: rows affected: %w", groupID, err)
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // UpsertGroupMember inserts or updates a member within a group.
@@ -1603,7 +1649,7 @@ func (r *Repository) ListChannelReleases(ctx context.Context, channelID string, 
 	return out, nil
 }
 
-// UpsertStorageLease inserts or updates a storage_leases entry (e.g. CHANNEL_AUTO_SEED in M3).
+// UpsertStorageLease inserts or updates a storage_leases entry.
 func (r *Repository) UpsertStorageLease(ctx context.Context, l StorageLeaseRecord) error {
 	if l.LeaseID == "" || l.GroupID == "" || len(l.InfoHashV2) == 0 || l.LocalDiskPath == "" {
 		return fmt.Errorf("upsert storage lease: lease_id, group_id, info_hash_v2, and local_disk_path are required")
@@ -1616,20 +1662,49 @@ func (r *Repository) UpsertStorageLease(ctx context.Context, l StorageLeaseRecor
 		ctx,
 		`INSERT INTO storage_leases (
 			lease_id, group_id, info_hash_v2, pieces_root, lease_type,
-			size_bytes, local_disk_path, created_at, expires_at, last_served_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			size_bytes, local_disk_path, created_at, expires_at, last_served_at,
+			channel_id, serve_count
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(lease_id) DO UPDATE SET
+			lease_type = excluded.lease_type,
 			size_bytes = excluded.size_bytes,
 			local_disk_path = excluded.local_disk_path,
 			expires_at = excluded.expires_at,
-			last_served_at = MAX(storage_leases.last_served_at, excluded.last_served_at)`,
+			last_served_at = MAX(storage_leases.last_served_at, excluded.last_served_at),
+			channel_id = CASE WHEN excluded.channel_id <> '' THEN excluded.channel_id ELSE storage_leases.channel_id END,
+			serve_count = MAX(storage_leases.serve_count, excluded.serve_count)`,
 		l.LeaseID, l.GroupID, l.InfoHashV2, piecesRoot, l.LeaseType,
 		l.SizeBytes, filepath.Clean(l.LocalDiskPath), l.CreatedAt, l.ExpiresAt, l.LastServedAt,
+		l.ChannelID, l.ServeCount,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert storage lease %s: %w", l.LeaseID, err)
 	}
 	return nil
+}
+
+// GetStorageLease retrieves a single storage lease by leaseID, or ErrNotFound.
+func (r *Repository) GetStorageLease(ctx context.Context, leaseID string) (*StorageLeaseRecord, error) {
+	var rec StorageLeaseRecord
+	err := r.db.SQL().QueryRowContext(
+		ctx,
+		`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
+		        size_bytes, local_disk_path, created_at, expires_at, last_served_at,
+		        channel_id, serve_count
+		 FROM storage_leases WHERE lease_id = ?`,
+		leaseID,
+	).Scan(
+		&rec.LeaseID, &rec.GroupID, &rec.InfoHashV2, &rec.PiecesRoot, &rec.LeaseType,
+		&rec.SizeBytes, &rec.LocalDiskPath, &rec.CreatedAt, &rec.ExpiresAt, &rec.LastServedAt,
+		&rec.ChannelID, &rec.ServeCount,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get storage lease %s: %w", leaseID, err)
+	}
+	return &rec, nil
 }
 
 // ListStorageLeases returns persisted storage_leases filtered by groupID and optional leaseType (-1 for all).
@@ -1643,7 +1718,8 @@ func (r *Repository) ListStorageLeases(ctx context.Context, groupID string, leas
 		rows, err = r.db.SQL().QueryContext(
 			ctx,
 			`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
-			        size_bytes, local_disk_path, created_at, expires_at, last_served_at
+			        size_bytes, local_disk_path, created_at, expires_at, last_served_at,
+			        channel_id, serve_count
 			 FROM storage_leases WHERE group_id = ? AND lease_type = ?
 			 ORDER BY created_at DESC, lease_id ASC`,
 			groupID, leaseType,
@@ -1652,16 +1728,28 @@ func (r *Repository) ListStorageLeases(ctx context.Context, groupID string, leas
 		rows, err = r.db.SQL().QueryContext(
 			ctx,
 			`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
-			        size_bytes, local_disk_path, created_at, expires_at, last_served_at
+			        size_bytes, local_disk_path, created_at, expires_at, last_served_at,
+			        channel_id, serve_count
 			 FROM storage_leases WHERE group_id = ?
 			 ORDER BY created_at DESC, lease_id ASC`,
 			groupID,
+		)
+	case leaseType >= 0:
+		rows, err = r.db.SQL().QueryContext(
+			ctx,
+			`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
+			        size_bytes, local_disk_path, created_at, expires_at, last_served_at,
+			        channel_id, serve_count
+			 FROM storage_leases WHERE lease_type = ?
+			 ORDER BY created_at DESC, lease_id ASC`,
+			leaseType,
 		)
 	default:
 		rows, err = r.db.SQL().QueryContext(
 			ctx,
 			`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
-			        size_bytes, local_disk_path, created_at, expires_at, last_served_at
+			        size_bytes, local_disk_path, created_at, expires_at, last_served_at,
+			        channel_id, serve_count
 			 FROM storage_leases
 			 ORDER BY created_at DESC, lease_id ASC`,
 		)
@@ -1671,12 +1759,152 @@ func (r *Repository) ListStorageLeases(ctx context.Context, groupID string, leas
 	}
 	defer func() { _ = rows.Close() }()
 
+	return scanStorageLeases(rows)
+}
+
+// GetStorageLeasesByPiecesRoot returns all leases matching piecesRoot, optionally filtered by groupID.
+func (r *Repository) GetStorageLeasesByPiecesRoot(ctx context.Context, groupID string, piecesRoot []byte) ([]StorageLeaseRecord, error) {
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if groupID != "" {
+		rows, err = r.db.SQL().QueryContext(
+			ctx,
+			`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
+			        size_bytes, local_disk_path, created_at, expires_at, last_served_at,
+			        channel_id, serve_count
+			 FROM storage_leases WHERE group_id = ? AND pieces_root = ?
+			 ORDER BY created_at DESC, lease_id ASC`,
+			groupID, piecesRoot,
+		)
+	} else {
+		rows, err = r.db.SQL().QueryContext(
+			ctx,
+			`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
+			        size_bytes, local_disk_path, created_at, expires_at, last_served_at,
+			        channel_id, serve_count
+			 FROM storage_leases WHERE pieces_root = ?
+			 ORDER BY created_at DESC, lease_id ASC`,
+			piecesRoot,
+		)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get storage leases by pieces_root: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	return scanStorageLeases(rows)
+}
+
+// GetStorageLeasesByInfoHash returns all leases for (groupID, infoHashV2).
+func (r *Repository) GetStorageLeasesByInfoHash(ctx context.Context, groupID string, infoHashV2 []byte) ([]StorageLeaseRecord, error) {
+	rows, err := r.db.SQL().QueryContext(
+		ctx,
+		`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
+		        size_bytes, local_disk_path, created_at, expires_at, last_served_at,
+		        channel_id, serve_count
+		 FROM storage_leases WHERE group_id = ? AND info_hash_v2 = ?
+		 ORDER BY lease_id ASC`,
+		groupID, infoHashV2,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get storage leases by info_hash %s: %w", groupID, err)
+	}
+	defer func() { _ = rows.Close() }()
+	return scanStorageLeases(rows)
+}
+
+// DeleteStorageLease removes a single lease row by leaseID.
+func (r *Repository) DeleteStorageLease(ctx context.Context, leaseID string) error {
+	if leaseID == "" {
+		return fmt.Errorf("delete storage lease: lease_id is required")
+	}
+	if _, err := r.db.SQL().ExecContext(
+		ctx,
+		`DELETE FROM storage_leases WHERE lease_id = ?`,
+		leaseID,
+	); err != nil {
+		return fmt.Errorf("delete storage lease %s: %w", leaseID, err)
+	}
+	return nil
+}
+
+// DeleteStorageLeasesByInfoHash removes all lease rows for (groupID, infoHashV2).
+func (r *Repository) DeleteStorageLeasesByInfoHash(ctx context.Context, groupID string, infoHashV2 []byte) error {
+	if groupID == "" || len(infoHashV2) == 0 {
+		return fmt.Errorf("delete storage leases by info_hash: group_id and info_hash_v2 are required")
+	}
+	if _, err := r.db.SQL().ExecContext(
+		ctx,
+		`DELETE FROM storage_leases WHERE group_id = ? AND info_hash_v2 = ?`,
+		groupID, infoHashV2,
+	); err != nil {
+		return fmt.Errorf("delete storage leases %s: %w", groupID, err)
+	}
+	return nil
+}
+
+// TouchStorageLeaseServed updates last_served_at and increments serve_count for all leases matching (groupID, infoHashV2).
+func (r *Repository) TouchStorageLeaseServed(ctx context.Context, groupID string, infoHashV2 []byte, servedAt int64, delta uint64) error {
+	if groupID == "" || len(infoHashV2) == 0 {
+		return fmt.Errorf("touch storage lease: group_id and info_hash_v2 are required")
+	}
+	if delta == 0 {
+		delta = 1
+	}
+	if _, err := r.db.SQL().ExecContext(
+		ctx,
+		`UPDATE storage_leases
+		 SET last_served_at = MAX(last_served_at, ?),
+		     serve_count = serve_count + ?
+		 WHERE group_id = ? AND info_hash_v2 = ?`,
+		servedAt, delta, groupID, infoHashV2,
+	); err != nil {
+		return fmt.Errorf("touch storage lease %s: %w", groupID, err)
+	}
+	return nil
+}
+
+// SumGroupPoolBytes returns total allocated bytes for collective pool leases
+// (PROACTIVE_POOL, REDUNDANCY_HEAL, CHANNEL_AUTO_SEED) in groupID.
+func (r *Repository) SumGroupPoolBytes(ctx context.Context, groupID string) (uint64, error) {
+	var total uint64
+	if err := r.db.SQL().QueryRowContext(
+		ctx,
+		`SELECT COALESCE(SUM(size_bytes), 0)
+		 FROM storage_leases
+		 WHERE group_id = ? AND lease_type IN (?, ?, ?)`,
+		groupID, LeaseTypeProactivePool, LeaseTypeRedundancyHeal, LeaseTypeChannelAutoSeed,
+	).Scan(&total); err != nil {
+		return 0, fmt.Errorf("sum group pool bytes %s: %w", groupID, err)
+	}
+	return total, nil
+}
+
+// CountPiecesRootReferences returns the number of storage_leases rows referencing piecesRoot across all groups.
+func (r *Repository) CountPiecesRootReferences(ctx context.Context, piecesRoot []byte) (int, error) {
+	if len(piecesRoot) == 0 {
+		return 0, nil
+	}
+	var count int
+	if err := r.db.SQL().QueryRowContext(
+		ctx,
+		`SELECT COUNT(1) FROM storage_leases WHERE pieces_root = ?`,
+		piecesRoot,
+	).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count pieces_root references: %w", err)
+	}
+	return count, nil
+}
+
+func scanStorageLeases(rows *sql.Rows) ([]StorageLeaseRecord, error) {
 	var out []StorageLeaseRecord
 	for rows.Next() {
 		var rec StorageLeaseRecord
 		if err := rows.Scan(
 			&rec.LeaseID, &rec.GroupID, &rec.InfoHashV2, &rec.PiecesRoot, &rec.LeaseType,
 			&rec.SizeBytes, &rec.LocalDiskPath, &rec.CreatedAt, &rec.ExpiresAt, &rec.LastServedAt,
+			&rec.ChannelID, &rec.ServeCount,
 		); err != nil {
 			return nil, fmt.Errorf("scan storage lease: %w", err)
 		}
@@ -1686,4 +1914,259 @@ func (r *Repository) ListStorageLeases(ctx context.Context, groupID string, leas
 		return nil, fmt.Errorf("iterate storage leases: %w", err)
 	}
 	return out, nil
+}
+
+// ListGroupManifests returns the latest published ContentManifests (from MANIFEST_PUBLISH and CHANNEL_RELEASE)
+// for groupID, deduplicated by info_hash_v2 and excluding manifests whose files were revoked from files_catalog.
+func (r *Repository) ListGroupManifests(ctx context.Context, groupID string) ([]GroupManifestEntry, error) {
+	rows, err := r.db.SQL().QueryContext(
+		ctx,
+		`SELECT event_type, timestamp, raw_protobuf FROM group_events
+		 WHERE group_id = ? AND event_type IN ('MANIFEST_PUBLISH', 'CHANNEL_RELEASE')
+		 ORDER BY timestamp DESC, event_id DESC`,
+		groupID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list group manifests %s: %w", groupID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	seen := make(map[string]struct{})
+	var out []GroupManifestEntry
+	for rows.Next() {
+		var (
+			eventType string
+			ts        int64
+			raw       []byte
+		)
+		if err := rows.Scan(&eventType, &ts, &raw); err != nil {
+			return nil, fmt.Errorf("scan group manifest event %s: %w", groupID, err)
+		}
+		var ev pbv1.GroupEvent
+		if err := proto.Unmarshal(raw, &ev); err != nil {
+			continue
+		}
+		switch eventType {
+		case "MANIFEST_PUBLISH":
+			var m pbv1.ContentManifest
+			if err := proto.Unmarshal(ev.Payload, &m); err != nil || len(m.InfoHashV2) == 0 {
+				continue
+			}
+			key := string(m.InfoHashV2)
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+			pubAt := m.CreatedAt
+			if pubAt <= 0 {
+				pubAt = ts
+			}
+			out = append(out, GroupManifestEntry{
+				GroupID:              groupID,
+				Manifest:             &m,
+				RequestProactiveSeed: m.RequestProactiveSeed,
+				PublishedAt:          pubAt,
+			})
+		case "CHANNEL_RELEASE":
+			var rel pbv1.ChannelReleaseEvent
+			if err := proto.Unmarshal(ev.Payload, &rel); err != nil || rel.Manifest == nil || len(rel.Manifest.InfoHashV2) == 0 {
+				continue
+			}
+			key := string(rel.Manifest.InfoHashV2)
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+			pubAt := rel.PublishedAt
+			if pubAt <= 0 {
+				pubAt = ts
+			}
+			out = append(out, GroupManifestEntry{
+				GroupID:              groupID,
+				Manifest:             rel.Manifest,
+				ChannelID:            rel.ChannelId,
+				ChannelSequence:      rel.SequenceNumber,
+				RequestProactiveSeed: rel.RequestProactiveSeed || rel.Manifest.RequestProactiveSeed,
+				PublishedAt:          pubAt,
+			})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate group manifest events %s: %w", groupID, err)
+	}
+	return out, nil
+}
+
+// GetPeerAccounting retrieves the peer_accounting row for (groupID, userID), or ErrNotFound.
+func (r *Repository) GetPeerAccounting(ctx context.Context, groupID, userID string) (*PeerAccountingRecord, error) {
+	var rec PeerAccountingRecord
+	err := r.db.SQL().QueryRowContext(
+		ctx,
+		`SELECT group_id, user_id, bytes_uploaded, bytes_downloaded, gb_hours_seeded, missed_audits, updated_at
+		 FROM peer_accounting WHERE group_id = ? AND user_id = ?`,
+		groupID, userID,
+	).Scan(
+		&rec.GroupID, &rec.UserID, &rec.BytesUploaded, &rec.BytesDownloaded,
+		&rec.GBHoursSeeded, &rec.MissedAudits, &rec.UpdatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get peer accounting %s/%s: %w", groupID, userID, err)
+	}
+	return &rec, nil
+}
+
+// ListPeerAccounting returns all peer_accounting rows for groupID ordered by user_id.
+func (r *Repository) ListPeerAccounting(ctx context.Context, groupID string) ([]PeerAccountingRecord, error) {
+	rows, err := r.db.SQL().QueryContext(
+		ctx,
+		`SELECT group_id, user_id, bytes_uploaded, bytes_downloaded, gb_hours_seeded, missed_audits, updated_at
+		 FROM peer_accounting WHERE group_id = ? ORDER BY user_id ASC`,
+		groupID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list peer accounting %s: %w", groupID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []PeerAccountingRecord
+	for rows.Next() {
+		var rec PeerAccountingRecord
+		if err := rows.Scan(
+			&rec.GroupID, &rec.UserID, &rec.BytesUploaded, &rec.BytesDownloaded,
+			&rec.GBHoursSeeded, &rec.MissedAudits, &rec.UpdatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan peer accounting %s: %w", groupID, err)
+		}
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate peer accounting %s: %w", groupID, err)
+	}
+	return out, nil
+}
+
+// AddPeerTransferBytes atomically adds upload and download byte deltas to peer_accounting.
+func (r *Repository) AddPeerTransferBytes(ctx context.Context, groupID, userID string, uploadedDelta, downloadedDelta uint64, updatedAt int64) error {
+	if groupID == "" || userID == "" {
+		return fmt.Errorf("add peer transfer bytes: group_id and user_id are required")
+	}
+	_, err := r.db.SQL().ExecContext(
+		ctx,
+		`INSERT INTO peer_accounting (group_id, user_id, bytes_uploaded, bytes_downloaded, gb_hours_seeded, missed_audits, updated_at)
+		 VALUES (?, ?, ?, ?, 0.0, 0, ?)
+		 ON CONFLICT(group_id, user_id) DO UPDATE SET
+		   bytes_uploaded = peer_accounting.bytes_uploaded + excluded.bytes_uploaded,
+		   bytes_downloaded = peer_accounting.bytes_downloaded + excluded.bytes_downloaded,
+		   updated_at = MAX(peer_accounting.updated_at, excluded.updated_at)`,
+		groupID, userID, uploadedDelta, downloadedDelta, updatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("add peer transfer bytes %s/%s: %w", groupID, userID, err)
+	}
+	return nil
+}
+
+// AddPeerGBHours atomically accrues gb_hours_seeded in peer_accounting.
+func (r *Repository) AddPeerGBHours(ctx context.Context, groupID, userID string, gbHoursDelta float64, updatedAt int64) error {
+	if groupID == "" || userID == "" {
+		return fmt.Errorf("add peer gb hours: group_id and user_id are required")
+	}
+	if gbHoursDelta <= 0 {
+		return nil
+	}
+	_, err := r.db.SQL().ExecContext(
+		ctx,
+		`INSERT INTO peer_accounting (group_id, user_id, bytes_uploaded, bytes_downloaded, gb_hours_seeded, missed_audits, updated_at)
+		 VALUES (?, ?, 0, 0, ?, 0, ?)
+		 ON CONFLICT(group_id, user_id) DO UPDATE SET
+		   gb_hours_seeded = peer_accounting.gb_hours_seeded + excluded.gb_hours_seeded,
+		   updated_at = MAX(peer_accounting.updated_at, excluded.updated_at)`,
+		groupID, userID, gbHoursDelta, updatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("add peer gb hours %s/%s: %w", groupID, userID, err)
+	}
+	return nil
+}
+
+// IncrementMissedAudits atomically increments missed_audits for (groupID, userID) and returns the new total.
+func (r *Repository) IncrementMissedAudits(ctx context.Context, groupID, userID string, updatedAt int64) (uint32, error) {
+	if groupID == "" || userID == "" {
+		return 0, fmt.Errorf("increment missed audits: group_id and user_id are required")
+	}
+	if _, err := r.db.SQL().ExecContext(
+		ctx,
+		`INSERT INTO peer_accounting (group_id, user_id, bytes_uploaded, bytes_downloaded, gb_hours_seeded, missed_audits, updated_at)
+		 VALUES (?, ?, 0, 0, 0.0, 1, ?)
+		 ON CONFLICT(group_id, user_id) DO UPDATE SET
+		   missed_audits = peer_accounting.missed_audits + 1,
+		   updated_at = MAX(peer_accounting.updated_at, excluded.updated_at)`,
+		groupID, userID, updatedAt,
+	); err != nil {
+		return 0, fmt.Errorf("increment missed audits %s/%s: %w", groupID, userID, err)
+	}
+	rec, err := r.GetPeerAccounting(ctx, groupID, userID)
+	if err != nil {
+		return 0, err
+	}
+	return rec.MissedAudits, nil
+}
+
+// SetMissedAudits updates missed_audits to at least count (used when ingesting verified AUDIT_REVOCATION events).
+func (r *Repository) SetMissedAudits(ctx context.Context, groupID, userID string, missed uint32, resetGBHours bool, updatedAt int64) error {
+	if groupID == "" || userID == "" {
+		return fmt.Errorf("set missed audits: group_id and user_id are required")
+	}
+	if resetGBHours {
+		_, err := r.db.SQL().ExecContext(
+			ctx,
+			`INSERT INTO peer_accounting (group_id, user_id, bytes_uploaded, bytes_downloaded, gb_hours_seeded, missed_audits, updated_at)
+			 VALUES (?, ?, 0, 0, 0.0, ?, ?)
+			 ON CONFLICT(group_id, user_id) DO UPDATE SET
+			   missed_audits = MAX(peer_accounting.missed_audits, excluded.missed_audits),
+			   gb_hours_seeded = 0.0,
+			   updated_at = MAX(peer_accounting.updated_at, excluded.updated_at)`,
+			groupID, userID, missed, updatedAt,
+		)
+		if err != nil {
+			return fmt.Errorf("set missed audits %s/%s: %w", groupID, userID, err)
+		}
+		return nil
+	}
+	_, err := r.db.SQL().ExecContext(
+		ctx,
+		`INSERT INTO peer_accounting (group_id, user_id, bytes_uploaded, bytes_downloaded, gb_hours_seeded, missed_audits, updated_at)
+		 VALUES (?, ?, 0, 0, 0.0, ?, ?)
+		 ON CONFLICT(group_id, user_id) DO UPDATE SET
+		   missed_audits = MAX(peer_accounting.missed_audits, excluded.missed_audits),
+		   updated_at = MAX(peer_accounting.updated_at, excluded.updated_at)`,
+		groupID, userID, missed, updatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("set missed audits %s/%s: %w", groupID, userID, err)
+	}
+	return nil
+}
+
+// ResetMissedAudits resets missed_audits to 0 on a clean Proof-of-Storage verification.
+func (r *Repository) ResetMissedAudits(ctx context.Context, groupID, userID string, updatedAt int64) error {
+	if groupID == "" || userID == "" {
+		return fmt.Errorf("reset missed audits: group_id and user_id are required")
+	}
+	_, err := r.db.SQL().ExecContext(
+		ctx,
+		`INSERT INTO peer_accounting (group_id, user_id, bytes_uploaded, bytes_downloaded, gb_hours_seeded, missed_audits, updated_at)
+		 VALUES (?, ?, 0, 0, 0.0, 0, ?)
+		 ON CONFLICT(group_id, user_id) DO UPDATE SET
+		   missed_audits = 0,
+		   updated_at = MAX(peer_accounting.updated_at, excluded.updated_at)`,
+		groupID, userID, updatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("reset missed audits %s/%s: %w", groupID, userID, err)
+	}
+	return nil
 }

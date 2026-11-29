@@ -541,3 +541,74 @@ func VerifyChannelRelease(rel *pbv1.ChannelReleaseEvent, activeChannel *pbv1.Cha
 	}
 	return nil
 }
+
+// ComputeStorageAuditProof computes SHA256(nonce || rawBlockBytes) per SPEC.md Section 3 & 4.4.7.
+func ComputeStorageAuditProof(nonce, rawBlockBytes []byte) []byte {
+	h := sha256.New()
+	_, _ = h.Write(nonce)
+	_, _ = h.Write(rawBlockBytes)
+	return h.Sum(nil)
+}
+
+// SignStorageAuditResponse signs resp deterministically with priv after zeroing resp.ResponderSignature.
+func SignStorageAuditResponse(priv ed25519.PrivateKey, resp *pbv1.StorageAuditResponse) error {
+	if len(priv) != ed25519.PrivateKeySize {
+		return errors.New("sign storage audit response: invalid ed25519 private key length")
+	}
+	if resp == nil {
+		return errors.New("sign storage audit response: nil response")
+	}
+	if resp.ChallengeId == "" {
+		return errors.New("sign storage audit response: empty challenge_id")
+	}
+	if len(resp.ProofHash) != sha256.Size {
+		return fmt.Errorf("sign storage audit response: invalid proof_hash length %d", len(resp.ProofHash))
+	}
+
+	cloned, ok := proto.Clone(resp).(*pbv1.StorageAuditResponse)
+	if !ok {
+		return errors.New("sign storage audit response: unexpected clone type")
+	}
+	cloned.ResponderSignature = nil
+
+	canonical, err := MarshalDeterministic(cloned)
+	if err != nil {
+		return fmt.Errorf("sign storage audit response: %w", err)
+	}
+	resp.ResponderSignature = ed25519.Sign(priv, canonical)
+	return nil
+}
+
+// VerifyStorageAuditResponse validates resp.ResponderSignature against responderPub.
+func VerifyStorageAuditResponse(responderPub ed25519.PublicKey, resp *pbv1.StorageAuditResponse) error {
+	if len(responderPub) != ed25519.PublicKeySize {
+		return errors.New("verify storage audit response: invalid responder public key length")
+	}
+	if resp == nil {
+		return errors.New("verify storage audit response: nil response")
+	}
+	if resp.ChallengeId == "" {
+		return errors.New("verify storage audit response: empty challenge_id")
+	}
+	if len(resp.ProofHash) != sha256.Size {
+		return fmt.Errorf("verify storage audit response: invalid proof_hash length %d", len(resp.ProofHash))
+	}
+	if len(resp.ResponderSignature) != ed25519.SignatureSize {
+		return errors.New("verify storage audit response: invalid signature length")
+	}
+
+	cloned, ok := proto.Clone(resp).(*pbv1.StorageAuditResponse)
+	if !ok {
+		return errors.New("verify storage audit response: unexpected clone type")
+	}
+	cloned.ResponderSignature = nil
+
+	canonical, err := MarshalDeterministic(cloned)
+	if err != nil {
+		return fmt.Errorf("verify storage audit response: %w", err)
+	}
+	if !ed25519.Verify(responderPub, canonical, resp.ResponderSignature) {
+		return errors.New("verify storage audit response: invalid signature")
+	}
+	return nil
+}

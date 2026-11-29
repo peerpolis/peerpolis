@@ -172,6 +172,7 @@ func (gm *GroupManager) verifyRemoteHello(ctx context.Context, group *storage.Gr
 	}); err != nil {
 		return fmt.Errorf("record authenticated sync peer: %w", err)
 	}
+	gm.recordAuthenticatedPeer(group.GroupID, remotePeer, remoteUserID, cert.UserPubKey, cert.DeviceName)
 	return nil
 }
 

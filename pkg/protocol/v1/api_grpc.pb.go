@@ -37,6 +37,10 @@ const (
 	DaemonService_PublishChannelRelease_FullMethodName  = "/peerpolis.v1.DaemonService/PublishChannelRelease"
 	DaemonService_ListChannelReleases_FullMethodName    = "/peerpolis.v1.DaemonService/ListChannelReleases"
 	DaemonService_SetChannelSubscription_FullMethodName = "/peerpolis.v1.DaemonService/SetChannelSubscription"
+	DaemonService_SetGroupPoolCap_FullMethodName        = "/peerpolis.v1.DaemonService/SetGroupPoolCap"
+	DaemonService_GetContractStatus_FullMethodName      = "/peerpolis.v1.DaemonService/GetContractStatus"
+	DaemonService_ListPoolLeases_FullMethodName         = "/peerpolis.v1.DaemonService/ListPoolLeases"
+	DaemonService_TriggerPoolAudit_FullMethodName       = "/peerpolis.v1.DaemonService/TriggerPoolAudit"
 )
 
 // DaemonServiceClient is the client API for DaemonService service.
@@ -68,6 +72,11 @@ type DaemonServiceClient interface {
 	PublishChannelRelease(ctx context.Context, in *PublishChannelReleaseRequest, opts ...grpc.CallOption) (*PublishChannelReleaseResponse, error)
 	ListChannelReleases(ctx context.Context, in *ListChannelReleasesRequest, opts ...grpc.CallOption) (*ListChannelReleasesResponse, error)
 	SetChannelSubscription(ctx context.Context, in *SetChannelSubscriptionRequest, opts ...grpc.CallOption) (*SetChannelSubscriptionResponse, error)
+	// Milestone 4: Collective Storage Pool, Proactive Seeding & Contract Engine
+	SetGroupPoolCap(ctx context.Context, in *SetGroupPoolCapRequest, opts ...grpc.CallOption) (*SetGroupPoolCapResponse, error)
+	GetContractStatus(ctx context.Context, in *GetContractStatusRequest, opts ...grpc.CallOption) (*GetContractStatusResponse, error)
+	ListPoolLeases(ctx context.Context, in *ListPoolLeasesRequest, opts ...grpc.CallOption) (*ListPoolLeasesResponse, error)
+	TriggerPoolAudit(ctx context.Context, in *TriggerPoolAuditRequest, opts ...grpc.CallOption) (*TriggerPoolAuditResponse, error)
 }
 
 type daemonServiceClient struct {
@@ -258,6 +267,46 @@ func (c *daemonServiceClient) SetChannelSubscription(ctx context.Context, in *Se
 	return out, nil
 }
 
+func (c *daemonServiceClient) SetGroupPoolCap(ctx context.Context, in *SetGroupPoolCapRequest, opts ...grpc.CallOption) (*SetGroupPoolCapResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetGroupPoolCapResponse)
+	err := c.cc.Invoke(ctx, DaemonService_SetGroupPoolCap_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetContractStatus(ctx context.Context, in *GetContractStatusRequest, opts ...grpc.CallOption) (*GetContractStatusResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetContractStatusResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetContractStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ListPoolLeases(ctx context.Context, in *ListPoolLeasesRequest, opts ...grpc.CallOption) (*ListPoolLeasesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListPoolLeasesResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ListPoolLeases_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) TriggerPoolAudit(ctx context.Context, in *TriggerPoolAuditRequest, opts ...grpc.CallOption) (*TriggerPoolAuditResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TriggerPoolAuditResponse)
+	err := c.cc.Invoke(ctx, DaemonService_TriggerPoolAudit_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DaemonServiceServer is the server API for DaemonService service.
 // All implementations must embed UnimplementedDaemonServiceServer
 // for forward compatibility.
@@ -287,6 +336,11 @@ type DaemonServiceServer interface {
 	PublishChannelRelease(context.Context, *PublishChannelReleaseRequest) (*PublishChannelReleaseResponse, error)
 	ListChannelReleases(context.Context, *ListChannelReleasesRequest) (*ListChannelReleasesResponse, error)
 	SetChannelSubscription(context.Context, *SetChannelSubscriptionRequest) (*SetChannelSubscriptionResponse, error)
+	// Milestone 4: Collective Storage Pool, Proactive Seeding & Contract Engine
+	SetGroupPoolCap(context.Context, *SetGroupPoolCapRequest) (*SetGroupPoolCapResponse, error)
+	GetContractStatus(context.Context, *GetContractStatusRequest) (*GetContractStatusResponse, error)
+	ListPoolLeases(context.Context, *ListPoolLeasesRequest) (*ListPoolLeasesResponse, error)
+	TriggerPoolAudit(context.Context, *TriggerPoolAuditRequest) (*TriggerPoolAuditResponse, error)
 	mustEmbedUnimplementedDaemonServiceServer()
 }
 
@@ -350,6 +404,18 @@ func (UnimplementedDaemonServiceServer) ListChannelReleases(context.Context, *Li
 }
 func (UnimplementedDaemonServiceServer) SetChannelSubscription(context.Context, *SetChannelSubscriptionRequest) (*SetChannelSubscriptionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetChannelSubscription not implemented")
+}
+func (UnimplementedDaemonServiceServer) SetGroupPoolCap(context.Context, *SetGroupPoolCapRequest) (*SetGroupPoolCapResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetGroupPoolCap not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetContractStatus(context.Context, *GetContractStatusRequest) (*GetContractStatusResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetContractStatus not implemented")
+}
+func (UnimplementedDaemonServiceServer) ListPoolLeases(context.Context, *ListPoolLeasesRequest) (*ListPoolLeasesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListPoolLeases not implemented")
+}
+func (UnimplementedDaemonServiceServer) TriggerPoolAudit(context.Context, *TriggerPoolAuditRequest) (*TriggerPoolAuditResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method TriggerPoolAudit not implemented")
 }
 func (UnimplementedDaemonServiceServer) mustEmbedUnimplementedDaemonServiceServer() {}
 func (UnimplementedDaemonServiceServer) testEmbeddedByValue()                       {}
@@ -696,6 +762,78 @@ func _DaemonService_SetChannelSubscription_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_SetGroupPoolCap_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetGroupPoolCapRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).SetGroupPoolCap(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_SetGroupPoolCap_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).SetGroupPoolCap(ctx, req.(*SetGroupPoolCapRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetContractStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetContractStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetContractStatus(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetContractStatus_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetContractStatus(ctx, req.(*GetContractStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ListPoolLeases_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListPoolLeasesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ListPoolLeases(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ListPoolLeases_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ListPoolLeases(ctx, req.(*ListPoolLeasesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_TriggerPoolAudit_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TriggerPoolAuditRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).TriggerPoolAudit(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_TriggerPoolAudit_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).TriggerPoolAudit(ctx, req.(*TriggerPoolAuditRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DaemonService_ServiceDesc is the grpc.ServiceDesc for DaemonService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -774,6 +912,22 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetChannelSubscription",
 			Handler:    _DaemonService_SetChannelSubscription_Handler,
+		},
+		{
+			MethodName: "SetGroupPoolCap",
+			Handler:    _DaemonService_SetGroupPoolCap_Handler,
+		},
+		{
+			MethodName: "GetContractStatus",
+			Handler:    _DaemonService_GetContractStatus_Handler,
+		},
+		{
+			MethodName: "ListPoolLeases",
+			Handler:    _DaemonService_ListPoolLeases_Handler,
+		},
+		{
+			MethodName: "TriggerPoolAudit",
+			Handler:    _DaemonService_TriggerPoolAudit_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

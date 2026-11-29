@@ -6,12 +6,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/peerpolis/peerpolis/internal/contract"
 	"github.com/peerpolis/peerpolis/internal/control"
 	"github.com/peerpolis/peerpolis/internal/data"
 	"github.com/peerpolis/peerpolis/internal/indexer"
@@ -23,7 +25,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const daemonVersion = "0.3.0-m3"
+const daemonVersion = "0.4.0-m4"
 
 // GRPCServer exposes the local DaemonService Control API over local TCP or Unix socket.
 type GRPCServer struct {
@@ -36,6 +38,7 @@ type GRPCServer struct {
 	watcher   *indexer.Watcher
 	searchIdx search.SearchIndex
 	channels  *control.ChannelManager
+	contracts *contract.Engine
 	startedAt time.Time
 	server    *grpc.Server
 	listener  net.Listener
@@ -54,6 +57,11 @@ func (s *GRPCServer) AttachDataPlane(repo *storage.Repository, swarm *data.Swarm
 func (s *GRPCServer) AttachSearchAndChannels(searchIdx search.SearchIndex, channels *control.ChannelManager) {
 	s.searchIdx = searchIdx
 	s.channels = channels
+}
+
+// AttachContractEngine wires the Milestone 4 ContractEngine into the gRPC server.
+func (s *GRPCServer) AttachContractEngine(eng *contract.Engine) {
+	s.contracts = eng
 }
 
 // NewGRPCServer binds a local gRPC listener (127.0.0.1:<port> or unix:///path/to/sock)
@@ -584,6 +592,134 @@ func (s *GRPCServer) SetChannelSubscription(ctx context.Context, req *pbv1.SetCh
 	}
 	return &pbv1.SetChannelSubscriptionResponse{
 		Channel: channelRecordToProto(*rec),
+	}, nil
+}
+
+func (s *GRPCServer) SetGroupPoolCap(ctx context.Context, req *pbv1.SetGroupPoolCapRequest) (*pbv1.SetGroupPoolCapResponse, error) {
+	if req.GetGroupId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "group_id is required")
+	}
+	summary, err := s.groups.SetGroupPoolCap(ctx, req.GetGroupId(), req.GetLocalPoolCapBytes())
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, status.Errorf(codes.NotFound, "group %s not found", req.GetGroupId())
+		}
+		return nil, status.Errorf(codes.InvalidArgument, "set group pool cap: %v", err)
+	}
+	var reclaimed uint64
+	if s.contracts != nil {
+		reclaimed, err = s.contracts.EnforcePoolQuotas(ctx, req.GetGroupId())
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "enforce pool quotas: %v", err)
+		}
+	}
+	return &pbv1.SetGroupPoolCapResponse{
+		Group:          summary,
+		ReclaimedBytes: reclaimed,
+	}, nil
+}
+
+func (s *GRPCServer) GetContractStatus(ctx context.Context, req *pbv1.GetContractStatusRequest) (*pbv1.GetContractStatusResponse, error) {
+	if s.contracts == nil {
+		return nil, status.Error(codes.FailedPrecondition, "contract engine is not initialized")
+	}
+	if req.GetGroupId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "group_id is required")
+	}
+	snap, err := s.contracts.GetContractStatus(ctx, req.GetGroupId())
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, status.Errorf(codes.NotFound, "group %s not found", req.GetGroupId())
+		}
+		return nil, status.Errorf(codes.Internal, "get contract status: %v", err)
+	}
+
+	acct := make([]*pbv1.PeerAccountingInfo, 0, len(snap.Standings))
+	for _, st := range snap.Standings {
+		ratio := st.EffectiveRatio
+		if math.IsInf(ratio, 0) || math.IsNaN(ratio) {
+			ratio = -1 // Sentinel for infinite/unbounded ratio (0 bytes downloaded)
+		}
+		acct = append(acct, &pbv1.PeerAccountingInfo{
+			GroupId:         st.GroupID,
+			UserId:          st.UserID,
+			BytesUploaded:   st.BytesUploaded,
+			BytesDownloaded: st.BytesDownloaded,
+			GbHoursSeeded:   st.GBHoursSeeded,
+			MissedAudits:    st.MissedAudits,
+			CreditRevoked:   st.CreditRevoked,
+			EffectiveRatio:  ratio,
+			DownloadAllowed: st.DownloadAllowed,
+			UpdatedAt:       st.UpdatedAt,
+		})
+	}
+
+	return &pbv1.GetContractStatusResponse{
+		GroupId:           snap.GroupID,
+		Contract:          snap.Contract,
+		LocalPoolCapBytes: snap.LocalPoolCapBytes,
+		PoolUsedBytes:     snap.PoolUsedBytes,
+		LeaseCount:        snap.LeaseCount,
+		PeerAccounting:    acct,
+	}, nil
+}
+
+func (s *GRPCServer) ListPoolLeases(ctx context.Context, req *pbv1.ListPoolLeasesRequest) (*pbv1.ListPoolLeasesResponse, error) {
+	if s.repo == nil {
+		return nil, status.Error(codes.FailedPrecondition, "storage repository is not initialized")
+	}
+	leaseType := int(req.GetLeaseType())
+	leases, err := s.repo.ListStorageLeases(ctx, req.GetGroupId(), leaseType)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list pool leases: %v", err)
+	}
+
+	out := make([]*pbv1.StorageLeaseInfo, 0, len(leases))
+	var total uint64
+	for _, l := range leases {
+		total += l.SizeBytes
+		out = append(out, &pbv1.StorageLeaseInfo{
+			LeaseId:       l.LeaseID,
+			GroupId:       l.GroupID,
+			InfoHashV2Hex: hex.EncodeToString(l.InfoHashV2),
+			PiecesRootHex: hex.EncodeToString(l.PiecesRoot),
+			LeaseType:     uint32(l.LeaseType),
+			SizeBytes:     l.SizeBytes,
+			LocalDiskPath: l.LocalDiskPath,
+			CreatedAt:     l.CreatedAt,
+			ExpiresAt:     l.ExpiresAt,
+			LastServedAt:  l.LastServedAt,
+			ChannelId:     l.ChannelID,
+			ServeCount:    l.ServeCount,
+		})
+	}
+	return &pbv1.ListPoolLeasesResponse{
+		Leases:         out,
+		TotalPoolBytes: total,
+	}, nil
+}
+
+func (s *GRPCServer) TriggerPoolAudit(ctx context.Context, req *pbv1.TriggerPoolAuditRequest) (*pbv1.TriggerPoolAuditResponse, error) {
+	if s.contracts == nil {
+		return nil, status.Error(codes.FailedPrecondition, "contract engine is not initialized")
+	}
+	if req.GetGroupId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "group_id is required")
+	}
+	stats, err := s.contracts.RunAuditCycleWithStats(ctx, req.GetGroupId(), true)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, status.Errorf(codes.NotFound, "group %s not found", req.GetGroupId())
+		}
+		return nil, status.Errorf(codes.Internal, "trigger pool audit: %v", err)
+	}
+	return &pbv1.TriggerPoolAuditResponse{
+		GroupId:          stats.GroupID,
+		ChallengesSent:   stats.ChallengesSent,
+		ChallengesPassed: stats.ChallengesPassed,
+		ChallengesFailed: stats.ChallengesFailed,
+		CreditsRevoked:   stats.CreditsRevoked,
+		LeasesFlagged:    stats.LeasesFlagged,
 	}, nil
 }
 

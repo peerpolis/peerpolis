@@ -348,3 +348,98 @@ func TestMilestone2ContractsMountsAndCatalog(t *testing.T) {
 		t.Fatalf("unexpected catalog summary: %+v", catalog)
 	}
 }
+
+func TestMilestone4StorageLeasesAndAccounting(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "m4.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = db.Close(context.Background()) }()
+	repo := NewRepository(db)
+
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	alice, err := ppcrypto.GenerateIdentity("alice", now, 0)
+	if err != nil {
+		t.Fatalf("GenerateIdentity: %v", err)
+	}
+	if err := repo.UpsertPeer(ctx, PeerRecord{
+		UserID: alice.UserID(), UserPubKey: alice.UserPublicKey(), FirstSeenAt: now.Unix(), LastSeenAt: now.Unix(),
+	}); err != nil {
+		t.Fatalf("UpsertPeer: %v", err)
+	}
+
+	secret, _ := ppcrypto.GenerateGroupSecret()
+	if err := repo.CreateGroup(ctx, GroupRecord{
+		GroupID: "g-m4", Name: "PoolGroup", Tier: pbv1.GroupTier_GROUP_TIER_PRIVATE,
+		KeyEpoch: 1, GroupSecret: secret, LocalPoolCapBytes: 1024, CreatedAt: now.Unix(),
+	}); err != nil {
+		t.Fatalf("CreateGroup: %v", err)
+	}
+
+	if err := repo.UpdateGroupPoolCap(ctx, "g-m4", 4096); err != nil {
+		t.Fatalf("UpdateGroupPoolCap: %v", err)
+	}
+	g, err := repo.GetGroup(ctx, "g-m4")
+	if err != nil || g.LocalPoolCapBytes != 4096 {
+		t.Fatalf("expected updated cap 4096, got %+v err=%v", g, err)
+	}
+
+	h1 := make([]byte, 32)
+	h1[0] = 0xAA
+	root1 := make([]byte, 32)
+	root1[0] = 0xBB
+
+	if err := repo.UpsertStorageLease(ctx, StorageLeaseRecord{
+		LeaseID: "l1", GroupID: "g-m4", InfoHashV2: h1, PiecesRoot: root1,
+		LeaseType: LeaseTypeProactivePool, SizeBytes: 512, LocalDiskPath: "/tmp/l1.blob",
+		CreatedAt: 100, ExpiresAt: 200, LastServedAt: 100, ChannelID: "ch-1", ServeCount: 1,
+	}); err != nil {
+		t.Fatalf("UpsertStorageLease: %v", err)
+	}
+	if err := repo.TouchStorageLeaseServed(ctx, "g-m4", h1, 150, 3); err != nil {
+		t.Fatalf("TouchStorageLeaseServed: %v", err)
+	}
+	gotLease, err := repo.GetStorageLease(ctx, "l1")
+	if err != nil || gotLease.LastServedAt != 150 || gotLease.ServeCount != 4 || gotLease.ChannelID != "ch-1" {
+		t.Fatalf("unexpected touched lease: %+v err=%v", gotLease, err)
+	}
+	sumBytes, err := repo.SumGroupPoolBytes(ctx, "g-m4")
+	if err != nil || sumBytes != 512 {
+		t.Fatalf("SumGroupPoolBytes=%d err=%v, want 512", sumBytes, err)
+	}
+	refs, err := repo.CountPiecesRootReferences(ctx, root1)
+	if err != nil || refs != 1 {
+		t.Fatalf("CountPiecesRootReferences=%d err=%v, want 1", refs, err)
+	}
+	if err := repo.DeleteStorageLeasesByInfoHash(ctx, "g-m4", h1); err != nil {
+		t.Fatalf("DeleteStorageLeasesByInfoHash: %v", err)
+	}
+	if _, err := repo.GetStorageLease(ctx, "l1"); err != ErrNotFound {
+		t.Fatalf("expected ErrNotFound after delete, got %v", err)
+	}
+
+	// Accounting CRUD.
+	if err := repo.AddPeerTransferBytes(ctx, "g-m4", alice.UserID(), 1000, 2000, 100); err != nil {
+		t.Fatalf("AddPeerTransferBytes: %v", err)
+	}
+	if err := repo.AddPeerGBHours(ctx, "g-m4", alice.UserID(), 3.5, 110); err != nil {
+		t.Fatalf("AddPeerGBHours: %v", err)
+	}
+	missed, err := repo.IncrementMissedAudits(ctx, "g-m4", alice.UserID(), 120)
+	if err != nil || missed != 1 {
+		t.Fatalf("IncrementMissedAudits=%d err=%v", missed, err)
+	}
+	if err := repo.SetMissedAudits(ctx, "g-m4", alice.UserID(), 2, true, 130); err != nil {
+		t.Fatalf("SetMissedAudits: %v", err)
+	}
+	acct, err := repo.GetPeerAccounting(ctx, "g-m4", alice.UserID())
+	if err != nil {
+		t.Fatalf("GetPeerAccounting: %v", err)
+	}
+	if acct.BytesUploaded != 1000 || acct.BytesDownloaded != 2000 || acct.GBHoursSeeded != 0 || acct.MissedAudits != 2 {
+		t.Fatalf("unexpected accounting row: %+v", acct)
+	}
+}

@@ -259,6 +259,11 @@ func (id *Identity) SignChannelRelease(rel *pbv1.ChannelReleaseEvent) error {
 	return SignChannelRelease(id.userPriv, rel)
 }
 
+// SignStorageAuditResponse signs resp deterministically using the master UserKey.
+func (id *Identity) SignStorageAuditResponse(resp *pbv1.StorageAuditResponse) error {
+	return SignStorageAuditResponse(id.userPriv, resp)
+}
+
 // DeriveDeviceIdentity mints a new device NodeKey and signed DeviceCertificate under the same UserKey.
 // Two devices created from the same UserKey automatically authenticate into Tier 0 (Self-Group).
 func (id *Identity) DeriveDeviceIdentity(deviceName string, now time.Time, ttl time.Duration) (*Identity, error) {

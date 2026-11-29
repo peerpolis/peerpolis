@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/peerpolis/peerpolis/internal/contract"
 	"github.com/peerpolis/peerpolis/internal/control"
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
 	"github.com/peerpolis/peerpolis/internal/data"
@@ -356,5 +357,38 @@ func TestGRPCServerMilestone3SearchAndChannels(t *testing.T) {
 	})
 	if err != nil || len(searchResp.GetHits()) != 1 || searchResp.GetHits()[0].GetFileName() != "miles-davis-session.txt" {
 		t.Fatalf("Search: hits=%+v err=%v", searchResp.GetHits(), err)
+	}
+
+	// Milestone 4 gRPC controls: attach ContractEngine and verify SetGroupPoolCap, GetContractStatus, ListPoolLeases, TriggerPoolAudit.
+	ce, err := contract.NewEngine(h.Raw(), id, repo, nil, nil, contract.EngineConfig{
+		GroupPoolDir: filepath.Join(baseDir, "group_pool"),
+	})
+	if err != nil {
+		t.Fatalf("contract.NewEngine: %v", err)
+	}
+	defer ce.Close()
+	srv.AttachContractEngine(ce)
+
+	capResp, err := client.SetGroupPoolCap(ctx, &pbv1.SetGroupPoolCapRequest{
+		GroupId:           groupID,
+		LocalPoolCapBytes: 50 << 20,
+	})
+	if err != nil || capResp.GetGroup().GetLocalPoolCapBytes() != 50<<20 {
+		t.Fatalf("SetGroupPoolCap: resp=%v err=%v", capResp, err)
+	}
+
+	statusResp, err := client.GetContractStatus(ctx, &pbv1.GetContractStatusRequest{GroupId: groupID})
+	if err != nil || statusResp.GetLocalPoolCapBytes() != 50<<20 || statusResp.GetContract() == nil {
+		t.Fatalf("GetContractStatus: resp=%v err=%v", statusResp, err)
+	}
+
+	leasesResp, err := client.ListPoolLeases(ctx, &pbv1.ListPoolLeasesRequest{GroupId: groupID, LeaseType: -1})
+	if err != nil || leasesResp.GetTotalPoolBytes() != 0 {
+		t.Fatalf("ListPoolLeases: resp=%v err=%v", leasesResp, err)
+	}
+
+	auditResp, err := client.TriggerPoolAudit(ctx, &pbv1.TriggerPoolAuditRequest{GroupId: groupID})
+	if err != nil || auditResp.GetGroupId() != groupID {
+		t.Fatalf("TriggerPoolAudit: resp=%v err=%v", auditResp, err)
 	}
 }

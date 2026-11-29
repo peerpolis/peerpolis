@@ -14,6 +14,7 @@ import (
 
 	"github.com/peerpolis/peerpolis/internal/api"
 	"github.com/peerpolis/peerpolis/internal/config"
+	"github.com/peerpolis/peerpolis/internal/contract"
 	"github.com/peerpolis/peerpolis/internal/control"
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
 	"github.com/peerpolis/peerpolis/internal/data"
@@ -163,9 +164,21 @@ func run(args []string) error {
 		return fmt.Errorf("start auth transport: %w", err)
 	}
 
+	dedupStore, err := data.NewDedupStore(paths.GroupPoolDir)
+	if err != nil {
+		_ = authTransport.Close()
+		return fmt.Errorf("init dedup store: %w", err)
+	}
+	defer func() {
+		if cerr := dedupStore.Close(); cerr != nil {
+			logger.Error("failed closing dedup store", "err", cerr)
+		}
+	}()
+
 	swarmEngine, err := data.NewSwarmEngine(data.SwarmEngineConfig{
 		Identity:             id,
 		ManifestsDir:         paths.ManifestsDir,
+		DedupStore:           dedupStore,
 		Auth:                 authTransport,
 		Groups:               &groupContextAdapter{gm: groupMgr},
 		PublishPEX:           groupMgr.PublishPrivatePEX,
@@ -202,13 +215,33 @@ func run(args []string) error {
 	groupMgr.SetCatalogIndexer(searchIdx)
 
 	channelMgr, err := control.NewChannelManager(groupMgr, repo, control.ChannelManagerConfig{
-		GroupPoolDir: paths.GroupPoolDir,
-		Swarm:        &channelSwarmAdapter{engine: swarmEngine},
-		Logger:       logger,
+		GroupPoolDir:          paths.GroupPoolDir,
+		Swarm:                 &channelSwarmAdapter{engine: swarmEngine},
+		Logger:                logger,
+		DisableDirectAutoSeed: true,
 	})
 	if err != nil {
 		return fmt.Errorf("init channel service: %w", err)
 	}
+
+	contractEngine, err := contract.NewEngine(
+		host.Raw(),
+		id,
+		repo,
+		&contractControlAdapter{gm: groupMgr},
+		&contractSwarmAdapter{engine: swarmEngine},
+		contract.EngineConfig{
+			GroupPoolDir: paths.GroupPoolDir,
+			Logger:       logger,
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("init contract engine: %w", err)
+	}
+	defer contractEngine.Close()
+
+	groupMgr.SetEventHook(contractEngine.HandleGroupEvent)
+	authTransport.SetPeerAdmissionFunc(contractEngine.ValidatePeerDownloadAllowed)
 
 	mountWatcher, err := indexer.NewWatcher(func(ctx context.Context, target indexer.WatchTarget) {
 		mounts, merr := repo.ListShareMounts(ctx, target.GroupID)
@@ -280,6 +313,7 @@ func run(args []string) error {
 	}
 	grpcSrv.AttachDataPlane(repo, swarmEngine, mountWatcher)
 	grpcSrv.AttachSearchAndChannels(searchIdx, channelMgr)
+	grpcSrv.AttachContractEngine(contractEngine)
 	defer grpcSrv.Stop()
 
 	logger.Info("peerpolisd started",
@@ -295,6 +329,9 @@ func run(args []string) error {
 	eg, gctx := errgroup.WithContext(sigCtx)
 	eg.Go(func() error {
 		return groupMgr.Run(gctx)
+	})
+	eg.Go(func() error {
+		return contractEngine.Start(gctx)
 	})
 	eg.Go(func() error {
 		return mountWatcher.Run(gctx)
@@ -345,8 +382,123 @@ func (a *channelSwarmAdapter) IndexAndSeedForChannel(ctx context.Context, req co
 }
 
 func (a *channelSwarmAdapter) EnsureChannelSwarm(ctx context.Context, groupID string, manifest *pbv1.ContentManifest, destDir string) error {
-	_, err := a.engine.EnsureSwarm(ctx, groupID, manifest, destDir)
+	_, err := a.engine.EnsurePoolSwarm(ctx, groupID, manifest, destDir)
 	return err
+}
+
+type contractControlAdapter struct {
+	gm *control.GroupManager
+}
+
+func (a *contractControlAdapter) OnlineGroupUsers(ctx context.Context, groupID string) ([]string, error) {
+	return a.gm.OnlineGroupUsers(ctx, groupID)
+}
+
+func (a *contractControlAdapter) ObservedSeeders(groupID string, infoHashV2 []byte, maxAge time.Duration) []contract.ObservedSeeder {
+	raw := a.gm.ObservedSeeders(groupID, infoHashV2, maxAge)
+	out := make([]contract.ObservedSeeder, 0, len(raw))
+	for _, r := range raw {
+		out = append(out, contract.ObservedSeeder{
+			GroupID:     r.GroupID,
+			InfoHashV2:  r.InfoHashV2,
+			PeerID:      r.PeerID,
+			UserID:      r.UserID,
+			DirectAddrs: r.DirectAddrs,
+			Timestamp:   r.Timestamp,
+		})
+	}
+	return out
+}
+
+func (a *contractControlAdapter) PeerUserID(peerID string) (string, bool) {
+	return a.gm.PeerUserID(peerID)
+}
+
+func (a *contractControlAdapter) UserPeerIDs(userID string) []string {
+	return a.gm.UserPeerIDs(userID)
+}
+
+func (a *contractControlAdapter) PublishEvent(ctx context.Context, groupID string, eventType string, payload []byte) (*pbv1.GroupEvent, error) {
+	return a.gm.PublishEvent(ctx, groupID, eventType, payload)
+}
+
+type contractSwarmAdapter struct {
+	engine *data.SwarmEngine
+}
+
+type poolSwarmHandleAdapter struct {
+	handle data.SwarmHandle
+}
+
+func (h *poolSwarmHandleAdapter) WaitComplete(ctx context.Context) error {
+	return h.handle.WaitComplete(ctx)
+}
+
+func (h *poolSwarmHandleAdapter) Stats() contract.SwarmHealthSnapshot {
+	return toContractHealth(h.handle.Stats())
+}
+
+func (a *contractSwarmAdapter) EnsurePoolSwarm(ctx context.Context, groupID string, manifest *pbv1.ContentManifest, destDir string) (contract.PoolSwarmHandle, error) {
+	h, err := a.engine.EnsurePoolSwarm(ctx, groupID, manifest, destDir)
+	if err != nil {
+		return nil, err
+	}
+	return &poolSwarmHandleAdapter{handle: h}, nil
+}
+
+func (a *contractSwarmAdapter) AddGroupPeer(ctx context.Context, groupID string, infoHashV2 []byte, libp2pPeerID string, directAddrs []string, isSeeder bool) error {
+	return a.engine.AddGroupPeer(ctx, groupID, infoHashV2, data.PeerEndpoint{
+		Libp2pPeerID: libp2pPeerID,
+		DirectAddrs:  directAddrs,
+		IsSeeder:     isSeeder,
+	})
+}
+
+func (a *contractSwarmAdapter) DropSwarm(ctx context.Context, groupID string, infoHashV2 []byte, deleteData bool) error {
+	return a.engine.DropSwarm(ctx, groupID, infoHashV2, deleteData)
+}
+
+func (a *contractSwarmAdapter) SwarmHealth(ctx context.Context, groupID string, infoHashV2 []byte) (contract.SwarmHealthSnapshot, error) {
+	st, err := a.engine.SwarmHealth(ctx, groupID, infoHashV2)
+	if err != nil {
+		return contract.SwarmHealthSnapshot{}, err
+	}
+	return toContractHealth(st), nil
+}
+
+func (a *contractSwarmAdapter) DedupBlobPath(piecesRoot []byte) (string, bool) {
+	ds := a.engine.DedupStore()
+	if ds == nil {
+		return "", false
+	}
+	p, err := ds.BlobPath(piecesRoot)
+	if err != nil {
+		return "", false
+	}
+	return p, true
+}
+
+func (a *contractSwarmAdapter) ReadDedupBlock(piecesRoot []byte, blockIndex uint32) ([]byte, error) {
+	ds := a.engine.DedupStore()
+	if ds == nil {
+		return nil, os.ErrNotExist
+	}
+	return ds.ReadBlockFromDisk(piecesRoot, blockIndex)
+}
+
+func toContractHealth(st data.SwarmStats) contract.SwarmHealthSnapshot {
+	return contract.SwarmHealthSnapshot{
+		GroupID:          st.GroupID,
+		InfoHashV2Hex:    st.InfoHashV2Hex,
+		TotalBytes:       st.TotalBytes,
+		CompletedBytes:   st.CompletedBytes,
+		BytesUploaded:    st.BytesUploaded,
+		BytesDownloaded:  st.BytesDownloaded,
+		ActivePeers:      st.ActivePeers,
+		ConnectedSeeders: st.ConnectedSeeders,
+		IsSeeding:        st.IsSeeding,
+		Complete:         st.Complete,
+	}
 }
 
 func loadOrCreateIdentity(paths config.Paths, deviceName string, passphrase []byte, logger *slog.Logger) (*ppcrypto.Identity, error) {

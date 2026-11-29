@@ -34,6 +34,12 @@ service DaemonService {
   rpc PublishChannelRelease(PublishChannelReleaseRequest) returns (PublishChannelReleaseResponse);
   rpc ListChannelReleases(ListChannelReleasesRequest) returns (ListChannelReleasesResponse);
   rpc SetChannelSubscription(SetChannelSubscriptionRequest) returns (SetChannelSubscriptionResponse);
+
+  // Milestone 4: Collective Storage Pool, Proactive Seeding & Contract Engine
+  rpc SetGroupPoolCap(SetGroupPoolCapRequest) returns (SetGroupPoolCapResponse);
+  rpc GetContractStatus(GetContractStatusRequest) returns (GetContractStatusResponse);
+  rpc ListPoolLeases(ListPoolLeasesRequest) returns (ListPoolLeasesResponse);
+  rpc TriggerPoolAudit(TriggerPoolAuditRequest) returns (TriggerPoolAuditResponse);
 }
 
 message PingRequest {}
@@ -319,4 +325,80 @@ message SetChannelSubscriptionRequest {
 
 message SetChannelSubscriptionResponse {
   ChannelInfo channel = 1;
+}
+
+// Milestone 4: Collective Storage Pool & Contract Engine messages
+
+message SetGroupPoolCapRequest {
+  string group_id = 1;
+  uint64 local_pool_cap_bytes = 2;
+}
+
+message SetGroupPoolCapResponse {
+  GroupSummary group = 1;
+  uint64 reclaimed_bytes = 2;
+}
+
+message PeerAccountingInfo {
+  string group_id = 1;
+  string user_id = 2;
+  uint64 bytes_uploaded = 3;
+  uint64 bytes_downloaded = 4;
+  double gb_hours_seeded = 5;
+  uint32 missed_audits = 6;
+  bool credit_revoked = 7;
+  double effective_ratio = 8;
+  bool download_allowed = 9;
+  int64 updated_at = 10;
+}
+
+message GetContractStatusRequest {
+  string group_id = 1;
+}
+
+message GetContractStatusResponse {
+  string group_id = 1;
+  GroupContract contract = 2;
+  uint64 local_pool_cap_bytes = 3;
+  uint64 pool_used_bytes = 4;
+  uint32 lease_count = 5;
+  repeated PeerAccountingInfo peer_accounting = 6;
+}
+
+message StorageLeaseInfo {
+  string lease_id = 1;
+  string group_id = 2;
+  string info_hash_v2_hex = 3;
+  string pieces_root_hex = 4;
+  uint32 lease_type = 5;
+  uint64 size_bytes = 6;
+  string local_disk_path = 7;
+  int64 created_at = 8;
+  int64 expires_at = 9;
+  int64 last_served_at = 10;
+  string channel_id = 11;
+  uint64 serve_count = 12;
+}
+
+message ListPoolLeasesRequest {
+  string group_id = 1;
+  int32 lease_type = 2; // -1 for all types
+}
+
+message ListPoolLeasesResponse {
+  repeated StorageLeaseInfo leases = 1;
+  uint64 total_pool_bytes = 2;
+}
+
+message TriggerPoolAuditRequest {
+  string group_id = 1;
+}
+
+message TriggerPoolAuditResponse {
+  string group_id = 1;
+  uint32 challenges_sent = 2;
+  uint32 challenges_passed = 3;
+  uint32 challenges_failed = 4;
+  uint32 credits_revoked = 5;
+  uint32 leases_flagged = 6;
 }

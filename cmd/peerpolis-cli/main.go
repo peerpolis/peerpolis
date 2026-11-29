@@ -120,6 +120,12 @@ func run(args []string, out io.Writer) error {
 	case "channel":
 		return runChannelCommand(ctx, client, rest[1:], asJSON, out)
 
+	case "contract":
+		return runContractCommand(ctx, client, rest[1:], asJSON, out)
+
+	case "pool":
+		return runPoolCommand(ctx, client, rest[1:], asJSON, out)
+
 	default:
 		printUsage(out)
 		return fmt.Errorf("unknown command %q", rest[0])
@@ -128,7 +134,7 @@ func run(args []string, out io.Writer) error {
 
 func runGroupCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: peerpolis-cli group <create|invite|join|list|events|publish> [flags]")
+		return errors.New("usage: peerpolis-cli group <create|invite|join|list|events|publish|set-pool-cap> [flags]")
 	}
 
 	switch args[0] {
@@ -312,6 +318,35 @@ func runGroupCommand(ctx context.Context, client pbv1.DaemonServiceClient, args 
 		ev := resp.GetEvent()
 		_, err = fmt.Fprintf(out, "published event %s type=%s parents=%d\n",
 			ev.GetEventId(), ev.GetEventType(), len(ev.GetParentEventIds()))
+		return err
+
+	case "set-pool-cap":
+		fs := flag.NewFlagSet("group set-pool-cap", flag.ContinueOnError)
+		var (
+			groupID  string
+			capBytes uint64
+		)
+		fs.StringVar(&groupID, "group", "", "Group ID")
+		fs.Uint64Var(&capBytes, "bytes", 0, "Local donated storage pool cap in bytes")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if groupID == "" {
+			return errors.New("--group is required")
+		}
+		resp, err := client.SetGroupPoolCap(ctx, &pbv1.SetGroupPoolCapRequest{
+			GroupId:           groupID,
+			LocalPoolCapBytes: capBytes,
+		})
+		if err != nil {
+			return fmt.Errorf("group set-pool-cap: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		g := resp.GetGroup()
+		_, err = fmt.Fprintf(out, "group %s local_pool_cap_bytes=%d reclaimed_bytes=%d\n",
+			g.GetGroupId(), g.GetLocalPoolCapBytes(), resp.GetReclaimedBytes())
 		return err
 
 	default:
@@ -783,6 +818,165 @@ func runChannelCommand(ctx context.Context, client pbv1.DaemonServiceClient, arg
 	}
 }
 
+func runContractCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	if len(args) == 0 || args[0] != "status" {
+		return errors.New("usage: peerpolis-cli contract status --group <group_id>")
+	}
+	fs := flag.NewFlagSet("contract status", flag.ContinueOnError)
+	var groupID string
+	fs.StringVar(&groupID, "group", "", "Group ID")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if groupID == "" && fs.NArg() > 0 {
+		groupID = fs.Arg(0)
+	}
+	if groupID == "" {
+		return errors.New("--group is required")
+	}
+
+	resp, err := client.GetContractStatus(ctx, &pbv1.GetContractStatusRequest{GroupId: groupID})
+	if err != nil {
+		return fmt.Errorf("contract status: %w", err)
+	}
+	if asJSON {
+		return writeJSON(out, resp)
+	}
+
+	c := resp.GetContract()
+	if c != nil {
+		if _, err := fmt.Fprintf(out, "group=%s contract=%s v%d ratio=%s proactive_push=%t target=%d redundancy=%d audits=%t pool_used=%d/%d leases=%d\n",
+			resp.GetGroupId(), c.GetContractId(), c.GetVersion(), c.GetRatioPolicy().String(),
+			c.GetAllowProactivePush(), c.GetProactiveSeedTarget(), c.GetTargetRedundancyFactor(),
+			c.GetEnableStorageAudits(), resp.GetPoolUsedBytes(), resp.GetLocalPoolCapBytes(), resp.GetLeaseCount()); err != nil {
+			return err
+		}
+	} else {
+		if _, err := fmt.Fprintf(out, "group=%s contract=none pool_used=%d/%d leases=%d\n",
+			resp.GetGroupId(), resp.GetPoolUsedBytes(), resp.GetLocalPoolCapBytes(), resp.GetLeaseCount()); err != nil {
+			return err
+		}
+	}
+	for _, p := range resp.GetPeerAccounting() {
+		ratioStr := "inf"
+		if p.GetEffectiveRatio() >= 0 {
+			ratioStr = fmt.Sprintf("%.3f", p.GetEffectiveRatio())
+		}
+		if _, err := fmt.Fprintf(out, "peer\t%s\tup=%d\tdown=%d\tgb_hours=%.4f\tmissed_audits=%d\trevoked=%t\tratio=%s\tallowed=%t\n",
+			p.GetUserId(), p.GetBytesUploaded(), p.GetBytesDownloaded(), p.GetGbHoursSeeded(),
+			p.GetMissedAudits(), p.GetCreditRevoked(), ratioStr, p.GetDownloadAllowed()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func runPoolCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("usage: peerpolis-cli pool <list|audit> [flags]")
+	}
+	switch args[0] {
+	case "list":
+		fs := flag.NewFlagSet("pool list", flag.ContinueOnError)
+		var (
+			groupID string
+			typeStr string
+		)
+		fs.StringVar(&groupID, "group", "", "Optional group ID filter")
+		fs.StringVar(&typeStr, "type", "all", "Lease type filter: all, user_pin, proactive, heal, channel, self")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		leaseType, err := parseLeaseType(typeStr)
+		if err != nil {
+			return err
+		}
+		resp, err := client.ListPoolLeases(ctx, &pbv1.ListPoolLeasesRequest{
+			GroupId:   groupID,
+			LeaseType: leaseType,
+		})
+		if err != nil {
+			return fmt.Errorf("pool list: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		for _, l := range resp.GetLeases() {
+			if _, err := fmt.Fprintf(out, "%s\tgroup=%s\ttype=%s\tbytes=%d\tserves=%d\tinfo_hash_v2=%s\tpieces_root=%s\tpath=%s\n",
+				l.GetLeaseId(), l.GetGroupId(), formatLeaseType(l.GetLeaseType()), l.GetSizeBytes(),
+				l.GetServeCount(), l.GetInfoHashV2Hex(), l.GetPiecesRootHex(), l.GetLocalDiskPath()); err != nil {
+				return err
+			}
+		}
+		_, err = fmt.Fprintf(out, "total_leases=%d total_pool_bytes=%d\n", len(resp.GetLeases()), resp.GetTotalPoolBytes())
+		return err
+
+	case "audit":
+		fs := flag.NewFlagSet("pool audit", flag.ContinueOnError)
+		var groupID string
+		fs.StringVar(&groupID, "group", "", "Group ID")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if groupID == "" && fs.NArg() > 0 {
+			groupID = fs.Arg(0)
+		}
+		if groupID == "" {
+			return errors.New("--group is required")
+		}
+		resp, err := client.TriggerPoolAudit(ctx, &pbv1.TriggerPoolAuditRequest{GroupId: groupID})
+		if err != nil {
+			return fmt.Errorf("pool audit: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, err = fmt.Fprintf(out, "group=%s sent=%d passed=%d failed=%d credits_revoked=%d leases_flagged=%d\n",
+			resp.GetGroupId(), resp.GetChallengesSent(), resp.GetChallengesPassed(),
+			resp.GetChallengesFailed(), resp.GetCreditsRevoked(), resp.GetLeasesFlagged())
+		return err
+
+	default:
+		return fmt.Errorf("unknown pool subcommand %q", args[0])
+	}
+}
+
+func parseLeaseType(s string) (int32, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "all":
+		return -1, nil
+	case "user_pin", "pin", "0":
+		return 0, nil
+	case "proactive", "proactive_pool", "1":
+		return 1, nil
+	case "heal", "redundancy_heal", "2":
+		return 2, nil
+	case "channel", "channel_auto_seed", "3":
+		return 3, nil
+	case "self", "self_backup", "4":
+		return 4, nil
+	default:
+		return -1, fmt.Errorf("invalid lease type %q", s)
+	}
+}
+
+func formatLeaseType(t uint32) string {
+	switch t {
+	case 0:
+		return "USER_PIN"
+	case 1:
+		return "PROACTIVE_POOL"
+	case 2:
+		return "REDUNDANCY_HEAL"
+	case 3:
+		return "CHANNEL_AUTO_SEED"
+	case 4:
+		return "SELF_BACKUP"
+	default:
+		return fmt.Sprintf("UNKNOWN(%d)", t)
+	}
+}
+
 func formatTagsInline(tags map[string]string) string {
 	if len(tags) == 0 {
 		return "{}"
@@ -817,6 +1011,7 @@ Commands:
   group list
   group events --group <group_id> [--heads-only] [--limit N]
   group publish --group <group_id> --type <event_type> [--payload <text>]
+  group set-pool-cap --group <group_id> --bytes <bytes>
   share add --group <group_id> --path <path> [--visibility isolated|hybrid|public] [--hybrid] [--trackers <csv>]
   share list [--group <group_id>]
   download --group <group_id> --info-hash <hex> --dest <dir> [--wait]
@@ -826,5 +1021,8 @@ Commands:
   channel list [--group <group_id>]
   channel publish --channel <channel_id> --path <path> [--notes <text>] [--proactive-seed] [--visibility isolated|hybrid|public]
   channel subscribe --channel <channel_id> [--unsubscribe] [--auto-seed]
-  channel releases --channel <channel_id> [--limit N]`)
+  channel releases --channel <channel_id> [--limit N]
+  contract status --group <group_id>
+  pool list [--group <group_id>] [--type all|user_pin|proactive|heal|channel|self]
+  pool audit --group <group_id>`)
 }

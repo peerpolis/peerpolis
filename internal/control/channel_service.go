@@ -46,21 +46,23 @@ type ChannelService interface {
 
 // ChannelManagerConfig configures ChannelManager wiring and storage paths.
 type ChannelManagerConfig struct {
-	GroupPoolDir string
-	Swarm        ChannelSwarmBridge
-	Clock        func() time.Time
-	Logger       *slog.Logger
+	GroupPoolDir          string
+	Swarm                 ChannelSwarmBridge
+	Clock                 func() time.Time
+	Logger                *slog.Logger
+	DisableDirectAutoSeed bool
 }
 
 // ChannelManager implements ChannelService and manages multi-author Push Channels bound to one
 // or more groups, including M3 subscription auto-seeding on incoming CHANNEL_RELEASE events.
 type ChannelManager struct {
-	groups  *GroupManager
-	repo    *storage.Repository
-	swarm   ChannelSwarmBridge
-	poolDir string
-	clock   func() time.Time
-	logger  *slog.Logger
+	groups                *GroupManager
+	repo                  *storage.Repository
+	swarm                 ChannelSwarmBridge
+	poolDir               string
+	clock                 func() time.Time
+	logger                *slog.Logger
+	disableDirectAutoSeed bool
 }
 
 var _ ChannelService = (*ChannelManager)(nil)
@@ -83,14 +85,17 @@ func NewChannelManager(gm *GroupManager, repo *storage.Repository, cfg ChannelMa
 	}
 
 	cm := &ChannelManager{
-		groups:  gm,
-		repo:    repo,
-		swarm:   cfg.Swarm,
-		poolDir: cfg.GroupPoolDir,
-		clock:   clock,
-		logger:  logger,
+		groups:                gm,
+		repo:                  repo,
+		swarm:                 cfg.Swarm,
+		poolDir:               cfg.GroupPoolDir,
+		clock:                 clock,
+		logger:                logger,
+		disableDirectAutoSeed: cfg.DisableDirectAutoSeed,
 	}
-	gm.SetChannelReleaseHook(cm.HandleIncomingRelease)
+	if !cfg.DisableDirectAutoSeed {
+		gm.SetChannelReleaseHook(cm.HandleIncomingRelease)
+	}
 	return cm, nil
 }
 
@@ -268,7 +273,7 @@ func (cm *ChannelManager) SetSubscription(ctx context.Context, channelID string,
 	if err := cm.repo.SetChannelSubscription(ctx, channelID, subscribed, autoSeed); err != nil {
 		return fmt.Errorf("set channel subscription %s: %w", channelID, err)
 	}
-	if subscribed && autoSeed && cm.swarm != nil {
+	if !cm.disableDirectAutoSeed && subscribed && autoSeed && cm.swarm != nil {
 		releases, err := cm.repo.ListChannelReleases(ctx, channelID, 0)
 		if err != nil {
 			cm.logger.Warn("channel auto-seed catch-up: list releases failed", "channel_id", channelID, "err", err)
@@ -350,6 +355,7 @@ func (cm *ChannelManager) HandleIncomingRelease(ctx context.Context, groupID str
 			CreatedAt:     nowUnix,
 			ExpiresAt:     expiresAt,
 			LastServedAt:  nowUnix,
+			ChannelID:     rel.ChannelId,
 		})
 		return
 	}
@@ -370,6 +376,7 @@ func (cm *ChannelManager) HandleIncomingRelease(ctx context.Context, groupID str
 			CreatedAt:     nowUnix,
 			ExpiresAt:     expiresAt,
 			LastServedAt:  nowUnix,
+			ChannelID:     rel.ChannelId,
 		}); lerr != nil {
 			cm.logger.Warn("channel auto-seed record lease failed",
 				"group_id", groupID,
