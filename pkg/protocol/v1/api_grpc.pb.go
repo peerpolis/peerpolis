@@ -41,6 +41,18 @@ const (
 	DaemonService_GetContractStatus_FullMethodName      = "/peerpolis.v1.DaemonService/GetContractStatus"
 	DaemonService_ListPoolLeases_FullMethodName         = "/peerpolis.v1.DaemonService/ListPoolLeases"
 	DaemonService_TriggerPoolAudit_FullMethodName       = "/peerpolis.v1.DaemonService/TriggerPoolAudit"
+	DaemonService_GetNodeStatus_FullMethodName          = "/peerpolis.v1.DaemonService/GetNodeStatus"
+	DaemonService_GetGroup_FullMethodName               = "/peerpolis.v1.DaemonService/GetGroup"
+	DaemonService_ListGroupMembers_FullMethodName       = "/peerpolis.v1.DaemonService/ListGroupMembers"
+	DaemonService_RotateGroupKey_FullMethodName         = "/peerpolis.v1.DaemonService/RotateGroupKey"
+	DaemonService_UpdateGroupPoolCap_FullMethodName     = "/peerpolis.v1.DaemonService/UpdateGroupPoolCap"
+	DaemonService_AddShareMount_FullMethodName          = "/peerpolis.v1.DaemonService/AddShareMount"
+	DaemonService_ListShareMounts_FullMethodName        = "/peerpolis.v1.DaemonService/ListShareMounts"
+	DaemonService_RemoveShareMount_FullMethodName       = "/peerpolis.v1.DaemonService/RemoveShareMount"
+	DaemonService_ListStorageLeases_FullMethodName      = "/peerpolis.v1.DaemonService/ListStorageLeases"
+	DaemonService_GetSwarmHealth_FullMethodName         = "/peerpolis.v1.DaemonService/GetSwarmHealth"
+	DaemonService_GetPeerAccounting_FullMethodName      = "/peerpolis.v1.DaemonService/GetPeerAccounting"
+	DaemonService_WatchEvents_FullMethodName            = "/peerpolis.v1.DaemonService/WatchEvents"
 )
 
 // DaemonServiceClient is the client API for DaemonService service.
@@ -77,6 +89,19 @@ type DaemonServiceClient interface {
 	GetContractStatus(ctx context.Context, in *GetContractStatusRequest, opts ...grpc.CallOption) (*GetContractStatusResponse, error)
 	ListPoolLeases(ctx context.Context, in *ListPoolLeasesRequest, opts ...grpc.CallOption) (*ListPoolLeasesResponse, error)
 	TriggerPoolAudit(ctx context.Context, in *TriggerPoolAuditRequest, opts ...grpc.CallOption) (*TriggerPoolAuditResponse, error)
+	// Milestone 5: Local gRPC API Consolidation & Live UI Event Streaming
+	GetNodeStatus(ctx context.Context, in *GetNodeStatusRequest, opts ...grpc.CallOption) (*GetNodeStatusResponse, error)
+	GetGroup(ctx context.Context, in *GetGroupRequest, opts ...grpc.CallOption) (*GetGroupResponse, error)
+	ListGroupMembers(ctx context.Context, in *ListGroupMembersRequest, opts ...grpc.CallOption) (*ListGroupMembersResponse, error)
+	RotateGroupKey(ctx context.Context, in *RotateGroupKeyRequest, opts ...grpc.CallOption) (*RotateGroupKeyResponse, error)
+	UpdateGroupPoolCap(ctx context.Context, in *SetGroupPoolCapRequest, opts ...grpc.CallOption) (*SetGroupPoolCapResponse, error)
+	AddShareMount(ctx context.Context, in *AddShareRequest, opts ...grpc.CallOption) (*AddShareResponse, error)
+	ListShareMounts(ctx context.Context, in *ListSharesRequest, opts ...grpc.CallOption) (*ListSharesResponse, error)
+	RemoveShareMount(ctx context.Context, in *RemoveShareMountRequest, opts ...grpc.CallOption) (*RemoveShareMountResponse, error)
+	ListStorageLeases(ctx context.Context, in *ListPoolLeasesRequest, opts ...grpc.CallOption) (*ListPoolLeasesResponse, error)
+	GetSwarmHealth(ctx context.Context, in *GetSwarmStatusRequest, opts ...grpc.CallOption) (*GetSwarmStatusResponse, error)
+	GetPeerAccounting(ctx context.Context, in *GetPeerAccountingRequest, opts ...grpc.CallOption) (*GetPeerAccountingResponse, error)
+	WatchEvents(ctx context.Context, in *WatchEventsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchEvent], error)
 }
 
 type daemonServiceClient struct {
@@ -307,6 +332,135 @@ func (c *daemonServiceClient) TriggerPoolAudit(ctx context.Context, in *TriggerP
 	return out, nil
 }
 
+func (c *daemonServiceClient) GetNodeStatus(ctx context.Context, in *GetNodeStatusRequest, opts ...grpc.CallOption) (*GetNodeStatusResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetNodeStatusResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetNodeStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetGroup(ctx context.Context, in *GetGroupRequest, opts ...grpc.CallOption) (*GetGroupResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetGroupResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetGroup_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ListGroupMembers(ctx context.Context, in *ListGroupMembersRequest, opts ...grpc.CallOption) (*ListGroupMembersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListGroupMembersResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ListGroupMembers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) RotateGroupKey(ctx context.Context, in *RotateGroupKeyRequest, opts ...grpc.CallOption) (*RotateGroupKeyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RotateGroupKeyResponse)
+	err := c.cc.Invoke(ctx, DaemonService_RotateGroupKey_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) UpdateGroupPoolCap(ctx context.Context, in *SetGroupPoolCapRequest, opts ...grpc.CallOption) (*SetGroupPoolCapResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetGroupPoolCapResponse)
+	err := c.cc.Invoke(ctx, DaemonService_UpdateGroupPoolCap_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) AddShareMount(ctx context.Context, in *AddShareRequest, opts ...grpc.CallOption) (*AddShareResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AddShareResponse)
+	err := c.cc.Invoke(ctx, DaemonService_AddShareMount_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ListShareMounts(ctx context.Context, in *ListSharesRequest, opts ...grpc.CallOption) (*ListSharesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSharesResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ListShareMounts_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) RemoveShareMount(ctx context.Context, in *RemoveShareMountRequest, opts ...grpc.CallOption) (*RemoveShareMountResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveShareMountResponse)
+	err := c.cc.Invoke(ctx, DaemonService_RemoveShareMount_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ListStorageLeases(ctx context.Context, in *ListPoolLeasesRequest, opts ...grpc.CallOption) (*ListPoolLeasesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListPoolLeasesResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ListStorageLeases_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetSwarmHealth(ctx context.Context, in *GetSwarmStatusRequest, opts ...grpc.CallOption) (*GetSwarmStatusResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetSwarmStatusResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetSwarmHealth_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetPeerAccounting(ctx context.Context, in *GetPeerAccountingRequest, opts ...grpc.CallOption) (*GetPeerAccountingResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPeerAccountingResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetPeerAccounting_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) WatchEvents(ctx context.Context, in *WatchEventsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchEvent], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &DaemonService_ServiceDesc.Streams[0], DaemonService_WatchEvents_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchEventsRequest, WatchEvent]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaemonService_WatchEventsClient = grpc.ServerStreamingClient[WatchEvent]
+
 // DaemonServiceServer is the server API for DaemonService service.
 // All implementations must embed UnimplementedDaemonServiceServer
 // for forward compatibility.
@@ -341,6 +495,19 @@ type DaemonServiceServer interface {
 	GetContractStatus(context.Context, *GetContractStatusRequest) (*GetContractStatusResponse, error)
 	ListPoolLeases(context.Context, *ListPoolLeasesRequest) (*ListPoolLeasesResponse, error)
 	TriggerPoolAudit(context.Context, *TriggerPoolAuditRequest) (*TriggerPoolAuditResponse, error)
+	// Milestone 5: Local gRPC API Consolidation & Live UI Event Streaming
+	GetNodeStatus(context.Context, *GetNodeStatusRequest) (*GetNodeStatusResponse, error)
+	GetGroup(context.Context, *GetGroupRequest) (*GetGroupResponse, error)
+	ListGroupMembers(context.Context, *ListGroupMembersRequest) (*ListGroupMembersResponse, error)
+	RotateGroupKey(context.Context, *RotateGroupKeyRequest) (*RotateGroupKeyResponse, error)
+	UpdateGroupPoolCap(context.Context, *SetGroupPoolCapRequest) (*SetGroupPoolCapResponse, error)
+	AddShareMount(context.Context, *AddShareRequest) (*AddShareResponse, error)
+	ListShareMounts(context.Context, *ListSharesRequest) (*ListSharesResponse, error)
+	RemoveShareMount(context.Context, *RemoveShareMountRequest) (*RemoveShareMountResponse, error)
+	ListStorageLeases(context.Context, *ListPoolLeasesRequest) (*ListPoolLeasesResponse, error)
+	GetSwarmHealth(context.Context, *GetSwarmStatusRequest) (*GetSwarmStatusResponse, error)
+	GetPeerAccounting(context.Context, *GetPeerAccountingRequest) (*GetPeerAccountingResponse, error)
+	WatchEvents(*WatchEventsRequest, grpc.ServerStreamingServer[WatchEvent]) error
 	mustEmbedUnimplementedDaemonServiceServer()
 }
 
@@ -416,6 +583,42 @@ func (UnimplementedDaemonServiceServer) ListPoolLeases(context.Context, *ListPoo
 }
 func (UnimplementedDaemonServiceServer) TriggerPoolAudit(context.Context, *TriggerPoolAuditRequest) (*TriggerPoolAuditResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method TriggerPoolAudit not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetNodeStatus(context.Context, *GetNodeStatusRequest) (*GetNodeStatusResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetNodeStatus not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetGroup(context.Context, *GetGroupRequest) (*GetGroupResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetGroup not implemented")
+}
+func (UnimplementedDaemonServiceServer) ListGroupMembers(context.Context, *ListGroupMembersRequest) (*ListGroupMembersResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListGroupMembers not implemented")
+}
+func (UnimplementedDaemonServiceServer) RotateGroupKey(context.Context, *RotateGroupKeyRequest) (*RotateGroupKeyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RotateGroupKey not implemented")
+}
+func (UnimplementedDaemonServiceServer) UpdateGroupPoolCap(context.Context, *SetGroupPoolCapRequest) (*SetGroupPoolCapResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateGroupPoolCap not implemented")
+}
+func (UnimplementedDaemonServiceServer) AddShareMount(context.Context, *AddShareRequest) (*AddShareResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AddShareMount not implemented")
+}
+func (UnimplementedDaemonServiceServer) ListShareMounts(context.Context, *ListSharesRequest) (*ListSharesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListShareMounts not implemented")
+}
+func (UnimplementedDaemonServiceServer) RemoveShareMount(context.Context, *RemoveShareMountRequest) (*RemoveShareMountResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveShareMount not implemented")
+}
+func (UnimplementedDaemonServiceServer) ListStorageLeases(context.Context, *ListPoolLeasesRequest) (*ListPoolLeasesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListStorageLeases not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetSwarmHealth(context.Context, *GetSwarmStatusRequest) (*GetSwarmStatusResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSwarmHealth not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetPeerAccounting(context.Context, *GetPeerAccountingRequest) (*GetPeerAccountingResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPeerAccounting not implemented")
+}
+func (UnimplementedDaemonServiceServer) WatchEvents(*WatchEventsRequest, grpc.ServerStreamingServer[WatchEvent]) error {
+	return status.Error(codes.Unimplemented, "method WatchEvents not implemented")
 }
 func (UnimplementedDaemonServiceServer) mustEmbedUnimplementedDaemonServiceServer() {}
 func (UnimplementedDaemonServiceServer) testEmbeddedByValue()                       {}
@@ -834,6 +1037,215 @@ func _DaemonService_TriggerPoolAudit_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_GetNodeStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetNodeStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetNodeStatus(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetNodeStatus_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetNodeStatus(ctx, req.(*GetNodeStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetGroup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetGroupRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetGroup(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetGroup_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetGroup(ctx, req.(*GetGroupRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ListGroupMembers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListGroupMembersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ListGroupMembers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ListGroupMembers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ListGroupMembers(ctx, req.(*ListGroupMembersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_RotateGroupKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RotateGroupKeyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).RotateGroupKey(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_RotateGroupKey_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).RotateGroupKey(ctx, req.(*RotateGroupKeyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_UpdateGroupPoolCap_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetGroupPoolCapRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).UpdateGroupPoolCap(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_UpdateGroupPoolCap_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).UpdateGroupPoolCap(ctx, req.(*SetGroupPoolCapRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_AddShareMount_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AddShareRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).AddShareMount(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_AddShareMount_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).AddShareMount(ctx, req.(*AddShareRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ListShareMounts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSharesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ListShareMounts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ListShareMounts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ListShareMounts(ctx, req.(*ListSharesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_RemoveShareMount_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveShareMountRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).RemoveShareMount(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_RemoveShareMount_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).RemoveShareMount(ctx, req.(*RemoveShareMountRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ListStorageLeases_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListPoolLeasesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ListStorageLeases(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ListStorageLeases_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ListStorageLeases(ctx, req.(*ListPoolLeasesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetSwarmHealth_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSwarmStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetSwarmHealth(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetSwarmHealth_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetSwarmHealth(ctx, req.(*GetSwarmStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetPeerAccounting_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPeerAccountingRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetPeerAccounting(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetPeerAccounting_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetPeerAccounting(ctx, req.(*GetPeerAccountingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_WatchEvents_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchEventsRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(DaemonServiceServer).WatchEvents(m, &grpc.GenericServerStream[WatchEventsRequest, WatchEvent]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaemonService_WatchEventsServer = grpc.ServerStreamingServer[WatchEvent]
+
 // DaemonService_ServiceDesc is the grpc.ServiceDesc for DaemonService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -929,7 +1341,57 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "TriggerPoolAudit",
 			Handler:    _DaemonService_TriggerPoolAudit_Handler,
 		},
+		{
+			MethodName: "GetNodeStatus",
+			Handler:    _DaemonService_GetNodeStatus_Handler,
+		},
+		{
+			MethodName: "GetGroup",
+			Handler:    _DaemonService_GetGroup_Handler,
+		},
+		{
+			MethodName: "ListGroupMembers",
+			Handler:    _DaemonService_ListGroupMembers_Handler,
+		},
+		{
+			MethodName: "RotateGroupKey",
+			Handler:    _DaemonService_RotateGroupKey_Handler,
+		},
+		{
+			MethodName: "UpdateGroupPoolCap",
+			Handler:    _DaemonService_UpdateGroupPoolCap_Handler,
+		},
+		{
+			MethodName: "AddShareMount",
+			Handler:    _DaemonService_AddShareMount_Handler,
+		},
+		{
+			MethodName: "ListShareMounts",
+			Handler:    _DaemonService_ListShareMounts_Handler,
+		},
+		{
+			MethodName: "RemoveShareMount",
+			Handler:    _DaemonService_RemoveShareMount_Handler,
+		},
+		{
+			MethodName: "ListStorageLeases",
+			Handler:    _DaemonService_ListStorageLeases_Handler,
+		},
+		{
+			MethodName: "GetSwarmHealth",
+			Handler:    _DaemonService_GetSwarmHealth_Handler,
+		},
+		{
+			MethodName: "GetPeerAccounting",
+			Handler:    _DaemonService_GetPeerAccounting_Handler,
+		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "WatchEvents",
+			Handler:       _DaemonService_WatchEvents_Handler,
+			ServerStreams: true,
+		},
+	},
 	Metadata: "peerpolis/v1/api.proto",
 }

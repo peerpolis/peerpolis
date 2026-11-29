@@ -160,6 +160,47 @@ func (s *DedupStore) RefCount(piecesRoot []byte) int {
 	return len(s.refs[rootHex])
 }
 
+// CompleteFilePath returns the on-disk path for piecesRoot if all 16 KiB blocks are verified
+// complete in DedupStore (or registered as a read-only ShareMount) and the file on disk matches expectedSize.
+func (s *DedupStore) CompleteFilePath(piecesRoot []byte, expectedSize int64) (string, bool) {
+	if len(piecesRoot) != sha256.Size || expectedSize <= 0 {
+		return "", false
+	}
+	rootHex := hex.EncodeToString(piecesRoot)
+
+	s.mu.RLock()
+	if ro, ok := s.roMounts[rootHex]; ok {
+		s.mu.RUnlock()
+		if st, err := os.Stat(ro.path); err == nil && st.Size() == expectedSize {
+			return ro.path, true
+		}
+		return "", false
+	}
+	blob, ok := s.blobs[rootHex]
+	s.mu.RUnlock()
+	if !ok {
+		return "", false
+	}
+
+	blob.mu.RLock()
+	defer blob.mu.RUnlock()
+
+	wantBlocks := int((expectedSize + DedupBlockSize - 1) / DedupBlockSize)
+	if len(blob.completedBlocks) < wantBlocks {
+		return "", false
+	}
+	for i := 0; i < wantBlocks; i++ {
+		if !blob.completedBlocks[i] {
+			return "", false
+		}
+	}
+	st, err := os.Stat(blob.blobPath)
+	if err != nil || st.Size() != expectedSize {
+		return "", false
+	}
+	return blob.blobPath, true
+}
+
 // ReleaseRef decrements the reference for (holderKey, piecesRoot) and deletes the .dedup .blob file
 // on disk ONLY when no other group leases reference piecesRoot, no open torrent handles remain,
 // and the backing file is not a user-owned ShareMount.

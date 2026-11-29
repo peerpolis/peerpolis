@@ -84,14 +84,17 @@ type SwarmHandle interface {
 
 // SwarmEngineConfig configures the physically separated dual anacrolix/torrent clients.
 type SwarmEngineConfig struct {
-	Identity     *ppcrypto.Identity
-	ManifestsDir string
-	FallbackDir  string
-	DedupStore   *DedupStore
-	Auth         *AuthTransport
-	Groups       GroupContextProvider
-	PublishPEX   PrivatePEXPublisher
-	Logger       *slog.Logger
+	Identity       *ppcrypto.Identity
+	ManifestsDir   string
+	FallbackDir    string
+	StreamCacheDir string
+	DedupStore     *DedupStore
+	Auth           *AuthTransport
+	Groups         GroupContextProvider
+	StreamCatalog  StreamCatalogProvider
+	PublishPEX     PrivatePEXPublisher
+	Clock          func() time.Time
+	Logger         *slog.Logger
 
 	// PublicClient network knobs (NoUpload is ALWAYS false and intentionally not configurable).
 	PublicListenAddr     string // e.g. ":0" or "127.0.0.1:0" in hermetic tests
@@ -103,18 +106,22 @@ type SwarmEngineConfig struct {
 }
 
 type activeSwarm struct {
-	groupID        string
-	infoHashV2     infohash_v2.T
-	infoHashV1     metainfo.Hash
-	hasV1          bool
-	visibility     pbv1.SwarmVisibility
-	clientPlane    string
-	isSeeder       bool
-	isMount        bool
-	dedupHolderKey string
-	poolDestDir    string
-	torrent        *torrent.Torrent
-	storage        interface{ Close() error }
+	groupID          string
+	infoHashV2       infohash_v2.T
+	infoHashV1       metainfo.Hash
+	hasV1            bool
+	visibility       pbv1.SwarmVisibility
+	clientPlane      string
+	isSeeder         bool
+	isMount          bool
+	isStreamCache    bool
+	dedupHolderKey   string
+	poolDestDir      string
+	streamCacheDir   string
+	streamReaders    int
+	lastStreamAccess time.Time
+	torrent          *torrent.Torrent
+	storage          interface{ Close() error }
 }
 
 // SwarmEngine implements the Milestone 2 Dual-Client BitTorrent v2 Data Plane:
@@ -124,12 +131,15 @@ type activeSwarm struct {
 //     SWARM_VISIBILITY_PUBLIC_OPEN (standard reciprocal BitTorrent with NoUpload=false
 //     permanently enforced + PrivatePEX group peer injection).
 type SwarmEngine struct {
-	identity     *ppcrypto.Identity
-	manifestsDir string
-	dedupStore   *DedupStore
-	auth         *AuthTransport
-	groups       GroupContextProvider
-	logger       *slog.Logger
+	identity       *ppcrypto.Identity
+	manifestsDir   string
+	streamCacheDir string
+	dedupStore     *DedupStore
+	auth           *AuthTransport
+	groups         GroupContextProvider
+	streamCatalog  StreamCatalogProvider
+	clock          func() time.Time
+	logger         *slog.Logger
 
 	privateClient *torrent.Client
 	publicClient  *torrent.Client
@@ -170,6 +180,17 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 	}
 	if err := os.MkdirAll(fallbackDir, 0o750); err != nil {
 		return nil, fmt.Errorf("new swarm engine: create fallback dir: %w", err)
+	}
+	streamCacheDir := cfg.StreamCacheDir
+	if streamCacheDir == "" {
+		streamCacheDir = filepath.Join(filepath.Dir(cfg.ManifestsDir), "stream_cache")
+	}
+	if err := os.MkdirAll(streamCacheDir, 0o750); err != nil {
+		return nil, fmt.Errorf("new swarm engine: create stream_cache dir: %w", err)
+	}
+	clock := cfg.Clock
+	if clock == nil {
+		clock = time.Now
 	}
 
 	// 1. privateClient: STRICT ISOLATION (SWARM_VISIBILITY_ISOLATED ONLY).
@@ -234,18 +255,44 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 	}
 
 	return &SwarmEngine{
-		identity:      cfg.Identity,
-		manifestsDir:  cfg.ManifestsDir,
-		dedupStore:    cfg.DedupStore,
-		auth:          cfg.Auth,
-		groups:        cfg.Groups,
-		logger:        logger,
-		privateClient: privateClient,
-		publicClient:  publicClient,
-		publishPEX:    cfg.PublishPEX,
-		swarms:        make(map[string]*activeSwarm),
-		pendingPeers:  make(map[string][]PeerEndpoint),
+		identity:       cfg.Identity,
+		manifestsDir:   cfg.ManifestsDir,
+		streamCacheDir: streamCacheDir,
+		dedupStore:     cfg.DedupStore,
+		auth:           cfg.Auth,
+		groups:         cfg.Groups,
+		streamCatalog:  cfg.StreamCatalog,
+		clock:          clock,
+		logger:         logger,
+		privateClient:  privateClient,
+		publicClient:   publicClient,
+		publishPEX:     cfg.PublishPEX,
+		swarms:         make(map[string]*activeSwarm),
+		pendingPeers:   make(map[string][]PeerEndpoint),
 	}, nil
+}
+
+// SetStreamCatalog wires or updates the StreamCatalogProvider used by OpenStream.
+func (e *SwarmEngine) SetStreamCatalog(provider StreamCatalogProvider) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.streamCatalog = provider
+}
+
+// ListActiveSwarms returns a telemetry snapshot for every currently active swarm.
+func (e *SwarmEngine) ListActiveSwarms() []SwarmStats {
+	e.mu.RLock()
+	active := make([]*activeSwarm, 0, len(e.swarms))
+	for _, as := range e.swarms {
+		active = append(active, as)
+	}
+	e.mu.RUnlock()
+
+	out := make([]SwarmStats, 0, len(active))
+	for _, as := range active {
+		out = append(out, as.stats())
+	}
+	return out
 }
 
 // DedupStore returns the privateClient cross-swarm deduplication store, if configured.

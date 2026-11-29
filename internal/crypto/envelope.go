@@ -2,11 +2,14 @@ package crypto
 
 import (
 	"crypto/ecdh"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math/big"
 
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"golang.org/x/crypto/chacha20poly1305"
@@ -234,4 +237,66 @@ func OpenKeyRotationEnvelope(recipientPriv *ecdh.PrivateKey, env *KeyRotationEnv
 		return nil, fmt.Errorf("open key rotation: unexpected decrypted secret length %d", len(secret))
 	}
 	return secret, nil
+}
+
+// ed25519FieldPrime is p = 2^255 - 19.
+var ed25519FieldPrime = func() *big.Int {
+	p := new(big.Int).Lsh(big.NewInt(1), 255)
+	return p.Sub(p, big.NewInt(19))
+}()
+
+// Ed25519PublicToX25519 converts an Ed25519 public key into its birationally equivalent
+// Montgomery X25519 public key (u = (1 + y) / (1 - y) mod p) in pure Go.
+func Ed25519PublicToX25519(edPub ed25519.PublicKey) (*ecdh.PublicKey, error) {
+	if len(edPub) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("ed25519 to x25519 pub: invalid key length %d", len(edPub))
+	}
+	// Ed25519 encoding stores y in little-endian with sign bit in the top bit of byte 31.
+	var yLE [32]byte
+	copy(yLE[:], edPub)
+	yLE[31] &= 0x7F
+
+	// Reverse to big-endian for math/big.
+	var yBE [32]byte
+	for i := 0; i < 32; i++ {
+		yBE[i] = yLE[31-i]
+	}
+	y := new(big.Int).SetBytes(yBE[:])
+	if y.Cmp(ed25519FieldPrime) >= 0 {
+		return nil, errors.New("ed25519 to x25519 pub: y coordinate out of field range")
+	}
+
+	one := big.NewInt(1)
+	num := new(big.Int).Add(one, y)
+	num.Mod(num, ed25519FieldPrime)
+
+	den := new(big.Int).Sub(one, y)
+	den.Mod(den, ed25519FieldPrime)
+	denInv := new(big.Int).ModInverse(den, ed25519FieldPrime)
+	if denInv == nil {
+		return nil, errors.New("ed25519 to x25519 pub: singular point y=1")
+	}
+
+	u := new(big.Int).Mul(num, denInv)
+	u.Mod(u, ed25519FieldPrime)
+
+	uBE := make([]byte, 32)
+	u.FillBytes(uBE)
+	uLE := make([]byte, 32)
+	for i := 0; i < 32; i++ {
+		uLE[i] = uBE[31-i]
+	}
+	return ecdh.X25519().NewPublicKey(uLE)
+}
+
+// Ed25519PrivateToX25519 derives the matching X25519 private key from an Ed25519 private key seed.
+func Ed25519PrivateToX25519(edPriv ed25519.PrivateKey) (*ecdh.PrivateKey, error) {
+	if len(edPriv) != ed25519.PrivateKeySize {
+		return nil, fmt.Errorf("ed25519 to x25519 priv: invalid key length %d", len(edPriv))
+	}
+	h := sha512.Sum512(edPriv.Seed())
+	var scalar [32]byte
+	copy(scalar[:], h[:32])
+	defer zeroBytes(scalar[:])
+	return ecdh.X25519().NewPrivateKey(scalar[:])
 }

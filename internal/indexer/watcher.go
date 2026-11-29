@@ -119,6 +119,30 @@ func (w *Watcher) AddMount(target WatchTarget) error {
 	return w.addDirRecursive(absPath, target.ExcludeSubpaths)
 }
 
+// RemoveMount unregisters a previously watched ShareMount target and stops any pending debounce timer.
+func (w *Watcher) RemoveMount(groupID, localPath string) {
+	if groupID == "" || localPath == "" {
+		return
+	}
+	absPath, err := filepath.Abs(localPath)
+	if err != nil {
+		absPath = localPath
+	}
+	absPath = filepath.Clean(absPath)
+	if resolved, rerr := filepath.EvalSymlinks(absPath); rerr == nil {
+		absPath = filepath.Clean(resolved)
+	}
+	key := groupID + "|" + absPath
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.targets, key)
+	if timer, ok := w.timers[key]; ok {
+		timer.Stop()
+		delete(w.timers, key)
+	}
+}
+
 func (w *Watcher) addDirRecursive(root string, excludes []string) error {
 	return filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {

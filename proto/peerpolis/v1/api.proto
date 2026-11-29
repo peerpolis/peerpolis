@@ -40,6 +40,20 @@ service DaemonService {
   rpc GetContractStatus(GetContractStatusRequest) returns (GetContractStatusResponse);
   rpc ListPoolLeases(ListPoolLeasesRequest) returns (ListPoolLeasesResponse);
   rpc TriggerPoolAudit(TriggerPoolAuditRequest) returns (TriggerPoolAuditResponse);
+
+  // Milestone 5: Local gRPC API Consolidation & Live UI Event Streaming
+  rpc GetNodeStatus(GetNodeStatusRequest) returns (GetNodeStatusResponse);
+  rpc GetGroup(GetGroupRequest) returns (GetGroupResponse);
+  rpc ListGroupMembers(ListGroupMembersRequest) returns (ListGroupMembersResponse);
+  rpc RotateGroupKey(RotateGroupKeyRequest) returns (RotateGroupKeyResponse);
+  rpc UpdateGroupPoolCap(SetGroupPoolCapRequest) returns (SetGroupPoolCapResponse);
+  rpc AddShareMount(AddShareRequest) returns (AddShareResponse);
+  rpc ListShareMounts(ListSharesRequest) returns (ListSharesResponse);
+  rpc RemoveShareMount(RemoveShareMountRequest) returns (RemoveShareMountResponse);
+  rpc ListStorageLeases(ListPoolLeasesRequest) returns (ListPoolLeasesResponse);
+  rpc GetSwarmHealth(GetSwarmStatusRequest) returns (GetSwarmStatusResponse);
+  rpc GetPeerAccounting(GetPeerAccountingRequest) returns (GetPeerAccountingResponse);
+  rpc WatchEvents(WatchEventsRequest) returns (stream WatchEvent);
 }
 
 message PingRequest {}
@@ -185,6 +199,8 @@ message SwarmStatus {
   uint32 connected_seeders = 9;
   bool is_seeding = 10;
   bool complete = 11;
+  uint64 bytes_uploaded = 12;
+  uint64 bytes_downloaded = 13;
 }
 
 message AddShareRequest {
@@ -258,6 +274,7 @@ message SearchHit {
   map<string, string> tags = 13;
   int64 created_at = 14;
   double rank = 15;
+  string stream_url = 16; // Local HTTP Range streaming URL (e.g. http://127.0.0.1:17420/stream/{group_id}/{pieces_root_hex})
 }
 
 message SearchResponse {
@@ -401,4 +418,106 @@ message TriggerPoolAuditResponse {
   uint32 challenges_failed = 4;
   uint32 credits_revoked = 5;
   uint32 leases_flagged = 6;
+}
+
+// Milestone 5: Consolidated Local gRPC API & Live Event Stream messages
+
+message GetNodeStatusRequest {}
+
+message GetNodeStatusResponse {
+  string version = 1;
+  int64 uptime_seconds = 2;
+  string user_id = 3;
+  string node_peer_id = 4;
+  string device_name = 5;
+  repeated string listen_addrs = 6;
+  string grpc_addr = 7;
+  string http_stream_base_url = 8;
+  string private_bt_addr = 9;
+  string public_bt_addr = 10;
+  uint32 group_count = 11;
+  uint32 active_private_swarms = 12;
+  uint32 active_public_swarms = 13;
+}
+
+message GetGroupRequest {
+  string group_id = 1;
+}
+
+message GetGroupResponse {
+  GroupSummary group = 1;
+  GroupContract contract = 2;
+}
+
+message GroupMemberInfo {
+  string user_id = 1;
+  bytes user_pub_key = 2;
+  string display_name = 3;
+  GroupRole role = 4;
+  bool contract_accepted = 5;
+  int64 joined_at = 6;
+  bool online = 7;
+}
+
+message ListGroupMembersRequest {
+  string group_id = 1;
+}
+
+message ListGroupMembersResponse {
+  repeated GroupMemberInfo members = 1;
+}
+
+message RotateGroupKeyRequest {
+  string group_id = 1;
+  string revoked_user_id = 2; // Optional member UserID to expel on rotation
+}
+
+message RotateGroupKeyResponse {
+  string group_id = 1;
+  uint64 new_key_epoch = 2;
+  uint32 recipients_sealed = 3;
+}
+
+message RemoveShareMountRequest {
+  string group_id = 1;
+  string mount_id = 2;    // Either mount_id or local_path must be set
+  string local_path = 3;
+  bool revoke_manifest = 4;
+}
+
+message RemoveShareMountResponse {
+  ShareMountInfo removed_mount = 1;
+  bool manifest_revoked = 2;
+}
+
+message GetPeerAccountingRequest {
+  string group_id = 1;
+  string user_id = 2; // Optional: filter to a single user_id
+}
+
+message GetPeerAccountingResponse {
+  repeated PeerAccountingInfo records = 1;
+}
+
+enum WatchEventKind {
+  WATCH_EVENT_KIND_UNSPECIFIED = 0;
+  WATCH_EVENT_KIND_GROUP_EVENT = 1;
+  WATCH_EVENT_KIND_CHANNEL_RELEASE = 2;
+  WATCH_EVENT_KIND_SWARM_PROGRESS = 3;
+}
+
+message WatchEventsRequest {
+  repeated string group_ids = 1;      // Empty = watch all joined groups
+  bool include_swarm_progress = 2;    // Emit periodic/state-change swarm telemetry
+  uint32 swarm_poll_interval_ms = 3;  // Optional polling cadence when include_swarm_progress=true (default 1000ms)
+}
+
+message WatchEvent {
+  WatchEventKind kind = 1;
+  string group_id = 2;
+  int64 timestamp = 3;
+  GroupEventRecord group_event = 4;
+  ChannelReleaseInfo channel_release = 5;
+  SwarmStatus swarm_status = 6;
+  repeated string stream_urls = 7; // Ready-to-use local stream URLs for new releases/manifests
 }

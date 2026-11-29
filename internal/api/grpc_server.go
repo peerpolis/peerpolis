@@ -23,26 +23,29 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
-const daemonVersion = "0.4.0-m4"
+const daemonVersion = "0.5.0-m5"
 
-// GRPCServer exposes the local DaemonService Control API over local TCP or Unix socket.
+// GRPCServer exposes the local DaemonService Control API over Unix Domain Socket or loopback TCP.
 type GRPCServer struct {
 	pbv1.UnimplementedDaemonServiceServer
 
-	host      *control.Host
-	groups    *control.GroupManager
-	repo      *storage.Repository
-	swarm     *data.SwarmEngine
-	watcher   *indexer.Watcher
-	searchIdx search.SearchIndex
-	channels  *control.ChannelManager
-	contracts *contract.Engine
-	startedAt time.Time
-	server    *grpc.Server
-	listener  net.Listener
-	unixPath  string
+	host              *control.Host
+	groups            *control.GroupManager
+	repo              *storage.Repository
+	swarm             *data.SwarmEngine
+	watcher           *indexer.Watcher
+	searchIdx         search.SearchIndex
+	channels          *control.ChannelManager
+	contracts         *contract.Engine
+	httpStreamBaseURL string
+	privateBTAddr     string
+	startedAt         time.Time
+	server            *grpc.Server
+	listener          net.Listener
+	unixPath          string
 }
 
 // AttachDataPlane wires the Milestone 2 storage repository, SwarmEngine, and mount Watcher
@@ -64,8 +67,19 @@ func (s *GRPCServer) AttachContractEngine(eng *contract.Engine) {
 	s.contracts = eng
 }
 
-// NewGRPCServer binds a local gRPC listener (127.0.0.1:<port> or unix:///path/to/sock)
-// and registers the Milestone 1 DaemonService handlers.
+// SetHTTPStreamBaseURL configures the local HTTP streaming base URL (e.g. http://127.0.0.1:17420)
+// returned in GetNodeStatus, Search hits, and WatchEvents notifications.
+func (s *GRPCServer) SetHTTPStreamBaseURL(baseURL string) {
+	s.httpStreamBaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+}
+
+// SetPrivateBTAddr records the local direct private BitTorrent listener address for GetNodeStatus.
+func (s *GRPCServer) SetPrivateBTAddr(addr string) {
+	s.privateBTAddr = strings.TrimSpace(addr)
+}
+
+// NewGRPCServer binds a local gRPC listener (unix:///path/to/sock with 0600 permissions & stale-socket
+// recovery, or loopback TCP 127.0.0.1:<port>) and registers all DaemonService handlers.
 func NewGRPCServer(addr string, host *control.Host, groups *control.GroupManager) (*GRPCServer, error) {
 	if host == nil || groups == nil {
 		return nil, errors.New("new grpc server: host and group manager are required")
@@ -81,10 +95,31 @@ func NewGRPCServer(addr string, host *control.Host, groups *control.GroupManager
 	)
 	if strings.HasPrefix(addr, "unix://") {
 		unixPath = strings.TrimPrefix(addr, "unix://")
-		_ = os.Remove(unixPath)
+		if unixPath == "" {
+			return nil, errors.New("new grpc server: empty unix socket path")
+		}
+		if mkErr := os.MkdirAll(filepath.Dir(unixPath), 0o700); mkErr != nil {
+			return nil, fmt.Errorf("create unix socket parent dir %q: %w", filepath.Dir(unixPath), mkErr)
+		}
+		if _, statErr := os.Stat(unixPath); statErr == nil {
+			// Probe whether an existing peerpolisd process is actively serving this socket.
+			probeConn, dialErr := net.DialTimeout("unix", unixPath, 200*time.Millisecond)
+			if dialErr == nil {
+				_ = probeConn.Close()
+				return nil, fmt.Errorf("unix socket %q is already active", unixPath)
+			}
+			// Stale socket left over from an ungraceful exit: clean it up safely.
+			if rmErr := os.Remove(unixPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				return nil, fmt.Errorf("remove stale unix socket %q: %w", unixPath, rmErr)
+			}
+		}
 		lis, err = net.Listen("unix", unixPath)
 		if err == nil {
-			_ = os.Chmod(unixPath, 0o600)
+			if chmodErr := os.Chmod(unixPath, 0o600); chmodErr != nil {
+				_ = lis.Close()
+				_ = os.Remove(unixPath)
+				return nil, fmt.Errorf("chmod unix socket %q: %w", unixPath, chmodErr)
+			}
 		}
 	} else {
 		lis, err = net.Listen("tcp", addr)
@@ -108,6 +143,14 @@ func NewGRPCServer(addr string, host *control.Host, groups *control.GroupManager
 // Addr returns the bound listener address (useful with ephemeral port 127.0.0.1:0).
 func (s *GRPCServer) Addr() string {
 	return s.listener.Addr().String()
+}
+
+// ListenURI returns the canonical client dial URI (unix:///path or host:port).
+func (s *GRPCServer) ListenURI() string {
+	if s.unixPath != "" {
+		return "unix://" + s.unixPath
+	}
+	return s.Addr()
 }
 
 // Serve serves gRPC requests until ctx is canceled, then performs a graceful stop.
@@ -461,6 +504,7 @@ func (s *GRPCServer) Search(ctx context.Context, req *pbv1.SearchRequest) (*pbv1
 
 	out := make([]*pbv1.SearchHit, 0, len(hits))
 	for _, h := range hits {
+		piecesRootHex := hex.EncodeToString(h.PiecesRoot)
 		out = append(out, &pbv1.SearchHit{
 			GroupId:         h.GroupID,
 			GroupName:       h.GroupName,
@@ -469,7 +513,7 @@ func (s *GRPCServer) Search(ctx context.Context, req *pbv1.SearchRequest) (*pbv1
 			InfoHashV2Hex:   hex.EncodeToString(h.InfoHashV2),
 			InfoHashV1Hex:   hex.EncodeToString(h.InfoHashV1),
 			SwarmVisibility: h.SwarmVisibility,
-			PiecesRootHex:   hex.EncodeToString(h.PiecesRoot),
+			PiecesRootHex:   piecesRootHex,
 			RelativePath:    h.RelativePath,
 			FileName:        h.FileName,
 			SizeBytes:       h.SizeBytes,
@@ -477,6 +521,7 @@ func (s *GRPCServer) Search(ctx context.Context, req *pbv1.SearchRequest) (*pbv1
 			Tags:            h.Tags,
 			CreatedAt:       h.CreatedAt,
 			Rank:            h.Rank,
+			StreamUrl:       BuildStreamURL(s.httpStreamBaseURL, h.GroupID, piecesRootHex),
 		})
 	}
 	return &pbv1.SearchResponse{Hits: out}, nil
@@ -723,6 +768,331 @@ func (s *GRPCServer) TriggerPoolAudit(ctx context.Context, req *pbv1.TriggerPool
 	}, nil
 }
 
+// Milestone 5: Consolidated Local gRPC API & Live Event Streaming handlers
+
+func (s *GRPCServer) GetNodeStatus(ctx context.Context, _ *pbv1.GetNodeStatusRequest) (*pbv1.GetNodeStatusResponse, error) {
+	id := s.host.Identity()
+	groups, err := s.groups.ListGroups(ctx)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get node status: list groups: %v", err)
+	}
+
+	var (
+		pubBTAddr      string
+		privSwarmCount uint32
+		pubSwarmCount  uint32
+	)
+	if s.swarm != nil {
+		pubBTAddr = s.swarm.PublicListenAddr()
+		privSwarmCount = uint32(s.swarm.PrivateTorrentCount())
+		pubSwarmCount = uint32(s.swarm.PublicTorrentCount())
+	}
+
+	return &pbv1.GetNodeStatusResponse{
+		Version:             daemonVersion,
+		UptimeSeconds:       int64(time.Since(s.startedAt).Seconds()),
+		UserId:              id.UserID(),
+		NodePeerId:          s.host.PeerID().String(),
+		DeviceName:          id.DeviceCertificate().GetDeviceName(),
+		ListenAddrs:         s.host.FullAddrs(),
+		GrpcAddr:            s.ListenURI(),
+		HttpStreamBaseUrl:   s.httpStreamBaseURL,
+		PrivateBtAddr:       s.privateBTAddr,
+		PublicBtAddr:        pubBTAddr,
+		GroupCount:          uint32(len(groups)),
+		ActivePrivateSwarms: privSwarmCount,
+		ActivePublicSwarms:  pubSwarmCount,
+	}, nil
+}
+
+func (s *GRPCServer) GetGroup(ctx context.Context, req *pbv1.GetGroupRequest) (*pbv1.GetGroupResponse, error) {
+	if req.GetGroupId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "group_id is required")
+	}
+	summary, activeContract, err := s.groups.GetGroup(ctx, req.GetGroupId())
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, status.Errorf(codes.NotFound, "group %s not found", req.GetGroupId())
+		}
+		return nil, status.Errorf(codes.Internal, "get group: %v", err)
+	}
+	return &pbv1.GetGroupResponse{
+		Group:    summary,
+		Contract: activeContract,
+	}, nil
+}
+
+func (s *GRPCServer) ListGroupMembers(ctx context.Context, req *pbv1.ListGroupMembersRequest) (*pbv1.ListGroupMembersResponse, error) {
+	if req.GetGroupId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "group_id is required")
+	}
+	members, err := s.groups.ListGroupMembers(ctx, req.GetGroupId())
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, status.Errorf(codes.NotFound, "group %s not found", req.GetGroupId())
+		}
+		return nil, status.Errorf(codes.Internal, "list group members: %v", err)
+	}
+	out := make([]*pbv1.GroupMemberInfo, 0, len(members))
+	for _, m := range members {
+		out = append(out, &pbv1.GroupMemberInfo{
+			UserId:           m.UserID,
+			UserPubKey:       m.UserPubKey,
+			DisplayName:      m.DisplayName,
+			Role:             m.Role,
+			ContractAccepted: m.ContractAccepted,
+			JoinedAt:         m.JoinedAt,
+			Online:           m.Online,
+		})
+	}
+	return &pbv1.ListGroupMembersResponse{Members: out}, nil
+}
+
+func (s *GRPCServer) RotateGroupKey(ctx context.Context, req *pbv1.RotateGroupKeyRequest) (*pbv1.RotateGroupKeyResponse, error) {
+	if req.GetGroupId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "group_id is required")
+	}
+	newEpoch, sealed, err := s.groups.RotateGroupKey(ctx, req.GetGroupId(), req.GetRevokedUserId())
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, status.Errorf(codes.NotFound, "group %s not found", req.GetGroupId())
+		}
+		return nil, status.Errorf(codes.InvalidArgument, "rotate group key: %v", err)
+	}
+	return &pbv1.RotateGroupKeyResponse{
+		GroupId:          req.GetGroupId(),
+		NewKeyEpoch:      newEpoch,
+		RecipientsSealed: uint32(sealed),
+	}, nil
+}
+
+func (s *GRPCServer) UpdateGroupPoolCap(ctx context.Context, req *pbv1.SetGroupPoolCapRequest) (*pbv1.SetGroupPoolCapResponse, error) {
+	return s.SetGroupPoolCap(ctx, req)
+}
+
+func (s *GRPCServer) AddShareMount(ctx context.Context, req *pbv1.AddShareRequest) (*pbv1.AddShareResponse, error) {
+	return s.AddShare(ctx, req)
+}
+
+func (s *GRPCServer) ListShareMounts(ctx context.Context, req *pbv1.ListSharesRequest) (*pbv1.ListSharesResponse, error) {
+	return s.ListShares(ctx, req)
+}
+
+func (s *GRPCServer) RemoveShareMount(ctx context.Context, req *pbv1.RemoveShareMountRequest) (*pbv1.RemoveShareMountResponse, error) {
+	if s.repo == nil {
+		return nil, status.Error(codes.FailedPrecondition, "storage repository is not initialized")
+	}
+	if req.GetGroupId() == "" || (req.GetMountId() == "" && req.GetLocalPath() == "") {
+		return nil, status.Error(codes.InvalidArgument, "group_id and either mount_id or local_path are required")
+	}
+
+	localPath := req.GetLocalPath()
+	if localPath != "" {
+		if norm, err := normalizeLocalMountPath(localPath); err == nil {
+			localPath = norm
+		}
+	}
+
+	removed, err := s.repo.DeleteShareMount(ctx, req.GetGroupId(), req.GetMountId(), localPath)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, status.Errorf(codes.NotFound, "share mount not found in group %s", req.GetGroupId())
+		}
+		return nil, status.Errorf(codes.Internal, "remove share mount: %v", err)
+	}
+
+	if s.watcher != nil {
+		s.watcher.RemoveMount(removed.GroupID, removed.LocalPath)
+	}
+	// Drop active seeding swarm cleanly (NEVER delete user-owned ShareMount files on disk!).
+	if s.swarm != nil && len(removed.InfoHashV2) == sha256.Size {
+		_ = s.swarm.DropSwarm(ctx, removed.GroupID, removed.InfoHashV2, false)
+	}
+
+	revoked := false
+	if req.GetRevokeManifest() && len(removed.InfoHashV2) == sha256.Size {
+		if m, merr := s.repo.GetManifestByInfoHash(ctx, removed.GroupID, removed.InfoHashV2); merr == nil && m != nil {
+			if _, rerr := s.groups.RevokeManifest(ctx, removed.GroupID, m.ManifestId); rerr == nil {
+				revoked = true
+			}
+		}
+	}
+
+	return &pbv1.RemoveShareMountResponse{
+		RemovedMount:    shareMountToProto(*removed),
+		ManifestRevoked: revoked,
+	}, nil
+}
+
+func (s *GRPCServer) ListStorageLeases(ctx context.Context, req *pbv1.ListPoolLeasesRequest) (*pbv1.ListPoolLeasesResponse, error) {
+	return s.ListPoolLeases(ctx, req)
+}
+
+func (s *GRPCServer) GetSwarmHealth(ctx context.Context, req *pbv1.GetSwarmStatusRequest) (*pbv1.GetSwarmStatusResponse, error) {
+	return s.GetSwarmStatus(ctx, req)
+}
+
+func (s *GRPCServer) GetPeerAccounting(ctx context.Context, req *pbv1.GetPeerAccountingRequest) (*pbv1.GetPeerAccountingResponse, error) {
+	if s.contracts == nil {
+		return nil, status.Error(codes.FailedPrecondition, "contract engine is not initialized")
+	}
+	if req.GetGroupId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "group_id is required")
+	}
+	snap, err := s.contracts.GetContractStatus(ctx, req.GetGroupId())
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, status.Errorf(codes.NotFound, "group %s not found", req.GetGroupId())
+		}
+		return nil, status.Errorf(codes.Internal, "get peer accounting: %v", err)
+	}
+
+	filterUser := strings.TrimSpace(req.GetUserId())
+	out := make([]*pbv1.PeerAccountingInfo, 0, len(snap.Standings))
+	for _, st := range snap.Standings {
+		if filterUser != "" && st.UserID != filterUser {
+			continue
+		}
+		ratio := st.EffectiveRatio
+		if math.IsInf(ratio, 0) || math.IsNaN(ratio) {
+			ratio = -1
+		}
+		out = append(out, &pbv1.PeerAccountingInfo{
+			GroupId:         st.GroupID,
+			UserId:          st.UserID,
+			BytesUploaded:   st.BytesUploaded,
+			BytesDownloaded: st.BytesDownloaded,
+			GbHoursSeeded:   st.GBHoursSeeded,
+			MissedAudits:    st.MissedAudits,
+			CreditRevoked:   st.CreditRevoked,
+			EffectiveRatio:  ratio,
+			DownloadAllowed: st.DownloadAllowed,
+			UpdatedAt:       st.UpdatedAt,
+		})
+	}
+	return &pbv1.GetPeerAccountingResponse{Records: out}, nil
+}
+
+func (s *GRPCServer) WatchEvents(req *pbv1.WatchEventsRequest, stream pbv1.DaemonService_WatchEventsServer) error {
+	ctx := stream.Context()
+	groupFilter := make(map[string]struct{}, len(req.GetGroupIds()))
+	for _, gid := range req.GetGroupIds() {
+		if trimmed := strings.TrimSpace(gid); trimmed != "" {
+			groupFilter[trimmed] = struct{}{}
+		}
+	}
+
+	evCh, err := s.groups.SubscribeAllEvents(ctx, req.GetGroupIds())
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return status.Errorf(codes.NotFound, "watch events: %v", err)
+		}
+		return status.Errorf(codes.InvalidArgument, "watch events: %v", err)
+	}
+
+	var (
+		swarmTickCh <-chan time.Time
+		swarmTicker *time.Ticker
+		lastSwarms  = make(map[string]string)
+	)
+	if req.GetIncludeSwarmProgress() && s.swarm != nil {
+		interval := time.Duration(req.GetSwarmPollIntervalMs()) * time.Millisecond
+		if interval <= 0 {
+			interval = time.Second
+		}
+		if interval < 50*time.Millisecond {
+			interval = 50 * time.Millisecond
+		}
+		swarmTicker = time.NewTicker(interval)
+		defer swarmTicker.Stop()
+		swarmTickCh = swarmTicker.C
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+
+		case ev, ok := <-evCh:
+			if !ok {
+				return nil
+			}
+			we := s.buildWatchEventFromGroupEvent(ev)
+			if err := stream.Send(we); err != nil {
+				return err
+			}
+
+		case <-swarmTickCh:
+			for _, st := range s.swarm.ListActiveSwarms() {
+				if len(groupFilter) > 0 {
+					if _, ok := groupFilter[st.GroupID]; !ok {
+						continue
+					}
+				}
+				key := st.GroupID + "|" + st.InfoHashV2Hex
+				sig := fmt.Sprintf("%d/%d/%d/%d/%t/%t", st.CompletedBytes, st.TotalBytes, st.ActivePeers, st.ConnectedSeeders, st.IsSeeding, st.Complete)
+				if lastSwarms[key] == sig {
+					continue
+				}
+				lastSwarms[key] = sig
+				if err := stream.Send(&pbv1.WatchEvent{
+					Kind:        pbv1.WatchEventKind_WATCH_EVENT_KIND_SWARM_PROGRESS,
+					GroupId:     st.GroupID,
+					Timestamp:   time.Now().UTC().Unix(),
+					SwarmStatus: swarmStatsToProto(st),
+				}); err != nil {
+					return err
+				}
+			}
+		}
+	}
+}
+
+func (s *GRPCServer) buildWatchEventFromGroupEvent(ev *pbv1.GroupEvent) *pbv1.WatchEvent {
+	we := &pbv1.WatchEvent{
+		Kind:      pbv1.WatchEventKind_WATCH_EVENT_KIND_GROUP_EVENT,
+		GroupId:   ev.GetGroupId(),
+		Timestamp: ev.GetTimestamp(),
+		GroupEvent: &pbv1.GroupEventRecord{
+			Event:  ev,
+			IsHead: true,
+		},
+	}
+
+	switch ev.GetEventType() {
+	case "MANIFEST_PUBLISH":
+		var m pbv1.ContentManifest
+		if err := proto.Unmarshal(ev.GetPayload(), &m); err == nil {
+			we.StreamUrls = s.manifestStreamURLs(ev.GetGroupId(), &m)
+		}
+	case "CHANNEL_RELEASE":
+		var rel pbv1.ChannelReleaseEvent
+		if err := proto.Unmarshal(ev.GetPayload(), &rel); err == nil {
+			we.Kind = pbv1.WatchEventKind_WATCH_EVENT_KIND_CHANNEL_RELEASE
+			we.ChannelRelease = &pbv1.ChannelReleaseInfo{
+				Release: &rel,
+				GroupId: ev.GetGroupId(),
+			}
+			we.StreamUrls = s.manifestStreamURLs(ev.GetGroupId(), rel.GetManifest())
+		}
+	}
+	return we
+}
+
+func (s *GRPCServer) manifestStreamURLs(groupID string, m *pbv1.ContentManifest) []string {
+	if s.httpStreamBaseURL == "" || m == nil {
+		return nil
+	}
+	var urls []string
+	for _, f := range m.GetFiles() {
+		if len(f.GetPiecesRoot()) != sha256.Size {
+			continue
+		}
+		urls = append(urls, BuildStreamURL(s.httpStreamBaseURL, groupID, hex.EncodeToString(f.GetPiecesRoot())))
+	}
+	return urls
+}
+
 func channelRecordToProto(rec storage.ChannelRecord) *pbv1.ChannelInfo {
 	return &pbv1.ChannelInfo{
 		Channel:        rec.Channel,
@@ -771,6 +1141,8 @@ func swarmStatsToProto(st data.SwarmStats) *pbv1.SwarmStatus {
 		ClientPlane:      st.ClientPlane,
 		TotalBytes:       uint64(max(st.TotalBytes, 0)),
 		CompletedBytes:   uint64(max(st.CompletedBytes, 0)),
+		BytesUploaded:    uint64(max(st.BytesUploaded, 0)),
+		BytesDownloaded:  uint64(max(st.BytesDownloaded, 0)),
 		ActivePeers:      uint32(max(st.ActivePeers, 0)),
 		ConnectedSeeders: uint32(max(st.ConnectedSeeders, 0)),
 		IsSeeding:        st.IsSeeding,

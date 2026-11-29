@@ -1,0 +1,381 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/peerpolis/peerpolis/internal/config"
+	"github.com/peerpolis/peerpolis/internal/control"
+	"github.com/peerpolis/peerpolis/internal/data"
+	"github.com/peerpolis/peerpolis/internal/storage"
+)
+
+const (
+	defaultHTTPShutdownTimeout = 5 * time.Second
+)
+
+// StreamOpener abstracts SwarmEngine.OpenStream for HTTP streaming and isolated unit testing.
+type StreamOpener interface {
+	OpenStream(ctx context.Context, groupID string, piecesRoot []byte) (io.ReadSeekCloser, data.FileMeta, error)
+}
+
+// HTTPStreamConfig configures the local HTTP/1.1 Range media streaming proxy.
+type HTTPStreamConfig struct {
+	ListenAddr         string
+	AllowNonLoopback   bool
+	AllowedCORSOrigins []string
+	ShutdownTimeout    time.Duration
+	Logger             *slog.Logger
+}
+
+// HTTPStreamServer exposes GET/HEAD /stream/{group_id}/{pieces_root_hex} strictly over loopback
+// with RFC 9110 Range seeking backed by SwarmEngine.OpenStream and http.ServeContent.
+type HTTPStreamServer struct {
+	opener          StreamOpener
+	server          *http.Server
+	listener        net.Listener
+	allowedOrigins  map[string]struct{}
+	shutdownTimeout time.Duration
+	logger          *slog.Logger
+}
+
+// BuildStreamURL builds the canonical local HTTP streaming URL for (groupID, piecesRootHex).
+func BuildStreamURL(baseURL, groupID, piecesRootHex string) string {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" || groupID == "" || piecesRootHex == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s/stream/%s/%s", base, url.PathEscape(groupID), piecesRootHex)
+}
+
+// ValidateLoopbackAddr verifies that addr resolves strictly to a loopback host (127.0.0.1, ::1, or localhost).
+func ValidateLoopbackAddr(addr string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("invalid listen address %q: %w", addr, err)
+	}
+	if host == "" {
+		return fmt.Errorf("non-loopback wildcard listen address %q is forbidden by default", addr)
+	}
+	if strings.EqualFold(host, "localhost") {
+		return nil
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("non-loopback listen address %q is forbidden (must bind to 127.0.0.1, ::1, or localhost)", addr)
+	}
+	return nil
+}
+
+// NewHTTPStreamServer validates loopback binding, binds the TCP listener, and initializes the
+// local HTTP/1.1 Range streaming server.
+func NewHTTPStreamServer(opener StreamOpener, cfg HTTPStreamConfig) (*HTTPStreamServer, error) {
+	if opener == nil {
+		return nil, errors.New("new http stream server: stream opener is required")
+	}
+	addr := strings.TrimSpace(cfg.ListenAddr)
+	if addr == "" {
+		addr = config.DefaultHTTPStreamAddr
+	}
+	if !cfg.AllowNonLoopback {
+		if err := ValidateLoopbackAddr(addr); err != nil {
+			return nil, fmt.Errorf("new http stream server: %w", err)
+		}
+	}
+
+	lis, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen http stream %q: %w", addr, err)
+	}
+
+	shutdownTimeout := cfg.ShutdownTimeout
+	if shutdownTimeout <= 0 {
+		shutdownTimeout = defaultHTTPShutdownTimeout
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	allowed := make(map[string]struct{}, len(cfg.AllowedCORSOrigins))
+	for _, o := range cfg.AllowedCORSOrigins {
+		if trimmed := strings.TrimSpace(o); trimmed != "" {
+			allowed[trimmed] = struct{}{}
+		}
+	}
+
+	s := &HTTPStreamServer{
+		opener:          opener,
+		listener:        lis,
+		allowedOrigins:  allowed,
+		shutdownTimeout: shutdownTimeout,
+		logger:          logger,
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/stream/", s.handleStream)
+
+	s.server = &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	return s, nil
+}
+
+// Addr returns the bound TCP address (useful when listening on 127.0.0.1:0 in tests).
+func (s *HTTPStreamServer) Addr() string {
+	return s.listener.Addr().String()
+}
+
+// BaseURL returns the http://<addr> base URL for constructing stream endpoints.
+func (s *HTTPStreamServer) BaseURL() string {
+	return "http://" + s.Addr()
+}
+
+// Serve serves HTTP streaming requests until ctx is canceled, then shuts down gracefully.
+func (s *HTTPStreamServer) Serve(ctx context.Context) error {
+	s.server.BaseContext = func(net.Listener) context.Context {
+		return ctx
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		if err := s.server.Serve(s.listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case <-ctx.Done():
+		shutCtx, cancel := context.WithTimeout(context.Background(), s.shutdownTimeout)
+		defer cancel()
+		return s.Shutdown(shutCtx)
+	case err := <-errCh:
+		return err
+	}
+}
+
+// Shutdown gracefully drains active HTTP streaming connections within ctx.
+func (s *HTTPStreamServer) Shutdown(ctx context.Context) error {
+	if s == nil || s.server == nil {
+		return nil
+	}
+	return s.server.Shutdown(ctx)
+}
+
+func (s *HTTPStreamServer) handleStream(w http.ResponseWriter, r *http.Request) {
+	s.applyCORSHeaders(w, r)
+
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD, OPTIONS")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	// Expected path: /stream/{group_id}/{pieces_root_hex}
+	trimmed := strings.TrimPrefix(r.URL.Path, "/stream/")
+	parts := strings.Split(trimmed, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		http.Error(w, "invalid stream path: expected /stream/{group_id}/{pieces_root_hex}", http.StatusBadRequest)
+		return
+	}
+
+	groupID := parts[0]
+	piecesRootHex := strings.ToLower(strings.TrimSpace(parts[1]))
+	if strings.Contains(groupID, "..") || len(piecesRootHex) != sha256.Size*2 {
+		http.Error(w, "invalid group_id or 64-char hex pieces_root", http.StatusBadRequest)
+		return
+	}
+	piecesRoot, err := hex.DecodeString(piecesRootHex)
+	if err != nil || len(piecesRoot) != sha256.Size {
+		http.Error(w, "invalid hex pieces_root", http.StatusBadRequest)
+		return
+	}
+
+	reader, meta, err := s.opener.OpenStream(r.Context(), groupID, piecesRoot)
+	if err != nil {
+		switch {
+		case errors.Is(err, context.Canceled):
+			return
+		case errors.Is(err, data.ErrInvalidPiecesRoot):
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		case errors.Is(err, data.ErrUnauthorizedGroup):
+			http.Error(w, "forbidden: not authorized for group", http.StatusForbidden)
+		case errors.Is(err, data.ErrStreamNotFound):
+			http.Error(w, "content not found in group catalog", http.StatusNotFound)
+		default:
+			s.logger.Warn("http stream open failed",
+				"group_id", groupID,
+				"pieces_root", piecesRootHex,
+				"err", err,
+			)
+			http.Error(w, "failed to open stream", http.StatusBadGateway)
+		}
+		return
+	}
+	defer func() { _ = reader.Close() }()
+
+	contentType := strings.TrimSpace(meta.MimeType)
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+
+	fileName := meta.FileName
+	if fileName == "" {
+		fileName = piecesRootHex
+	}
+	http.ServeContent(w, r, fileName, meta.ModTime, reader)
+}
+
+func (s *HTTPStreamServer) applyCORSHeaders(w http.ResponseWriter, r *http.Request) {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return
+	}
+	if !s.isAllowedOrigin(origin) {
+		return
+	}
+	w.Header().Set("Access-Control-Allow-Origin", origin)
+	w.Header().Set("Vary", "Origin")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Range, If-Range, Content-Type")
+	w.Header().Set("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges, Content-Type")
+}
+
+func (s *HTTPStreamServer) isAllowedOrigin(origin string) bool {
+	if _, ok := s.allowedOrigins[origin]; ok {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "tauri", "app":
+		return strings.EqualFold(u.Hostname(), "localhost")
+	case "http", "https":
+		host := u.Hostname()
+		if strings.EqualFold(host, "localhost") {
+			return true
+		}
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			return true
+		}
+	}
+	return false
+}
+
+// StreamCatalogAdapter wires storage.Repository and control.GroupManager into data.StreamCatalogProvider
+// for SwarmEngine.OpenStream.
+type StreamCatalogAdapter struct {
+	repo *storage.Repository
+	gm   *control.GroupManager
+}
+
+// NewStreamCatalogAdapter creates a StreamCatalogProvider backed by repo and gm.
+func NewStreamCatalogAdapter(repo *storage.Repository, gm *control.GroupManager) *StreamCatalogAdapter {
+	return &StreamCatalogAdapter{repo: repo, gm: gm}
+}
+
+// ResolveStreamFile resolves (groupID, piecesRoot) against files_catalog, local ShareMounts,
+// local storage_leases, and known PrivatePEX/connected group seeders.
+func (a *StreamCatalogAdapter) ResolveStreamFile(ctx context.Context, groupID string, piecesRoot []byte) (*data.StreamCatalogEntry, error) {
+	if a.repo == nil {
+		return nil, data.ErrStreamNotFound
+	}
+	rec, err := a.repo.GetCatalogFileByPiecesRoot(ctx, groupID, piecesRoot)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil, data.ErrStreamNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	manifest, _ := a.repo.GetManifestByInfoHash(ctx, groupID, rec.InfoHashV2)
+
+	var localMountPath string
+	if mounts, merr := a.repo.ListShareMounts(ctx, groupID); merr == nil {
+		for _, m := range mounts {
+			if !bytes.Equal(m.InfoHashV2, rec.InfoHashV2) {
+				continue
+			}
+			if manifest != nil && manifest.IsDirectory {
+				localMountPath = filepath.Join(m.LocalPath, filepath.FromSlash(rec.RelativePath))
+			} else {
+				localMountPath = m.LocalPath
+			}
+			break
+		}
+	}
+
+	var localPoolPath string
+	if leases, lerr := a.repo.GetStorageLeasesByPiecesRoot(ctx, groupID, piecesRoot); lerr == nil && len(leases) > 0 {
+		localPoolPath = leases[0].LocalDiskPath
+	}
+
+	var bootstrap []data.PeerEndpoint
+	if a.gm != nil {
+		seen := make(map[string]struct{})
+		for _, obs := range a.gm.ObservedSeeders(groupID, rec.InfoHashV2, 2*time.Hour) {
+			if obs.PeerID == "" {
+				continue
+			}
+			seen[obs.PeerID] = struct{}{}
+			bootstrap = append(bootstrap, data.PeerEndpoint{
+				Libp2pPeerID: obs.PeerID,
+				DirectAddrs:  obs.DirectAddrs,
+				IsSeeder:     true,
+			})
+		}
+		if rec.OwnerUserID != "" {
+			for _, pid := range a.gm.UserPeerIDs(rec.OwnerUserID) {
+				if _, ok := seen[pid]; ok {
+					continue
+				}
+				seen[pid] = struct{}{}
+				bootstrap = append(bootstrap, data.PeerEndpoint{
+					Libp2pPeerID: pid,
+					IsSeeder:     true,
+				})
+			}
+		}
+	}
+
+	return &data.StreamCatalogEntry{
+		Manifest:       manifest,
+		ManifestID:     rec.ManifestID,
+		OwnerUserID:    rec.OwnerUserID,
+		InfoHashV2:     rec.InfoHashV2,
+		InfoHashV1:     rec.InfoHashV1,
+		PiecesRoot:     rec.PiecesRoot,
+		RelativePath:   rec.RelativePath,
+		FileName:       rec.FileName,
+		SizeBytes:      int64(rec.SizeBytes),
+		MimeType:       rec.MimeType,
+		CreatedAt:      rec.CreatedAt,
+		Visibility:     rec.SwarmVisibility,
+		LocalMountPath: localMountPath,
+		LocalPoolPath:  localPoolPath,
+		BootstrapPeers: bootstrap,
+	}, nil
+}

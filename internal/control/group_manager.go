@@ -1439,15 +1439,22 @@ func (gm *GroupManager) SubscribeEvents(ctx context.Context, groupID string) (<-
 
 func (gm *GroupManager) notifySubscribers(groupID string, ev *pbv1.GroupEvent) {
 	gm.mu.RLock()
-	subs := append([]chan *pbv1.GroupEvent(nil), gm.subscribers[groupID]...)
-	gm.mu.RUnlock()
+	defer gm.mu.RUnlock()
 
-	for _, ch := range subs {
+	for _, ch := range gm.subscribers[groupID] {
 		cloned := proto.Clone(ev).(*pbv1.GroupEvent)
 		select {
 		case ch <- cloned:
 		default:
 			gm.logger.Debug("dropping event for slow subscriber", "group_id", groupID, "event_id", ev.EventId)
+		}
+	}
+	for _, ch := range gm.subscribers["*"] {
+		cloned := proto.Clone(ev).(*pbv1.GroupEvent)
+		select {
+		case ch <- cloned:
+		default:
+			gm.logger.Debug("dropping event for slow wildcard subscriber", "group_id", groupID, "event_id", ev.EventId)
 		}
 	}
 }
@@ -1477,6 +1484,215 @@ func (gm *GroupManager) ActiveTopicName(groupID string) (string, bool) {
 		return "", false
 	}
 	return rt.topicName, true
+}
+
+// GroupMemberDetails enriches a persisted GroupMemberRecord with peer identity and online status.
+type GroupMemberDetails struct {
+	UserID           string
+	UserPubKey       []byte
+	DisplayName      string
+	Role             pbv1.GroupRole
+	ContractAccepted bool
+	JoinedAt         int64
+	Online           bool
+}
+
+// GetGroup returns the GroupSummary and active GroupContract for groupID.
+func (gm *GroupManager) GetGroup(ctx context.Context, groupID string) (*pbv1.GroupSummary, *pbv1.GroupContract, error) {
+	g, c, err := gm.GetGroupAndContract(ctx, groupID)
+	if err != nil {
+		return nil, nil, err
+	}
+	sum, err := gm.groupSummaryFromRecord(ctx, g)
+	if err != nil {
+		return nil, nil, err
+	}
+	return sum, c, nil
+}
+
+// ListGroupMembers returns all members of groupID enriched with peers metadata and online status.
+func (gm *GroupManager) ListGroupMembers(ctx context.Context, groupID string) ([]GroupMemberDetails, error) {
+	if _, err := gm.repo.GetGroup(ctx, groupID); err != nil {
+		return nil, fmt.Errorf("list group members %s: %w", groupID, err)
+	}
+	members, err := gm.repo.ListGroupMembers(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	onlineUsers, _ := gm.OnlineGroupUsers(ctx, groupID)
+	onlineSet := make(map[string]struct{}, len(onlineUsers))
+	for _, uid := range onlineUsers {
+		onlineSet[uid] = struct{}{}
+	}
+
+	out := make([]GroupMemberDetails, 0, len(members))
+	for _, m := range members {
+		detail := GroupMemberDetails{
+			UserID:           m.UserID,
+			Role:             m.Role,
+			ContractAccepted: m.ContractAccepted,
+			JoinedAt:         m.JoinedAt,
+		}
+		if _, ok := onlineSet[m.UserID]; ok {
+			detail.Online = true
+		}
+		if p, perr := gm.repo.GetPeer(ctx, m.UserID); perr == nil {
+			detail.UserPubKey = append([]byte(nil), p.UserPubKey...)
+			detail.DisplayName = p.DisplayName
+		}
+		out = append(out, detail)
+	}
+	return out, nil
+}
+
+// RotateGroupKey generates a fresh GroupSecret at (key_epoch + 1), optionally expels revokedUserID,
+// seals pairwise X25519 ECDH key-rotation envelopes for every remaining authorized member, updates
+// SQLite, and switches the group's encrypted GossipSub topic to the new epoch key.
+func (gm *GroupManager) RotateGroupKey(ctx context.Context, groupID string, revokedUserID string) (uint64, int, error) {
+	group, err := gm.repo.GetGroup(ctx, groupID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("rotate group key %s: %w", groupID, err)
+	}
+	if group.Tier == pbv1.GroupTier_GROUP_TIER_SELF {
+		return 0, 0, errors.New("rotate group key: cannot rotate deterministic Tier 0 self-group secret")
+	}
+	isAdmin, err := gm.isGroupAdmin(ctx, groupID, gm.identity.UserID())
+	if err != nil {
+		return 0, 0, fmt.Errorf("rotate group key %s: check admin role: %w", groupID, err)
+	}
+	if !isAdmin {
+		return 0, 0, errors.New("rotate group key: local user is not a group admin")
+	}
+	if revokedUserID == gm.identity.UserID() {
+		return 0, 0, errors.New("rotate group key: cannot revoke own admin identity")
+	}
+
+	newEpoch := group.KeyEpoch + 1
+	newSecret, err := ppcrypto.GenerateGroupSecret()
+	if err != nil {
+		return 0, 0, fmt.Errorf("rotate group key %s: %w", groupID, err)
+	}
+
+	members, err := gm.repo.ListGroupMembers(ctx, groupID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("rotate group key %s: list members: %w", groupID, err)
+	}
+
+	sealedCount := 0
+	for _, m := range members {
+		if m.UserID == revokedUserID || m.UserID == gm.identity.UserID() {
+			continue
+		}
+		peerRec, perr := gm.repo.GetPeer(ctx, m.UserID)
+		if perr != nil || len(peerRec.UserPubKey) != ed25519.PublicKeySize {
+			continue
+		}
+		x25519Pub, cerr := ppcrypto.Ed25519PublicToX25519(ed25519.PublicKey(peerRec.UserPubKey))
+		if cerr != nil {
+			return 0, 0, fmt.Errorf("rotate group key %s: derive x25519 key for %s: %w", groupID, m.UserID, cerr)
+		}
+		if _, serr := ppcrypto.SealKeyRotationEnvelope(groupID, newEpoch, x25519Pub, newSecret); serr != nil {
+			return 0, 0, fmt.Errorf("rotate group key %s: seal envelope for %s: %w", groupID, m.UserID, serr)
+		}
+		sealedCount++
+	}
+
+	if err := gm.repo.RotateGroupKey(ctx, groupID, newEpoch, newSecret, revokedUserID); err != nil {
+		return 0, 0, fmt.Errorf("rotate group key %s: persist: %w", groupID, err)
+	}
+	updated, err := gm.repo.GetGroup(ctx, groupID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("rotate group key %s: reload: %w", groupID, err)
+	}
+	if err := gm.ensureGroupTopic(updated); err != nil {
+		return 0, 0, fmt.Errorf("rotate group key %s: rejoin topic: %w", groupID, err)
+	}
+	return newEpoch, sealedCount, nil
+}
+
+// SubscribeAllEvents returns a channel delivering newly persisted GroupEvents across all joined
+// groups (when groupIDs is empty) or strictly those listed in groupIDs, closing cleanly on ctx cancel.
+func (gm *GroupManager) SubscribeAllEvents(ctx context.Context, groupIDs []string) (<-chan *pbv1.GroupEvent, error) {
+	filter := make(map[string]struct{}, len(groupIDs))
+	for _, gid := range groupIDs {
+		trimmed := strings.TrimSpace(gid)
+		if trimmed != "" {
+			if _, err := gm.repo.GetGroup(ctx, trimmed); err != nil {
+				return nil, fmt.Errorf("subscribe all events %s: %w", trimmed, err)
+			}
+			filter[trimmed] = struct{}{}
+		}
+	}
+
+	ch := make(chan *pbv1.GroupEvent, 128)
+	key := "*"
+	if len(filter) == 1 {
+		for gid := range filter {
+			key = gid
+		}
+	}
+
+	if key == "*" && len(filter) == 0 {
+		gm.mu.Lock()
+		gm.subscribers["*"] = append(gm.subscribers["*"], ch)
+		gm.mu.Unlock()
+		go gm.cleanupSubscriber(ctx, "*", ch)
+		return ch, nil
+	}
+	if key != "*" {
+		gm.mu.Lock()
+		gm.subscribers[key] = append(gm.subscribers[key], ch)
+		gm.mu.Unlock()
+		go gm.cleanupSubscriber(ctx, key, ch)
+		return ch, nil
+	}
+
+	// Multiple specific groupIDs: tap wildcard subscriber and forward matching groupIDs.
+	rawCh := make(chan *pbv1.GroupEvent, 128)
+	gm.mu.Lock()
+	gm.subscribers["*"] = append(gm.subscribers["*"], rawCh)
+	gm.mu.Unlock()
+	go gm.cleanupSubscriber(ctx, "*", rawCh)
+
+	go func() {
+		defer close(ch)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ev, ok := <-rawCh:
+				if !ok {
+					return
+				}
+				if _, match := filter[ev.GroupId]; !match {
+					continue
+				}
+				select {
+				case ch <- ev:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
+	return ch, nil
+}
+
+func (gm *GroupManager) cleanupSubscriber(ctx context.Context, key string, ch chan *pbv1.GroupEvent) {
+	select {
+	case <-ctx.Done():
+	case <-gm.ctx.Done():
+	}
+	gm.mu.Lock()
+	defer gm.mu.Unlock()
+	subs := gm.subscribers[key]
+	for i, c := range subs {
+		if c == ch {
+			gm.subscribers[key] = append(subs[:i], subs[i+1:]...)
+			close(ch)
+			break
+		}
+	}
 }
 
 // ListGroups returns summaries for all joined groups.

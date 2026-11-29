@@ -2,6 +2,8 @@ package crypto
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"testing"
 
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
@@ -148,5 +150,64 @@ func TestX25519KeyRotationEnvelope(t *testing.T) {
 	tampered.KeyEpoch = 99
 	if _, err := OpenKeyRotationEnvelope(recipientPriv, &tampered); err == nil {
 		t.Fatal("OpenKeyRotationEnvelope accepted tampered key epoch")
+	}
+}
+
+func TestEd25519ToX25519KeyRotationRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	for i := 0; i < 8; i++ {
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatalf("ed25519.GenerateKey: %v", err)
+		}
+		otherPub, otherPriv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatalf("ed25519.GenerateKey (other): %v", err)
+		}
+		_ = otherPub
+
+		xPub, err := Ed25519PublicToX25519(pub)
+		if err != nil {
+			t.Fatalf("Ed25519PublicToX25519: %v", err)
+		}
+		xPriv, err := Ed25519PrivateToX25519(priv)
+		if err != nil {
+			t.Fatalf("Ed25519PrivateToX25519: %v", err)
+		}
+		otherXPriv, err := Ed25519PrivateToX25519(otherPriv)
+		if err != nil {
+			t.Fatalf("Ed25519PrivateToX25519 (other): %v", err)
+		}
+
+		if !bytes.Equal(xPub.Bytes(), xPriv.PublicKey().Bytes()) {
+			t.Fatalf("iter %d: converted X25519 public key does not match scalar-derived public key", i)
+		}
+
+		newSecret, err := GenerateGroupSecret()
+		if err != nil {
+			t.Fatalf("GenerateGroupSecret: %v", err)
+		}
+		env, err := SealKeyRotationEnvelope("group-ed25519", uint64(i+2), xPub, newSecret)
+		if err != nil {
+			t.Fatalf("SealKeyRotationEnvelope: %v", err)
+		}
+		opened, err := OpenKeyRotationEnvelope(xPriv, env)
+		if err != nil {
+			t.Fatalf("OpenKeyRotationEnvelope: %v", err)
+		}
+		if !bytes.Equal(opened, newSecret) {
+			t.Fatalf("iter %d: unwrapped secret mismatch", i)
+		}
+		if _, err := OpenKeyRotationEnvelope(otherXPriv, env); err == nil {
+			t.Fatalf("iter %d: unauthorized peer decrypted envelope", i)
+		}
+	}
+
+	if _, err := Ed25519PublicToX25519([]byte("short")); err == nil {
+		t.Fatal("expected error for invalid Ed25519 public key length")
+	}
+	if _, err := Ed25519PrivateToX25519([]byte("short")); err == nil {
+		t.Fatal("expected error for invalid Ed25519 private key length")
 	}
 }

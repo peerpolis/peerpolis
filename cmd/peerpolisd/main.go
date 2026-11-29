@@ -37,17 +37,19 @@ func main() {
 func run(args []string) error {
 	fs := flag.NewFlagSet("peerpolisd", flag.ContinueOnError)
 	var (
-		dataDir     string
-		grpcAddr    string
-		p2pAddrsCSV string
-		deviceName  string
-		passphrase  string
-		disableMDNS bool
-		disableDHT  bool
-		disableNAT  bool
+		dataDir        string
+		grpcAddr       string
+		httpStreamAddr string
+		p2pAddrsCSV    string
+		deviceName     string
+		passphrase     string
+		disableMDNS    bool
+		disableDHT     bool
+		disableNAT     bool
 	)
 	fs.StringVar(&dataDir, "data-dir", "", "Override XDG data directory")
-	fs.StringVar(&grpcAddr, "grpc-addr", "", "Override local gRPC listen address (e.g. 127.0.0.1:17421 or unix:///path/to/sock)")
+	fs.StringVar(&grpcAddr, "grpc-addr", "", "Override local gRPC listen address (e.g. unix:///path/to/sock or 127.0.0.1:17421)")
+	fs.StringVar(&httpStreamAddr, "http-stream-addr", "", "Override local HTTP Range streaming proxy address (loopback only, default 127.0.0.1:17420)")
 	fs.StringVar(&p2pAddrsCSV, "p2p-addrs", "", "Comma-separated libp2p multiaddrs to listen on")
 	fs.StringVar(&deviceName, "device-name", "", "Device name for generated DeviceCertificate (defaults to hostname)")
 	fs.StringVar(&passphrase, "passphrase", "", "Passphrase for user.key.enc (or set PEERPOLIS_PASSPHRASE)")
@@ -75,6 +77,13 @@ func run(args []string) error {
 	}
 	if grpcAddr != "" {
 		cfg.Listen.GRPCAddr = grpcAddr
+	} else if _, statErr := os.Stat(paths.ConfigPath); errors.Is(statErr, os.ErrNotExist) {
+		// Default to Unix Domain Socket ($XDG_RUNTIME_DIR/peerpolis.sock or <DataDir>/peerpolis.sock)
+		// when no explicit TCP address is configured.
+		cfg.Listen.GRPCAddr = paths.DefaultGRPCSocketAddr()
+	}
+	if httpStreamAddr != "" {
+		cfg.Listen.HTTPStreamAddr = httpStreamAddr
 	}
 	if p2pAddrsCSV != "" {
 		var parsed []string
@@ -178,9 +187,11 @@ func run(args []string) error {
 	swarmEngine, err := data.NewSwarmEngine(data.SwarmEngineConfig{
 		Identity:             id,
 		ManifestsDir:         paths.ManifestsDir,
+		StreamCacheDir:       paths.StreamCacheDir,
 		DedupStore:           dedupStore,
 		Auth:                 authTransport,
 		Groups:               &groupContextAdapter{gm: groupMgr},
+		StreamCatalog:        api.NewStreamCatalogAdapter(repo, groupMgr),
 		PublishPEX:           groupMgr.PublishPrivatePEX,
 		Logger:               logger,
 		PublicListenAddr:     cfg.DataPlane.PublicListenAddr,
@@ -307,19 +318,32 @@ func run(args []string) error {
 		}
 	}
 
+	httpStreamSrv, err := api.NewHTTPStreamServer(swarmEngine, api.HTTPStreamConfig{
+		ListenAddr:         cfg.Listen.HTTPStreamAddr,
+		AllowedCORSOrigins: cfg.Listen.AllowedCORSOrigins,
+		Logger:             logger,
+	})
+	if err != nil {
+		return fmt.Errorf("start http stream server: %w", err)
+	}
+
 	grpcSrv, err := api.NewGRPCServer(cfg.Listen.GRPCAddr, host, groupMgr)
 	if err != nil {
+		_ = httpStreamSrv.Shutdown(context.Background())
 		return fmt.Errorf("start grpc server: %w", err)
 	}
 	grpcSrv.AttachDataPlane(repo, swarmEngine, mountWatcher)
 	grpcSrv.AttachSearchAndChannels(searchIdx, channelMgr)
 	grpcSrv.AttachContractEngine(contractEngine)
+	grpcSrv.SetHTTPStreamBaseURL(httpStreamSrv.BaseURL())
+	grpcSrv.SetPrivateBTAddr(authTransport.DirectAddr())
 	defer grpcSrv.Stop()
 
 	logger.Info("peerpolisd started",
 		"user_id", id.UserID(),
 		"peer_id", host.PeerID().String(),
-		"grpc_addr", grpcSrv.Addr(),
+		"grpc_addr", grpcSrv.ListenURI(),
+		"http_stream_url", httpStreamSrv.BaseURL(),
 		"p2p_addrs", host.FullAddrs(),
 		"private_bt_addr", authTransport.DirectAddr(),
 		"public_bt_addr", swarmEngine.PublicListenAddr(),
@@ -338,6 +362,27 @@ func run(args []string) error {
 	})
 	eg.Go(func() error {
 		return grpcSrv.Serve(gctx)
+	})
+	eg.Go(func() error {
+		return httpStreamSrv.Serve(gctx)
+	})
+	eg.Go(func() error {
+		ttl := time.Duration(cfg.Storage.StreamCacheTTLSeconds) * time.Second
+		if ttl <= 0 {
+			ttl = time.Duration(config.DefaultStreamCacheTTLSeconds) * time.Second
+		}
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-gctx.Done():
+				return nil
+			case <-ticker.C:
+				if _, _, cerr := swarmEngine.CleanStreamCache(gctx, ttl, cfg.Storage.StreamCacheMaxBytes); cerr != nil && !errors.Is(cerr, context.Canceled) {
+					logger.Warn("stream cache cleanup failed", "err", cerr)
+				}
+			}
+		}
 	})
 
 	if err := eg.Wait(); err != nil && !errors.Is(err, context.Canceled) {

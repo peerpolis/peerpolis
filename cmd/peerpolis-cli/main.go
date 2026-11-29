@@ -10,10 +10,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/peerpolis/peerpolis/internal/api"
 	"github.com/peerpolis/peerpolis/internal/config"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"google.golang.org/grpc"
@@ -27,11 +30,23 @@ func main() {
 	}
 }
 
-func run(args []string, out io.Writer) error {
-	defaultAddr := os.Getenv("PEERPOLIS_GRPC_ADDR")
-	if defaultAddr == "" {
-		defaultAddr = config.DefaultGRPCAddr
+func resolveDefaultGRPCAddr() string {
+	if env := strings.TrimSpace(os.Getenv("PEERPOLIS_GRPC_ADDR")); env != "" {
+		return env
 	}
+	if paths, err := config.ResolvePaths(""); err == nil && paths.GRPCSocketPath != "" {
+		if _, serr := os.Stat(paths.GRPCSocketPath); serr == nil {
+			return paths.DefaultGRPCSocketAddr()
+		}
+		if os.Getenv("XDG_RUNTIME_DIR") != "" {
+			return paths.DefaultGRPCSocketAddr()
+		}
+	}
+	return config.DefaultGRPCAddr
+}
+
+func run(args []string, out io.Writer) error {
+	defaultAddr := resolveDefaultGRPCAddr()
 
 	rootFS := flag.NewFlagSet("peerpolis-cli", flag.ContinueOnError)
 	var (
@@ -39,7 +54,7 @@ func run(args []string, out io.Writer) error {
 		timeout time.Duration
 		asJSON  bool
 	)
-	rootFS.StringVar(&addr, "addr", defaultAddr, "peerpolisd gRPC address (127.0.0.1:17421 or unix:///path/to/sock)")
+	rootFS.StringVar(&addr, "addr", defaultAddr, "peerpolisd gRPC address (unix:///path/to/sock or 127.0.0.1:17421)")
 	rootFS.DurationVar(&timeout, "timeout", 15*time.Second, "RPC timeout")
 	rootFS.BoolVar(&asJSON, "json", false, "Emit JSON output")
 
@@ -79,6 +94,29 @@ func run(args []string, out io.Writer) error {
 		}
 		_, err = fmt.Fprintf(out, "version=%s uptime_seconds=%d\n", resp.GetVersion(), resp.GetUptimeSeconds())
 		return err
+
+	case "status":
+		resp, err := client.GetNodeStatus(ctx, &pbv1.GetNodeStatusRequest{})
+		if err != nil {
+			return fmt.Errorf("status: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, err = fmt.Fprintf(out, "version=%s uptime=%ds user_id=%s peer_id=%s device=%s grpc=%s stream=%s groups=%d private_swarms=%d public_swarms=%d\n",
+			resp.GetVersion(), resp.GetUptimeSeconds(), resp.GetUserId(), resp.GetNodePeerId(),
+			resp.GetDeviceName(), resp.GetGrpcAddr(), resp.GetHttpStreamBaseUrl(),
+			resp.GetGroupCount(), resp.GetActivePrivateSwarms(), resp.GetActivePublicSwarms())
+		return err
+
+	case "stream-url":
+		return runStreamURLCommand(ctx, client, rest[1:], asJSON, out)
+
+	case "events":
+		return runEventsCommand(client, rest[1:], asJSON, out)
+
+	case "accounting":
+		return runAccountingCommand(ctx, client, rest[1:], asJSON, out)
 
 	case "identity":
 		resp, err := client.GetIdentity(ctx, &pbv1.GetIdentityRequest{})
@@ -134,7 +172,7 @@ func run(args []string, out io.Writer) error {
 
 func runGroupCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: peerpolis-cli group <create|invite|join|list|events|publish|set-pool-cap> [flags]")
+		return errors.New("usage: peerpolis-cli group <create|info|members|rotate-key|invite|join|list|events|publish|set-pool-cap> [flags]")
 	}
 
 	switch args[0] {
@@ -349,6 +387,89 @@ func runGroupCommand(ctx context.Context, client pbv1.DaemonServiceClient, args 
 			g.GetGroupId(), g.GetLocalPoolCapBytes(), resp.GetReclaimedBytes())
 		return err
 
+	case "info":
+		fs := flag.NewFlagSet("group info", flag.ContinueOnError)
+		var groupID string
+		fs.StringVar(&groupID, "group", "", "Group ID")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if groupID == "" && fs.NArg() > 0 {
+			groupID = fs.Arg(0)
+		}
+		if groupID == "" {
+			return errors.New("--group is required")
+		}
+		resp, err := client.GetGroup(ctx, &pbv1.GetGroupRequest{GroupId: groupID})
+		if err != nil {
+			return fmt.Errorf("group info: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		g := resp.GetGroup()
+		_, err = fmt.Fprintf(out, "%s (%s) tier=%s epoch=%d pool_cap=%d members=%d active_peers=%d bridge=%t default_vis=%s\n",
+			g.GetGroupId(), g.GetName(), g.GetTier().String(), g.GetKeyEpoch(),
+			g.GetLocalPoolCapBytes(), g.GetMemberCount(), g.GetActivePeerCount(),
+			g.GetAllowPublicSwarmBridge(), g.GetDefaultSwarmVisibility().String())
+		return err
+
+	case "members":
+		fs := flag.NewFlagSet("group members", flag.ContinueOnError)
+		var groupID string
+		fs.StringVar(&groupID, "group", "", "Group ID")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if groupID == "" && fs.NArg() > 0 {
+			groupID = fs.Arg(0)
+		}
+		if groupID == "" {
+			return errors.New("--group is required")
+		}
+		resp, err := client.ListGroupMembers(ctx, &pbv1.ListGroupMembersRequest{GroupId: groupID})
+		if err != nil {
+			return fmt.Errorf("group members: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp.GetMembers())
+		}
+		for _, m := range resp.GetMembers() {
+			if _, err := fmt.Fprintf(out, "%s\trole=%s\tonline=%t\taccepted=%t\tname=%s\n",
+				m.GetUserId(), m.GetRole().String(), m.GetOnline(), m.GetContractAccepted(), m.GetDisplayName()); err != nil {
+				return err
+			}
+		}
+		return nil
+
+	case "rotate-key":
+		fs := flag.NewFlagSet("group rotate-key", flag.ContinueOnError)
+		var (
+			groupID       string
+			revokedUserID string
+		)
+		fs.StringVar(&groupID, "group", "", "Group ID")
+		fs.StringVar(&revokedUserID, "revoke", "", "Optional member UserID to expel during rotation")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if groupID == "" {
+			return errors.New("--group is required")
+		}
+		resp, err := client.RotateGroupKey(ctx, &pbv1.RotateGroupKeyRequest{
+			GroupId:       groupID,
+			RevokedUserId: revokedUserID,
+		})
+		if err != nil {
+			return fmt.Errorf("group rotate-key: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, err = fmt.Fprintf(out, "rotated group %s new_epoch=%d recipients_sealed=%d\n",
+			resp.GetGroupId(), resp.GetNewKeyEpoch(), resp.GetRecipientsSealed())
+		return err
+
 	default:
 		return fmt.Errorf("unknown group subcommand %q", args[0])
 	}
@@ -387,7 +508,7 @@ func parseVisibility(s string, allowEmpty bool) (pbv1.SwarmVisibility, error) {
 
 func runShareCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: peerpolis-cli share <add|list> [flags]")
+		return errors.New("usage: peerpolis-cli share <add|list|remove> [flags]")
 	}
 	switch args[0] {
 	case "add":
@@ -475,6 +596,41 @@ func runShareCommand(ctx context.Context, client pbv1.DaemonServiceClient, args 
 			}
 		}
 		return nil
+
+	case "remove":
+		fs := flag.NewFlagSet("share remove", flag.ContinueOnError)
+		var (
+			groupID        string
+			mountID        string
+			localPath      string
+			revokeManifest bool
+		)
+		fs.StringVar(&groupID, "group", "", "Group ID")
+		fs.StringVar(&mountID, "mount", "", "Mount ID")
+		fs.StringVar(&localPath, "path", "", "Mounted local path")
+		fs.BoolVar(&revokeManifest, "revoke-manifest", false, "Emit MANIFEST_REVOKE to remove from group search index")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if groupID == "" || (mountID == "" && localPath == "") {
+			return errors.New("--group and either --mount or --path are required")
+		}
+		resp, err := client.RemoveShareMount(ctx, &pbv1.RemoveShareMountRequest{
+			GroupId:        groupID,
+			MountId:        mountID,
+			LocalPath:      localPath,
+			RevokeManifest: revokeManifest,
+		})
+		if err != nil {
+			return fmt.Errorf("share remove: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		m := resp.GetRemovedMount()
+		_, err = fmt.Fprintf(out, "removed mount %s (%s) group=%s manifest_revoked=%t\n",
+			m.GetMountId(), m.GetLocalPath(), m.GetGroupId(), resp.GetManifestRevoked())
+		return err
 
 	default:
 		return fmt.Errorf("unknown share subcommand %q", args[0])
@@ -603,9 +759,9 @@ func runSearchCommand(ctx context.Context, client pbv1.DaemonServiceClient, args
 	}
 	for _, h := range resp.GetHits() {
 		tagStr := formatTagsInline(h.GetTags())
-		if _, err := fmt.Fprintf(out, "%s\tgroup=%s(%s)\tvis=%s\tsize=%d\tmime=%s\tinfo_hash_v2=%s\tpieces_root=%s\ttags=%s\n",
+		if _, err := fmt.Fprintf(out, "%s\tgroup=%s(%s)\tvis=%s\tsize=%d\tmime=%s\tinfo_hash_v2=%s\tpieces_root=%s\tstream=%s\ttags=%s\n",
 			h.GetRelativePath(), h.GetGroupName(), h.GetGroupId(), h.GetSwarmVisibility().String(),
-			h.GetSizeBytes(), h.GetMimeType(), h.GetInfoHashV2Hex(), h.GetPiecesRootHex(), tagStr); err != nil {
+			h.GetSizeBytes(), h.GetMimeType(), h.GetInfoHashV2Hex(), h.GetPiecesRootHex(), h.GetStreamUrl(), tagStr); err != nil {
 			return err
 		}
 	}
@@ -977,6 +1133,138 @@ func formatLeaseType(t uint32) string {
 	}
 }
 
+func runStreamURLCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	fs := flag.NewFlagSet("stream-url", flag.ContinueOnError)
+	var (
+		groupID       string
+		piecesRootHex string
+	)
+	fs.StringVar(&groupID, "group", "", "Group ID")
+	fs.StringVar(&piecesRootHex, "pieces-root", "", "64-character hex BEP 52 pieces_root")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if groupID == "" && fs.NArg() >= 2 {
+		groupID = fs.Arg(0)
+		piecesRootHex = fs.Arg(1)
+	}
+	if groupID == "" || piecesRootHex == "" {
+		return errors.New("usage: peerpolis-cli stream-url <group_id> <pieces_root_hex>")
+	}
+	st, err := client.GetNodeStatus(ctx, &pbv1.GetNodeStatusRequest{})
+	if err != nil {
+		return fmt.Errorf("stream-url: get node status: %w", err)
+	}
+	baseURL := st.GetHttpStreamBaseUrl()
+	if baseURL == "" {
+		baseURL = "http://" + config.DefaultHTTPStreamAddr
+	}
+	streamURL := api.BuildStreamURL(baseURL, groupID, strings.ToLower(strings.TrimSpace(piecesRootHex)))
+	if asJSON {
+		return writeJSON(out, map[string]string{"stream_url": streamURL})
+	}
+	_, err = fmt.Fprintln(out, streamURL)
+	return err
+}
+
+func runEventsCommand(client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	if len(args) == 0 || args[0] != "watch" {
+		return errors.New("usage: peerpolis-cli events watch [--group <group_id>...] [--swarm-progress] [--interval-ms N]")
+	}
+	fs := flag.NewFlagSet("events watch", flag.ContinueOnError)
+	var (
+		groups        stringListFlag
+		swarmProgress bool
+		intervalMS    uint
+	)
+	fs.Var(&groups, "group", "Filter events to group ID (repeatable or comma-separated)")
+	fs.BoolVar(&swarmProgress, "swarm-progress", false, "Include live swarm progress updates")
+	fs.UintVar(&intervalMS, "interval-ms", 1000, "Swarm progress polling interval in ms")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+
+	watchCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	stream, err := client.WatchEvents(watchCtx, &pbv1.WatchEventsRequest{
+		GroupIds:             groups,
+		IncludeSwarmProgress: swarmProgress,
+		SwarmPollIntervalMs:  uint32(intervalMS),
+	})
+	if err != nil {
+		return fmt.Errorf("events watch: %w", err)
+	}
+	for {
+		ev, err := stream.Recv()
+		if err != nil {
+			if errors.Is(err, io.EOF) || watchCtx.Err() != nil {
+				return nil
+			}
+			return fmt.Errorf("events watch recv: %w", err)
+		}
+		if asJSON {
+			if werr := writeJSON(out, ev); werr != nil {
+				return werr
+			}
+			continue
+		}
+		switch ev.GetKind() {
+		case pbv1.WatchEventKind_WATCH_EVENT_KIND_CHANNEL_RELEASE:
+			rel := ev.GetChannelRelease().GetRelease()
+			_, _ = fmt.Fprintf(out, "[CHANNEL_RELEASE] group=%s channel=%s seq=%d streams=%s\n",
+				ev.GetGroupId(), rel.GetChannelId(), rel.GetSequenceNumber(), strings.Join(ev.GetStreamUrls(), ","))
+		case pbv1.WatchEventKind_WATCH_EVENT_KIND_SWARM_PROGRESS:
+			st := ev.GetSwarmStatus()
+			_, _ = fmt.Fprintf(out, "[SWARM_PROGRESS] group=%s info_hash=%s completed=%d/%d peers=%d complete=%t\n",
+				ev.GetGroupId(), st.GetInfoHashV2Hex(), st.GetCompletedBytes(), st.GetTotalBytes(),
+				st.GetActivePeers(), st.GetComplete())
+		default:
+			ge := ev.GetGroupEvent().GetEvent()
+			_, _ = fmt.Fprintf(out, "[GROUP_EVENT] group=%s type=%s event_id=%s streams=%s\n",
+				ev.GetGroupId(), ge.GetEventType(), ge.GetEventId(), strings.Join(ev.GetStreamUrls(), ","))
+		}
+	}
+}
+
+func runAccountingCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	fs := flag.NewFlagSet("accounting", flag.ContinueOnError)
+	var (
+		groupID string
+		userID  string
+	)
+	fs.StringVar(&groupID, "group", "", "Group ID")
+	fs.StringVar(&userID, "user", "", "Optional UserID filter")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if groupID == "" {
+		return errors.New("--group is required")
+	}
+	resp, err := client.GetPeerAccounting(ctx, &pbv1.GetPeerAccountingRequest{
+		GroupId: groupID,
+		UserId:  userID,
+	})
+	if err != nil {
+		return fmt.Errorf("accounting: %w", err)
+	}
+	if asJSON {
+		return writeJSON(out, resp.GetRecords())
+	}
+	for _, p := range resp.GetRecords() {
+		ratioStr := "inf"
+		if p.GetEffectiveRatio() >= 0 {
+			ratioStr = fmt.Sprintf("%.3f", p.GetEffectiveRatio())
+		}
+		if _, err := fmt.Fprintf(out, "%s\tup=%d\tdown=%d\tgb_hours=%.4f\tmissed_audits=%d\trevoked=%t\tratio=%s\tallowed=%t\n",
+			p.GetUserId(), p.GetBytesUploaded(), p.GetBytesDownloaded(), p.GetGbHoursSeeded(),
+			p.GetMissedAudits(), p.GetCreditRevoked(), ratioStr, p.GetDownloadAllowed()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func formatTagsInline(tags map[string]string) string {
 	if len(tags) == 0 {
 		return "{}"
@@ -1004,8 +1292,14 @@ func printUsage(out io.Writer) {
 
 Commands:
   ping
+  status
   identity
+  stream-url <group_id> <pieces_root_hex>
+  events watch [--group <group_id>...] [--swarm-progress] [--interval-ms N]
   group create --name <name> [--tier private|dyadic|self] [--pool-cap <bytes>] [--allow-public-bridge] [--default-visibility isolated|hybrid|public]
+  group info --group <group_id>
+  group members --group <group_id>
+  group rotate-key --group <group_id> [--revoke <user_id>]
   group invite --group <group_id> [--ttl 24h]
   group join <invite_token>
   group list
@@ -1014,6 +1308,7 @@ Commands:
   group set-pool-cap --group <group_id> --bytes <bytes>
   share add --group <group_id> --path <path> [--visibility isolated|hybrid|public] [--hybrid] [--trackers <csv>]
   share list [--group <group_id>]
+  share remove --group <group_id> [--mount <mount_id> | --path <path>] [--revoke-manifest]
   download --group <group_id> --info-hash <hex> --dest <dir> [--wait]
   swarm status --group <group_id> --info-hash <hex>
   search [--group <group_id>...] [--mime <prefix>] [--limit N] <query>
@@ -1023,6 +1318,7 @@ Commands:
   channel subscribe --channel <channel_id> [--unsubscribe] [--auto-seed]
   channel releases --channel <channel_id> [--limit N]
   contract status --group <group_id>
+  accounting --group <group_id> [--user <user_id>]
   pool list [--group <group_id>] [--type all|user_pin|proactive|heal|channel|self]
   pool audit --group <group_id>`)
 }

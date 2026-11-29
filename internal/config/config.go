@@ -17,6 +17,8 @@ const (
 	DefaultGRPCAddr = "127.0.0.1:17421"
 	// DefaultStreamCacheMaxBytes is the default ephemeral streaming read-ahead cache ceiling (512 MiB).
 	DefaultStreamCacheMaxBytes uint64 = 512 * 1024 * 1024
+	// DefaultStreamCacheTTLSeconds is the default idle TTL for ephemeral streaming cache swarms (30 minutes).
+	DefaultStreamCacheTTLSeconds uint64 = 1800
 )
 
 // Paths holds all XDG-compliant filesystem locations defined in SPEC.md Section 5.1.
@@ -33,6 +35,7 @@ type Paths struct {
 	GroupPoolDir   string
 	StreamCacheDir string
 	ConfigPath     string
+	GRPCSocketPath string
 }
 
 // ResolvePaths computes the PeerPolis directory layout.
@@ -61,6 +64,13 @@ func ResolvePaths(baseDir string) (Paths, error) {
 	dbDir := filepath.Join(absDataDir, "db")
 	storageDir := filepath.Join(absDataDir, "storage")
 
+	socketPath := filepath.Join(absDataDir, "peerpolis.sock")
+	if baseDir == "" {
+		if runtimeDir := os.Getenv("XDG_RUNTIME_DIR"); runtimeDir != "" {
+			socketPath = filepath.Join(runtimeDir, "peerpolis.sock")
+		}
+	}
+
 	return Paths{
 		DataDir:        absDataDir,
 		IdentityDir:    identityDir,
@@ -74,7 +84,13 @@ func ResolvePaths(baseDir string) (Paths, error) {
 		GroupPoolDir:   filepath.Join(storageDir, "group_pool"),
 		StreamCacheDir: filepath.Join(storageDir, "stream_cache"),
 		ConfigPath:     filepath.Join(absDataDir, "config.toml"),
+		GRPCSocketPath: socketPath,
 	}, nil
+}
+
+// DefaultGRPCSocketAddr returns the unix:// URI for p.GRPCSocketPath.
+func (p Paths) DefaultGRPCSocketAddr() string {
+	return "unix://" + p.GRPCSocketPath
 }
 
 // EnsureDirs creates all required runtime directories with safe permissions.
@@ -119,16 +135,18 @@ type DataPlaneConfig struct {
 
 // ListenConfig configures Control Plane, gRPC IPC, and HTTP streaming bindings.
 type ListenConfig struct {
-	P2PAddrs       []string `toml:"p2p_addrs"`
-	GRPCAddr       string   `toml:"grpc_addr"`
-	HTTPStreamAddr string   `toml:"http_stream_addr"`
+	P2PAddrs           []string `toml:"p2p_addrs"`
+	GRPCAddr           string   `toml:"grpc_addr"`
+	HTTPStreamAddr     string   `toml:"http_stream_addr"`
+	AllowedCORSOrigins []string `toml:"allowed_cors_origins"`
 }
 
 // StorageConfig configures collective storage pool caps and ephemeral stream caching.
 type StorageConfig struct {
-	DefaultPoolCapBytes uint64            `toml:"default_pool_cap_bytes"`
-	StreamCacheMaxBytes uint64            `toml:"stream_cache_max_bytes"`
-	PerGroupPoolCaps    map[string]uint64 `toml:"per_group_pool_caps"`
+	DefaultPoolCapBytes   uint64            `toml:"default_pool_cap_bytes"`
+	StreamCacheMaxBytes   uint64            `toml:"stream_cache_max_bytes"`
+	StreamCacheTTLSeconds uint64            `toml:"stream_cache_ttl_seconds"`
+	PerGroupPoolCaps      map[string]uint64 `toml:"per_group_pool_caps"`
 }
 
 // BandwidthConfig configures optional upload/download rate limits (0 = unlimited).
@@ -149,9 +167,10 @@ func DefaultConfig() Config {
 			HTTPStreamAddr: DefaultHTTPStreamAddr,
 		},
 		Storage: StorageConfig{
-			DefaultPoolCapBytes: 0,
-			StreamCacheMaxBytes: DefaultStreamCacheMaxBytes,
-			PerGroupPoolCaps:    map[string]uint64{},
+			DefaultPoolCapBytes:   0,
+			StreamCacheMaxBytes:   DefaultStreamCacheMaxBytes,
+			StreamCacheTTLSeconds: DefaultStreamCacheTTLSeconds,
+			PerGroupPoolCaps:      map[string]uint64{},
 		},
 		Bandwidth: BandwidthConfig{
 			MaxUploadBytesPerSec:   0,

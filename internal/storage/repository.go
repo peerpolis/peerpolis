@@ -107,6 +107,23 @@ type FileSearchRecord struct {
 	Rank            float64
 }
 
+// CatalogFileRecord represents a single authorized file entry in files_catalog.
+type CatalogFileRecord struct {
+	ManifestID      string
+	GroupID         string
+	OwnerUserID     string
+	InfoHashV2      []byte
+	InfoHashV1      []byte
+	SwarmVisibility pbv1.SwarmVisibility
+	PiecesRoot      []byte
+	RelativePath    string
+	FileName        string
+	SizeBytes       uint64
+	MimeType        string
+	Tags            map[string]string
+	CreatedAt       int64
+}
+
 // ChannelRecord pairs a persisted Channel protobuf with local subscription preferences.
 type ChannelRecord struct {
 	Channel        *pbv1.Channel
@@ -323,6 +340,48 @@ func (r *Repository) UpdateGroupPoolCap(ctx context.Context, groupID string, cap
 	}
 	if affected == 0 {
 		return ErrNotFound
+	}
+	return nil
+}
+
+// RotateGroupKey atomically updates groups.key_epoch and groups.group_secret for groupID,
+// and optionally deletes revokedUserID from group_members.
+func (r *Repository) RotateGroupKey(ctx context.Context, groupID string, newEpoch uint64, newSecret []byte, revokedUserID string) error {
+	if groupID == "" || newEpoch == 0 || len(newSecret) != ppcrypto.GroupSecretSize {
+		return fmt.Errorf("rotate group key: invalid group_id, epoch, or group_secret")
+	}
+	tx, err := r.db.SQL().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("rotate group key %s: begin tx: %w", groupID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(
+		ctx,
+		`UPDATE groups SET key_epoch = ?, group_secret = ? WHERE group_id = ?`,
+		newEpoch, newSecret, groupID,
+	)
+	if err != nil {
+		return fmt.Errorf("rotate group key %s: update group: %w", groupID, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("rotate group key %s: rows affected: %w", groupID, err)
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	if revokedUserID != "" {
+		if _, err := tx.ExecContext(
+			ctx,
+			`DELETE FROM group_members WHERE group_id = ? AND user_id = ?`,
+			groupID, revokedUserID,
+		); err != nil {
+			return fmt.Errorf("rotate group key %s: remove revoked member %s: %w", groupID, revokedUserID, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("rotate group key %s: commit: %w", groupID, err)
 	}
 	return nil
 }
@@ -956,6 +1015,61 @@ func (r *Repository) ListShareMounts(ctx context.Context, groupID string) ([]Sha
 	return out, nil
 }
 
+// DeleteShareMount removes a share_mounts row by (groupID, mountID) or (groupID, localPath)
+// and returns the removed record, or ErrNotFound.
+func (r *Repository) DeleteShareMount(ctx context.Context, groupID, mountID, localPath string) (*ShareMountRecord, error) {
+	if groupID == "" || (mountID == "" && localPath == "") {
+		return nil, fmt.Errorf("delete share mount: group_id and either mount_id or local_path are required")
+	}
+	var (
+		rec       ShareMountRecord
+		proactive int
+		vis       int32
+		err       error
+	)
+	if mountID != "" {
+		err = r.db.SQL().QueryRowContext(
+			ctx,
+			`SELECT mount_id, local_path, group_id, request_proactive_seed,
+			        swarm_visibility, info_hash_v2, info_hash_v1, last_indexed_at
+			 FROM share_mounts WHERE group_id = ? AND mount_id = ?`,
+			groupID, mountID,
+		).Scan(
+			&rec.MountID, &rec.LocalPath, &rec.GroupID, &proactive,
+			&vis, &rec.InfoHashV2, &rec.InfoHashV1, &rec.LastIndexedAt,
+		)
+	} else {
+		cleanPath := filepath.Clean(localPath)
+		err = r.db.SQL().QueryRowContext(
+			ctx,
+			`SELECT mount_id, local_path, group_id, request_proactive_seed,
+			        swarm_visibility, info_hash_v2, info_hash_v1, last_indexed_at
+			 FROM share_mounts WHERE group_id = ? AND local_path = ?`,
+			groupID, cleanPath,
+		).Scan(
+			&rec.MountID, &rec.LocalPath, &rec.GroupID, &proactive,
+			&vis, &rec.InfoHashV2, &rec.InfoHashV1, &rec.LastIndexedAt,
+		)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("delete share mount lookup %s: %w", groupID, err)
+	}
+	rec.RequestProactiveSeed = proactive != 0
+	rec.SwarmVisibility = pbv1.SwarmVisibility(vis)
+
+	if _, err := r.db.SQL().ExecContext(
+		ctx,
+		`DELETE FROM share_mounts WHERE mount_id = ?`,
+		rec.MountID,
+	); err != nil {
+		return nil, fmt.Errorf("delete share mount %s: %w", rec.MountID, err)
+	}
+	return &rec, nil
+}
+
 // ListChildMountsOtherGroups returns strict descendant mount paths under localPath that are mounted
 // to a group other than groupID (and not also explicitly mounted to groupID).
 func (r *Repository) ListChildMountsOtherGroups(ctx context.Context, localPath, groupID string) ([]string, error) {
@@ -1134,6 +1248,48 @@ func (r *Repository) ListCatalogManifests(ctx context.Context, groupID string) (
 		return nil, fmt.Errorf("iterate catalog manifests: %w", err)
 	}
 	return out, nil
+}
+
+// GetCatalogFileByPiecesRoot returns the newest files_catalog entry matching (groupID, piecesRoot),
+// or ErrNotFound. Scoped strictly to groupID to prevent cross-group hash probing.
+func (r *Repository) GetCatalogFileByPiecesRoot(ctx context.Context, groupID string, piecesRoot []byte) (*CatalogFileRecord, error) {
+	if groupID == "" || len(piecesRoot) == 0 {
+		return nil, ErrNotFound
+	}
+	var (
+		rec      CatalogFileRecord
+		vis      int32
+		tagsJSON string
+	)
+	err := r.db.SQL().QueryRowContext(
+		ctx,
+		`SELECT manifest_id, group_id, owner_user_id, info_hash_v2, info_hash_v1,
+		        swarm_visibility, pieces_root, relative_path, file_name,
+		        size_bytes, mime_type, tags_json, created_at
+		 FROM files_catalog
+		 WHERE group_id = ? AND pieces_root = ?
+		 ORDER BY created_at DESC, id DESC
+		 LIMIT 1`,
+		groupID, piecesRoot,
+	).Scan(
+		&rec.ManifestID, &rec.GroupID, &rec.OwnerUserID, &rec.InfoHashV2, &rec.InfoHashV1,
+		&vis, &rec.PiecesRoot, &rec.RelativePath, &rec.FileName,
+		&rec.SizeBytes, &rec.MimeType, &tagsJSON, &rec.CreatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get catalog file by pieces_root %s: %w", groupID, err)
+	}
+	rec.SwarmVisibility = pbv1.SwarmVisibility(vis)
+	if tagsJSON != "" && tagsJSON != "{}" {
+		var tags map[string]string
+		if uerr := json.Unmarshal([]byte(tagsJSON), &tags); uerr == nil && len(tags) > 0 {
+			rec.Tags = tags
+		}
+	}
+	return &rec, nil
 }
 
 // GetManifestByInfoHash returns the latest published ContentManifest matching (groupID, infoHashV2)
