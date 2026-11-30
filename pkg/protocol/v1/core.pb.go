@@ -1486,6 +1486,298 @@ func (x *StorageAuditResponse) GetResponderSignature() []byte {
 	return nil
 }
 
+type BloomFilterSummary struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	GroupId       string                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	PeerId        string                 `protobuf:"bytes,2,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`           // Leaf libp2p PeerID
+	Bitset        []byte                 `protobuf:"bytes,3,opt,name=bitset,proto3" json:"bitset,omitempty"`                         // Packed Bloom filter bit array
+	NumBits       uint32                 `protobuf:"varint,4,opt,name=num_bits,json=numBits,proto3" json:"num_bits,omitempty"`       // Total bit count m
+	NumHashes     uint32                 `protobuf:"varint,5,opt,name=num_hashes,json=numHashes,proto3" json:"num_hashes,omitempty"` // Number of hash functions k
+	ItemCount     uint32                 `protobuf:"varint,6,opt,name=item_count,json=itemCount,proto3" json:"item_count,omitempty"` // Indexed token count
+	Generation    uint64                 `protobuf:"varint,7,opt,name=generation,proto3" json:"generation,omitempty"`                // Monotonic update counter
+	UpdatedAt     int64                  `protobuf:"varint,8,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"` // Unix timestamp (seconds)
+	Signature     []byte                 `protobuf:"bytes,9,opt,name=signature,proto3" json:"signature,omitempty"`                   // Ed25519 signature by leaf NodeKey over fields 1-8
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BloomFilterSummary) Reset() {
+	*x = BloomFilterSummary{}
+	mi := &file_peerpolis_v1_core_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BloomFilterSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BloomFilterSummary) ProtoMessage() {}
+
+func (x *BloomFilterSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_core_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BloomFilterSummary.ProtoReflect.Descriptor instead.
+func (*BloomFilterSummary) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *BloomFilterSummary) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *BloomFilterSummary) GetPeerId() string {
+	if x != nil {
+		return x.PeerId
+	}
+	return ""
+}
+
+func (x *BloomFilterSummary) GetBitset() []byte {
+	if x != nil {
+		return x.Bitset
+	}
+	return nil
+}
+
+func (x *BloomFilterSummary) GetNumBits() uint32 {
+	if x != nil {
+		return x.NumBits
+	}
+	return 0
+}
+
+func (x *BloomFilterSummary) GetNumHashes() uint32 {
+	if x != nil {
+		return x.NumHashes
+	}
+	return 0
+}
+
+func (x *BloomFilterSummary) GetItemCount() uint32 {
+	if x != nil {
+		return x.ItemCount
+	}
+	return 0
+}
+
+func (x *BloomFilterSummary) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+func (x *BloomFilterSummary) GetUpdatedAt() int64 {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return 0
+}
+
+func (x *BloomFilterSummary) GetSignature() []byte {
+	if x != nil {
+		return x.Signature
+	}
+	return nil
+}
+
+type UltrapeerSearchQuery struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	QueryId        string                 `protobuf:"bytes,1,opt,name=query_id,json=queryId,proto3" json:"query_id,omitempty"`                        // Unique ID for deduplication & loop prevention
+	GroupId        string                 `protobuf:"bytes,2,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`                        // Target group (GROUP_TIER_PUBLIC or large group)
+	Query          string                 `protobuf:"bytes,3,opt,name=query,proto3" json:"query,omitempty"`                                           // Raw user search query
+	Tokens         []string               `protobuf:"bytes,4,rep,name=tokens,proto3" json:"tokens,omitempty"`                                         // Normalized lowercase diacritic-stripped query tokens
+	MimeTypePrefix string                 `protobuf:"bytes,5,opt,name=mime_type_prefix,json=mimeTypePrefix,proto3" json:"mime_type_prefix,omitempty"` // Optional MIME prefix filter (e.g. "audio/")
+	Ttl            uint32                 `protobuf:"varint,6,opt,name=ttl,proto3" json:"ttl,omitempty"`                                              // Remaining hop count (default 3; dropped when 0)
+	Limit          uint32                 `protobuf:"varint,7,opt,name=limit,proto3" json:"limit,omitempty"`                                          // Maximum manifests requested
+	OriginPeerId   string                 `protobuf:"bytes,8,opt,name=origin_peer_id,json=originPeerId,proto3" json:"origin_peer_id,omitempty"`       // Originating peer ID (prevents echo back)
+	IssuedAt       int64                  `protobuf:"varint,9,opt,name=issued_at,json=issuedAt,proto3" json:"issued_at,omitempty"`                    // Unix timestamp (seconds)
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *UltrapeerSearchQuery) Reset() {
+	*x = UltrapeerSearchQuery{}
+	mi := &file_peerpolis_v1_core_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UltrapeerSearchQuery) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UltrapeerSearchQuery) ProtoMessage() {}
+
+func (x *UltrapeerSearchQuery) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_core_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UltrapeerSearchQuery.ProtoReflect.Descriptor instead.
+func (*UltrapeerSearchQuery) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *UltrapeerSearchQuery) GetQueryId() string {
+	if x != nil {
+		return x.QueryId
+	}
+	return ""
+}
+
+func (x *UltrapeerSearchQuery) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *UltrapeerSearchQuery) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *UltrapeerSearchQuery) GetTokens() []string {
+	if x != nil {
+		return x.Tokens
+	}
+	return nil
+}
+
+func (x *UltrapeerSearchQuery) GetMimeTypePrefix() string {
+	if x != nil {
+		return x.MimeTypePrefix
+	}
+	return ""
+}
+
+func (x *UltrapeerSearchQuery) GetTtl() uint32 {
+	if x != nil {
+		return x.Ttl
+	}
+	return 0
+}
+
+func (x *UltrapeerSearchQuery) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *UltrapeerSearchQuery) GetOriginPeerId() string {
+	if x != nil {
+		return x.OriginPeerId
+	}
+	return ""
+}
+
+func (x *UltrapeerSearchQuery) GetIssuedAt() int64 {
+	if x != nil {
+		return x.IssuedAt
+	}
+	return 0
+}
+
+type UltrapeerSearchResponse struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	QueryId         string                 `protobuf:"bytes,1,opt,name=query_id,json=queryId,proto3" json:"query_id,omitempty"`
+	GroupId         string                 `protobuf:"bytes,2,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	Manifests       []*ContentManifest     `protobuf:"bytes,3,rep,name=manifests,proto3" json:"manifests,omitempty"` // Signed ContentManifest stubs
+	ResponderPeerId string                 `protobuf:"bytes,4,opt,name=responder_peer_id,json=responderPeerId,proto3" json:"responder_peer_id,omitempty"`
+	SourcePeerIds   []string               `protobuf:"bytes,5,rep,name=source_peer_ids,json=sourcePeerIds,proto3" json:"source_peer_ids,omitempty"` // Optional source PeerID parallel to manifests
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *UltrapeerSearchResponse) Reset() {
+	*x = UltrapeerSearchResponse{}
+	mi := &file_peerpolis_v1_core_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UltrapeerSearchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UltrapeerSearchResponse) ProtoMessage() {}
+
+func (x *UltrapeerSearchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_core_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UltrapeerSearchResponse.ProtoReflect.Descriptor instead.
+func (*UltrapeerSearchResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *UltrapeerSearchResponse) GetQueryId() string {
+	if x != nil {
+		return x.QueryId
+	}
+	return ""
+}
+
+func (x *UltrapeerSearchResponse) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *UltrapeerSearchResponse) GetManifests() []*ContentManifest {
+	if x != nil {
+		return x.Manifests
+	}
+	return nil
+}
+
+func (x *UltrapeerSearchResponse) GetResponderPeerId() string {
+	if x != nil {
+		return x.ResponderPeerId
+	}
+	return ""
+}
+
+func (x *UltrapeerSearchResponse) GetSourcePeerIds() []string {
+	if x != nil {
+		return x.SourcePeerIds
+	}
+	return nil
+}
+
 var File_peerpolis_v1_core_proto protoreflect.FileDescriptor
 
 const file_peerpolis_v1_core_proto_rawDesc = "" +
@@ -1626,7 +1918,38 @@ const file_peerpolis_v1_core_proto_rawDesc = "" +
 	"\fchallenge_id\x18\x01 \x01(\tR\vchallengeId\x12\x1d\n" +
 	"\n" +
 	"proof_hash\x18\x02 \x01(\fR\tproofHash\x12/\n" +
-	"\x13responder_signature\x18\x03 \x01(\fR\x12responderSignature*\x82\x01\n" +
+	"\x13responder_signature\x18\x03 \x01(\fR\x12responderSignature\"\x96\x02\n" +
+	"\x12BloomFilterSummary\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\tR\agroupId\x12\x17\n" +
+	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x16\n" +
+	"\x06bitset\x18\x03 \x01(\fR\x06bitset\x12\x19\n" +
+	"\bnum_bits\x18\x04 \x01(\rR\anumBits\x12\x1d\n" +
+	"\n" +
+	"num_hashes\x18\x05 \x01(\rR\tnumHashes\x12\x1d\n" +
+	"\n" +
+	"item_count\x18\x06 \x01(\rR\titemCount\x12\x1e\n" +
+	"\n" +
+	"generation\x18\a \x01(\x04R\n" +
+	"generation\x12\x1d\n" +
+	"\n" +
+	"updated_at\x18\b \x01(\x03R\tupdatedAt\x12\x1c\n" +
+	"\tsignature\x18\t \x01(\fR\tsignature\"\x8f\x02\n" +
+	"\x14UltrapeerSearchQuery\x12\x19\n" +
+	"\bquery_id\x18\x01 \x01(\tR\aqueryId\x12\x19\n" +
+	"\bgroup_id\x18\x02 \x01(\tR\agroupId\x12\x14\n" +
+	"\x05query\x18\x03 \x01(\tR\x05query\x12\x16\n" +
+	"\x06tokens\x18\x04 \x03(\tR\x06tokens\x12(\n" +
+	"\x10mime_type_prefix\x18\x05 \x01(\tR\x0emimeTypePrefix\x12\x10\n" +
+	"\x03ttl\x18\x06 \x01(\rR\x03ttl\x12\x14\n" +
+	"\x05limit\x18\a \x01(\rR\x05limit\x12$\n" +
+	"\x0eorigin_peer_id\x18\b \x01(\tR\foriginPeerId\x12\x1b\n" +
+	"\tissued_at\x18\t \x01(\x03R\bissuedAt\"\xe0\x01\n" +
+	"\x17UltrapeerSearchResponse\x12\x19\n" +
+	"\bquery_id\x18\x01 \x01(\tR\aqueryId\x12\x19\n" +
+	"\bgroup_id\x18\x02 \x01(\tR\agroupId\x12;\n" +
+	"\tmanifests\x18\x03 \x03(\v2\x1d.peerpolis.v1.ContentManifestR\tmanifests\x12*\n" +
+	"\x11responder_peer_id\x18\x04 \x01(\tR\x0fresponderPeerId\x12&\n" +
+	"\x0fsource_peer_ids\x18\x05 \x03(\tR\rsourcePeerIds*\x82\x01\n" +
 	"\tGroupTier\x12\x1a\n" +
 	"\x16GROUP_TIER_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fGROUP_TIER_SELF\x10\x01\x12\x15\n" +
@@ -1665,41 +1988,45 @@ func file_peerpolis_v1_core_proto_rawDescGZIP() []byte {
 }
 
 var file_peerpolis_v1_core_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_peerpolis_v1_core_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_peerpolis_v1_core_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_peerpolis_v1_core_proto_goTypes = []any{
-	(GroupTier)(0),                 // 0: peerpolis.v1.GroupTier
-	(GroupRole)(0),                 // 1: peerpolis.v1.GroupRole
-	(SwarmVisibility)(0),           // 2: peerpolis.v1.SwarmVisibility
-	(RatioPolicy)(0),               // 3: peerpolis.v1.RatioPolicy
-	(PoolEvictionPolicy)(0),        // 4: peerpolis.v1.PoolEvictionPolicy
-	(*DeviceCertificate)(nil),      // 5: peerpolis.v1.DeviceCertificate
-	(*GroupMember)(nil),            // 6: peerpolis.v1.GroupMember
-	(*GroupContract)(nil),          // 7: peerpolis.v1.GroupContract
-	(*FileEntry)(nil),              // 8: peerpolis.v1.FileEntry
-	(*ContentManifest)(nil),        // 9: peerpolis.v1.ContentManifest
-	(*Channel)(nil),                // 10: peerpolis.v1.Channel
-	(*ChannelReleaseEvent)(nil),    // 11: peerpolis.v1.ChannelReleaseEvent
-	(*GroupEvent)(nil),             // 12: peerpolis.v1.GroupEvent
-	(*EncryptedGroupEnvelope)(nil), // 13: peerpolis.v1.EncryptedGroupEnvelope
-	(*PrivatePEXAnnouncement)(nil), // 14: peerpolis.v1.PrivatePEXAnnouncement
-	(*StorageAuditChallenge)(nil),  // 15: peerpolis.v1.StorageAuditChallenge
-	(*StorageAuditResponse)(nil),   // 16: peerpolis.v1.StorageAuditResponse
-	nil,                            // 17: peerpolis.v1.FileEntry.TagsEntry
+	(GroupTier)(0),                  // 0: peerpolis.v1.GroupTier
+	(GroupRole)(0),                  // 1: peerpolis.v1.GroupRole
+	(SwarmVisibility)(0),            // 2: peerpolis.v1.SwarmVisibility
+	(RatioPolicy)(0),                // 3: peerpolis.v1.RatioPolicy
+	(PoolEvictionPolicy)(0),         // 4: peerpolis.v1.PoolEvictionPolicy
+	(*DeviceCertificate)(nil),       // 5: peerpolis.v1.DeviceCertificate
+	(*GroupMember)(nil),             // 6: peerpolis.v1.GroupMember
+	(*GroupContract)(nil),           // 7: peerpolis.v1.GroupContract
+	(*FileEntry)(nil),               // 8: peerpolis.v1.FileEntry
+	(*ContentManifest)(nil),         // 9: peerpolis.v1.ContentManifest
+	(*Channel)(nil),                 // 10: peerpolis.v1.Channel
+	(*ChannelReleaseEvent)(nil),     // 11: peerpolis.v1.ChannelReleaseEvent
+	(*GroupEvent)(nil),              // 12: peerpolis.v1.GroupEvent
+	(*EncryptedGroupEnvelope)(nil),  // 13: peerpolis.v1.EncryptedGroupEnvelope
+	(*PrivatePEXAnnouncement)(nil),  // 14: peerpolis.v1.PrivatePEXAnnouncement
+	(*StorageAuditChallenge)(nil),   // 15: peerpolis.v1.StorageAuditChallenge
+	(*StorageAuditResponse)(nil),    // 16: peerpolis.v1.StorageAuditResponse
+	(*BloomFilterSummary)(nil),      // 17: peerpolis.v1.BloomFilterSummary
+	(*UltrapeerSearchQuery)(nil),    // 18: peerpolis.v1.UltrapeerSearchQuery
+	(*UltrapeerSearchResponse)(nil), // 19: peerpolis.v1.UltrapeerSearchResponse
+	nil,                             // 20: peerpolis.v1.FileEntry.TagsEntry
 }
 var file_peerpolis_v1_core_proto_depIdxs = []int32{
 	1,  // 0: peerpolis.v1.GroupMember.role:type_name -> peerpolis.v1.GroupRole
 	3,  // 1: peerpolis.v1.GroupContract.ratio_policy:type_name -> peerpolis.v1.RatioPolicy
 	4,  // 2: peerpolis.v1.GroupContract.eviction_policy:type_name -> peerpolis.v1.PoolEvictionPolicy
 	2,  // 3: peerpolis.v1.GroupContract.default_swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
-	17, // 4: peerpolis.v1.FileEntry.tags:type_name -> peerpolis.v1.FileEntry.TagsEntry
+	20, // 4: peerpolis.v1.FileEntry.tags:type_name -> peerpolis.v1.FileEntry.TagsEntry
 	8,  // 5: peerpolis.v1.ContentManifest.files:type_name -> peerpolis.v1.FileEntry
 	2,  // 6: peerpolis.v1.ContentManifest.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
 	9,  // 7: peerpolis.v1.ChannelReleaseEvent.manifest:type_name -> peerpolis.v1.ContentManifest
-	8,  // [8:8] is the sub-list for method output_type
-	8,  // [8:8] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	9,  // 8: peerpolis.v1.UltrapeerSearchResponse.manifests:type_name -> peerpolis.v1.ContentManifest
+	9,  // [9:9] is the sub-list for method output_type
+	9,  // [9:9] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_peerpolis_v1_core_proto_init() }
@@ -1713,7 +2040,7 @@ func file_peerpolis_v1_core_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_peerpolis_v1_core_proto_rawDesc), len(file_peerpolis_v1_core_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   13,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

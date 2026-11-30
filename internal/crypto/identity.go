@@ -264,6 +264,11 @@ func (id *Identity) SignStorageAuditResponse(resp *pbv1.StorageAuditResponse) er
 	return SignStorageAuditResponse(id.userPriv, resp)
 }
 
+// SignBloomFilterSummary signs summary deterministically using the device NodeKey.
+func (id *Identity) SignBloomFilterSummary(summary *pbv1.BloomFilterSummary) error {
+	return SignBloomFilterSummary(id.nodePriv, summary)
+}
+
 // DeriveDeviceIdentity mints a new device NodeKey and signed DeviceCertificate under the same UserKey.
 // Two devices created from the same UserKey automatically authenticate into Tier 0 (Self-Group).
 func (id *Identity) DeriveDeviceIdentity(deviceName string, now time.Time, ttl time.Duration) (*Identity, error) {

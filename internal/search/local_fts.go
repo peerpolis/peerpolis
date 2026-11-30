@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"unicode"
 
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
@@ -27,7 +28,8 @@ type SearchRequest struct {
 	Offset         int
 }
 
-// SearchHit represents a single matched file in the local multi-group FTS5 catalog.
+// SearchHit represents a single matched file in the local multi-group FTS5 catalog
+// or returned from a federated Ultrapeer query.
 type SearchHit struct {
 	GroupID         string
 	GroupName       string
@@ -44,6 +46,8 @@ type SearchHit struct {
 	Tags            map[string]string
 	CreatedAt       int64
 	Rank            float64
+	Remote          bool
+	SourcePeerID    string
 }
 
 // SearchIndex executes Pull queries and manages catalog lifecycle per SPEC.md Section 6.2.
@@ -54,9 +58,12 @@ type SearchIndex interface {
 }
 
 // LocalFTSIndex implements SearchIndex backed by SQLite FTS5 (files_fts + files_catalog)
-// with unicode61 diacritic-insensitive tokenization and multi-group scoping.
+// with unicode61 diacritic-insensitive tokenization, multi-group scoping, and optional
+// federated Ultrapeer merging for Public and large groups.
 type LocalFTSIndex struct {
-	repo *storage.Repository
+	repo      *storage.Repository
+	mu        sync.RWMutex
+	federated FederatedSearcher
 }
 
 var _ SearchIndex = (*LocalFTSIndex)(nil)
@@ -69,8 +76,22 @@ func NewLocalFTSIndex(repo *storage.Repository) (*LocalFTSIndex, error) {
 	return &LocalFTSIndex{repo: repo}, nil
 }
 
+// SetFederatedSearcher wires an optional UltrapeerRouter into LocalFTSIndex so Query
+// seamlessly merges remote Ultrapeer hits with local FTS5 hits.
+func (idx *LocalFTSIndex) SetFederatedSearcher(fs FederatedSearcher) {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	idx.federated = fs
+}
+
+func (idx *LocalFTSIndex) federatedSearcher() FederatedSearcher {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	return idx.federated
+}
+
 // IndexManifest persists all FileEntry rows of manifest into files_catalog for groupID,
-// triggering SQLite FTS5 indexing via files_catalog_ai.
+// triggering SQLite FTS5 indexing via files_catalog_ai and refreshing Bloom summaries if needed.
 func (idx *LocalFTSIndex) IndexManifest(ctx context.Context, groupID string, manifest *pbv1.ContentManifest) error {
 	if groupID == "" {
 		return errors.New("index manifest: group_id is required")
@@ -85,7 +106,13 @@ func (idx *LocalFTSIndex) IndexManifest(ctx context.Context, groupID string, man
 	if err != nil {
 		return fmt.Errorf("index manifest %s: derive owner user_id: %w", manifest.ManifestId, err)
 	}
-	return idx.repo.IndexManifestFiles(ctx, groupID, ownerUserID, manifest)
+	if err := idx.repo.IndexManifestFiles(ctx, groupID, ownerUserID, manifest); err != nil {
+		return err
+	}
+	if fs := idx.federatedSearcher(); fs != nil {
+		fs.NotifyCatalogUpdated(ctx, groupID)
+	}
+	return nil
 }
 
 // RemoveManifest deletes all files_catalog rows for (groupID, manifestID),
@@ -94,11 +121,18 @@ func (idx *LocalFTSIndex) RemoveManifest(ctx context.Context, groupID string, ma
 	if groupID == "" || manifestID == "" {
 		return errors.New("remove manifest: group_id and manifest_id are required")
 	}
-	return idx.repo.DeleteManifestFiles(ctx, groupID, manifestID)
+	if err := idx.repo.DeleteManifestFiles(ctx, groupID, manifestID); err != nil {
+		return err
+	}
+	if fs := idx.federatedSearcher(); fs != nil {
+		fs.NotifyCatalogUpdated(ctx, groupID)
+	}
+	return nil
 }
 
 // Query executes a sanitized FTS5 Pull search across all joined groups (when GroupIDs is empty)
-// or scoped strictly to req.GroupIDs.
+// or scoped strictly to req.GroupIDs, merging remote Ultrapeer hits deduplicated by
+// (group_id, manifest_id, relative_path) when a FederatedSearcher is attached.
 func (idx *LocalFTSIndex) Query(ctx context.Context, req SearchRequest) ([]SearchHit, error) {
 	matchExpr := BuildFTS5MatchQuery(req.Query)
 	if matchExpr == "" {
@@ -118,18 +152,81 @@ func (idx *LocalFTSIndex) Query(ctx context.Context, req SearchRequest) ([]Searc
 	}
 
 	groupIDs := dedupeNonEmpty(req.GroupIDs)
+	fs := idx.federatedSearcher()
+	if fs == nil {
+		records, err := idx.repo.SearchFilesFTS(
+			ctx,
+			matchExpr,
+			groupIDs,
+			strings.TrimSpace(req.MimeTypePrefix),
+			limit,
+			offset,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("search query %q: %w", req.Query, err)
+		}
+		return searchRecordsToHits(records), nil
+	}
+
+	// Fetch enough local hits to satisfy offset+limit after deduplicated merge with remote hits.
+	fetchCap := offset + limit
+	if fetchCap > maxSearchLimit {
+		fetchCap = maxSearchLimit
+	}
 	records, err := idx.repo.SearchFilesFTS(
 		ctx,
 		matchExpr,
 		groupIDs,
 		strings.TrimSpace(req.MimeTypePrefix),
-		limit,
-		offset,
+		fetchCap,
+		0,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("search query %q: %w", req.Query, err)
 	}
 
+	localHits := searchRecordsToHits(records)
+
+	targetGroups, gerr := idx.resolveTargetGroups(ctx, groupIDs)
+	if gerr != nil {
+		return paginateHits(localHits, offset, limit), nil
+	}
+
+	var remoteHits []SearchHit
+	remoteReq := SearchRequest{
+		Query:          req.Query,
+		MimeTypePrefix: req.MimeTypePrefix,
+		Limit:          fetchCap,
+	}
+	for i := range targetGroups {
+		g := targetGroups[i]
+		rh, ferr := fs.SearchGroup(ctx, &g, remoteReq)
+		if ferr != nil || len(rh) == 0 {
+			continue
+		}
+		remoteHits = append(remoteHits, rh...)
+	}
+
+	merged := mergeAndDedupeHits(localHits, remoteHits)
+	return paginateHits(merged, offset, limit), nil
+}
+
+func (idx *LocalFTSIndex) resolveTargetGroups(ctx context.Context, groupIDs []string) ([]storage.GroupRecord, error) {
+	if len(groupIDs) == 0 {
+		return idx.repo.ListGroups(ctx)
+	}
+	groups := make([]storage.GroupRecord, 0, len(groupIDs))
+	for _, gid := range groupIDs {
+		g, err := idx.repo.GetGroup(ctx, gid)
+		if err != nil {
+			continue
+		}
+		groups = append(groups, *g)
+	}
+	return groups, nil
+}
+
+func searchRecordsToHits(records []storage.FileSearchRecord) []SearchHit {
 	hits := make([]SearchHit, 0, len(records))
 	for _, r := range records {
 		hits = append(hits, SearchHit{
@@ -150,7 +247,46 @@ func (idx *LocalFTSIndex) Query(ctx context.Context, req SearchRequest) ([]Searc
 			Rank:            r.Rank,
 		})
 	}
-	return hits, nil
+	return hits
+}
+
+func searchHitDedupKey(h SearchHit) string {
+	return h.GroupID + "\x00" + h.ManifestID + "\x00" + h.RelativePath
+}
+
+// mergeAndDedupeHits merges local FTS5 hits and remote Ultrapeer hits, deduplicating strictly by
+// (group_id, manifest_id, relative_path) while preferring local hits over remote duplicates.
+func mergeAndDedupeHits(localHits, remoteHits []SearchHit) []SearchHit {
+	seen := make(map[string]struct{}, len(localHits)+len(remoteHits))
+	merged := make([]SearchHit, 0, len(localHits)+len(remoteHits))
+	for _, h := range localHits {
+		key := searchHitDedupKey(h)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		merged = append(merged, h)
+	}
+	for _, h := range remoteHits {
+		key := searchHitDedupKey(h)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		merged = append(merged, h)
+	}
+	return merged
+}
+
+func paginateHits(hits []SearchHit, offset, limit int) []SearchHit {
+	if offset >= len(hits) {
+		return nil
+	}
+	end := offset + limit
+	if end > len(hits) {
+		end = len(hits)
+	}
+	return hits[offset:end]
 }
 
 // BuildFTS5MatchQuery sanitizes arbitrary user query text into a safe SQLite FTS5 MATCH expression.

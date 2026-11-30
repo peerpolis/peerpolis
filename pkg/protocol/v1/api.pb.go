@@ -798,10 +798,12 @@ func (x *CreateInviteResponse) GetExpiresAt() int64 {
 }
 
 type JoinGroupRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	InviteToken   string                 `protobuf:"bytes,1,opt,name=invite_token,json=inviteToken,proto3" json:"invite_token,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	InviteToken    string                 `protobuf:"bytes,1,opt,name=invite_token,json=inviteToken,proto3" json:"invite_token,omitempty"`
+	PublicGroup    bool                   `protobuf:"varint,2,opt,name=public_group,json=publicGroup,proto3" json:"public_group,omitempty"`         // Opt into canonical GROUP_TIER_PUBLIC without an invite token
+	BootstrapAddrs []string               `protobuf:"bytes,3,rep,name=bootstrap_addrs,json=bootstrapAddrs,proto3" json:"bootstrap_addrs,omitempty"` // Optional bootstrap / Ultrapeer multiaddrs for public group
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *JoinGroupRequest) Reset() {
@@ -839,6 +841,20 @@ func (x *JoinGroupRequest) GetInviteToken() string {
 		return x.InviteToken
 	}
 	return ""
+}
+
+func (x *JoinGroupRequest) GetPublicGroup() bool {
+	if x != nil {
+		return x.PublicGroup
+	}
+	return false
+}
+
+func (x *JoinGroupRequest) GetBootstrapAddrs() []string {
+	if x != nil {
+		return x.BootstrapAddrs
+	}
+	return nil
 }
 
 type JoinGroupResponse struct {
@@ -2070,7 +2086,9 @@ type SearchHit struct {
 	Tags            map[string]string      `protobuf:"bytes,13,rep,name=tags,proto3" json:"tags,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	CreatedAt       int64                  `protobuf:"varint,14,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	Rank            float64                `protobuf:"fixed64,15,opt,name=rank,proto3" json:"rank,omitempty"`
-	StreamUrl       string                 `protobuf:"bytes,16,opt,name=stream_url,json=streamUrl,proto3" json:"stream_url,omitempty"` // Local HTTP Range streaming URL (e.g. http://127.0.0.1:17420/stream/{group_id}/{pieces_root_hex})
+	StreamUrl       string                 `protobuf:"bytes,16,opt,name=stream_url,json=streamUrl,proto3" json:"stream_url,omitempty"`            // Local HTTP Range streaming URL (e.g. http://127.0.0.1:17420/stream/{group_id}/{pieces_root_hex})
+	Remote          bool                   `protobuf:"varint,17,opt,name=remote,proto3" json:"remote,omitempty"`                                  // True when returned via federated Ultrapeer search
+	SourcePeerId    string                 `protobuf:"bytes,18,opt,name=source_peer_id,json=sourcePeerId,proto3" json:"source_peer_id,omitempty"` // Originating/responding peer ID for federated hits
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -2213,6 +2231,20 @@ func (x *SearchHit) GetRank() float64 {
 func (x *SearchHit) GetStreamUrl() string {
 	if x != nil {
 		return x.StreamUrl
+	}
+	return ""
+}
+
+func (x *SearchHit) GetRemote() bool {
+	if x != nil {
+		return x.Remote
+	}
+	return false
+}
+
+func (x *SearchHit) GetSourcePeerId() string {
+	if x != nil {
+		return x.SourcePeerId
 	}
 	return ""
 }
@@ -4618,9 +4650,11 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\x14CreateInviteResponse\x12!\n" +
 	"\finvite_token\x18\x01 \x01(\tR\vinviteToken\x12\x1d\n" +
 	"\n" +
-	"expires_at\x18\x02 \x01(\x03R\texpiresAt\"5\n" +
+	"expires_at\x18\x02 \x01(\x03R\texpiresAt\"\x81\x01\n" +
 	"\x10JoinGroupRequest\x12!\n" +
-	"\finvite_token\x18\x01 \x01(\tR\vinviteToken\"E\n" +
+	"\finvite_token\x18\x01 \x01(\tR\vinviteToken\x12!\n" +
+	"\fpublic_group\x18\x02 \x01(\bR\vpublicGroup\x12'\n" +
+	"\x0fbootstrap_addrs\x18\x03 \x03(\tR\x0ebootstrapAddrs\"E\n" +
 	"\x11JoinGroupResponse\x120\n" +
 	"\x05group\x18\x01 \x01(\v2\x1a.peerpolis.v1.GroupSummaryR\x05group\"\x13\n" +
 	"\x11ListGroupsRequest\"H\n" +
@@ -4715,7 +4749,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\tgroup_ids\x18\x02 \x03(\tR\bgroupIds\x12(\n" +
 	"\x10mime_type_prefix\x18\x03 \x01(\tR\x0emimeTypePrefix\x12\x14\n" +
 	"\x05limit\x18\x04 \x01(\rR\x05limit\x12\x16\n" +
-	"\x06offset\x18\x05 \x01(\rR\x06offset\"\x8e\x05\n" +
+	"\x06offset\x18\x05 \x01(\rR\x06offset\"\xcc\x05\n" +
 	"\tSearchHit\x12\x19\n" +
 	"\bgroup_id\x18\x01 \x01(\tR\agroupId\x12\x1d\n" +
 	"\n" +
@@ -4738,7 +4772,9 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"created_at\x18\x0e \x01(\x03R\tcreatedAt\x12\x12\n" +
 	"\x04rank\x18\x0f \x01(\x01R\x04rank\x12\x1d\n" +
 	"\n" +
-	"stream_url\x18\x10 \x01(\tR\tstreamUrl\x1a7\n" +
+	"stream_url\x18\x10 \x01(\tR\tstreamUrl\x12\x16\n" +
+	"\x06remote\x18\x11 \x01(\bR\x06remote\x12$\n" +
+	"\x0esource_peer_id\x18\x12 \x01(\tR\fsourcePeerId\x1a7\n" +
 	"\tTagsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"=\n" +

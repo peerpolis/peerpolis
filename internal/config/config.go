@@ -19,6 +19,10 @@ const (
 	DefaultStreamCacheMaxBytes uint64 = 512 * 1024 * 1024
 	// DefaultStreamCacheTTLSeconds is the default idle TTL for ephemeral streaming cache swarms (30 minutes).
 	DefaultStreamCacheTTLSeconds uint64 = 1800
+	// DefaultUltrapeerQueryTTL is the default hop limit for federated Ultrapeer search queries per SPEC.md Section 4.2.
+	DefaultUltrapeerQueryTTL uint32 = 3
+	// DefaultLargeGroupPeerThreshold is the peer count threshold above which non-public groups enable Ultrapeer routing.
+	DefaultLargeGroupPeerThreshold = 5000
 )
 
 // Paths holds all XDG-compliant filesystem locations defined in SPEC.md Section 5.1.
@@ -122,6 +126,15 @@ type Config struct {
 	Storage   StorageConfig   `toml:"storage"`
 	Bandwidth BandwidthConfig `toml:"bandwidth"`
 	DataPlane DataPlaneConfig `toml:"data_plane"`
+	Search    SearchConfig    `toml:"search"`
+}
+
+// SearchConfig configures federated Ultrapeer search routing for Public and large groups.
+type SearchConfig struct {
+	IsUltrapeer             bool     `toml:"is_ultrapeer"`
+	UltrapeerBootstrapAddrs []string `toml:"ultrapeer_bootstrap_addrs"`
+	LargeGroupPeerThreshold int      `toml:"large_group_peer_threshold"`
+	QueryTTL                uint32   `toml:"query_ttl"`
 }
 
 // DataPlaneConfig configures the dual-client BitTorrent v2 Data Plane (privateClient + publicClient).
@@ -182,6 +195,12 @@ func DefaultConfig() Config {
 			EnablePublicDHT:      true,
 			EnablePublicTrackers: true,
 			EnablePublicPEX:      true,
+		},
+		Search: SearchConfig{
+			IsUltrapeer:             false,
+			UltrapeerBootstrapAddrs: []string{},
+			LargeGroupPeerThreshold: DefaultLargeGroupPeerThreshold,
+			QueryTTL:                DefaultUltrapeerQueryTTL,
 		},
 	}
 }

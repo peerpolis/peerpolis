@@ -612,3 +612,77 @@ func VerifyStorageAuditResponse(responderPub ed25519.PublicKey, resp *pbv1.Stora
 	}
 	return nil
 }
+
+// SignBloomFilterSummary signs summary deterministically with the leaf device's Ed25519 NodeKey
+// after zeroing summary.Signature.
+func SignBloomFilterSummary(nodePriv ed25519.PrivateKey, summary *pbv1.BloomFilterSummary) error {
+	if len(nodePriv) != ed25519.PrivateKeySize {
+		return errors.New("sign bloom filter summary: invalid ed25519 private key length")
+	}
+	if summary == nil {
+		return errors.New("sign bloom filter summary: nil summary")
+	}
+	if summary.GroupId == "" {
+		return errors.New("sign bloom filter summary: empty group_id")
+	}
+	if summary.PeerId == "" {
+		return errors.New("sign bloom filter summary: empty peer_id")
+	}
+	if summary.NumBits == 0 || summary.NumHashes == 0 {
+		return errors.New("sign bloom filter summary: num_bits and num_hashes must be positive")
+	}
+
+	cloned, ok := proto.Clone(summary).(*pbv1.BloomFilterSummary)
+	if !ok {
+		return errors.New("sign bloom filter summary: unexpected clone type")
+	}
+	cloned.Signature = nil
+
+	canonical, err := MarshalDeterministic(cloned)
+	if err != nil {
+		return fmt.Errorf("sign bloom filter summary: %w", err)
+	}
+	summary.Signature = ed25519.Sign(nodePriv, canonical)
+	return nil
+}
+
+// VerifyBloomFilterSummary validates summary.Signature against nodePub (extracted from peer_id).
+func VerifyBloomFilterSummary(nodePub ed25519.PublicKey, summary *pbv1.BloomFilterSummary) error {
+	if len(nodePub) != ed25519.PublicKeySize {
+		return errors.New("verify bloom filter summary: invalid node public key length")
+	}
+	if summary == nil {
+		return errors.New("verify bloom filter summary: nil summary")
+	}
+	if summary.GroupId == "" {
+		return errors.New("verify bloom filter summary: empty group_id")
+	}
+	if summary.PeerId == "" {
+		return errors.New("verify bloom filter summary: empty peer_id")
+	}
+	if summary.NumBits == 0 || summary.NumHashes == 0 {
+		return errors.New("verify bloom filter summary: num_bits and num_hashes must be positive")
+	}
+	expectedBytes := int((summary.NumBits + 7) / 8)
+	if len(summary.Bitset) != expectedBytes {
+		return fmt.Errorf("verify bloom filter summary: bitset length %d does not match num_bits %d", len(summary.Bitset), summary.NumBits)
+	}
+	if len(summary.Signature) != ed25519.SignatureSize {
+		return errors.New("verify bloom filter summary: invalid signature length")
+	}
+
+	cloned, ok := proto.Clone(summary).(*pbv1.BloomFilterSummary)
+	if !ok {
+		return errors.New("verify bloom filter summary: unexpected clone type")
+	}
+	cloned.Signature = nil
+
+	canonical, err := MarshalDeterministic(cloned)
+	if err != nil {
+		return fmt.Errorf("verify bloom filter summary: %w", err)
+	}
+	if !ed25519.Verify(nodePub, canonical, summary.Signature) {
+		return errors.New("verify bloom filter summary: invalid signature")
+	}
+	return nil
+}

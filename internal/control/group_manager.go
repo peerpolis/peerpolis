@@ -28,6 +28,12 @@ const (
 	defaultDiscoveryInterval     = 5 * time.Minute
 	selfGroupDefaultName         = "Personal Self-Group"
 	maxPrivatePEXClockSkew       = 10 * time.Minute
+
+	// PublicGroupID is the deterministic well-known GroupID for Tier Global (GROUP_TIER_PUBLIC)
+	// per SPEC.md Section 1.1 & 2.2.
+	PublicGroupID = "peerpolis-public-global"
+	// PublicGroupDefaultName is the default human-readable name for the canonical Public Group.
+	PublicGroupDefaultName = "PeerPolis Public"
 )
 
 // privatePEXMagicPrefix distinguishes encrypted PrivatePEXAnnouncement payloads from raw GroupEvent
@@ -301,6 +307,78 @@ func (gm *GroupManager) EnsureSelfGroup(ctx context.Context) (string, error) {
 	return groupID, nil
 }
 
+// EnsurePublicGroup opts into the canonical Tier Global Public Group (GROUP_TIER_PUBLIC)
+// with group_secret = NULL (SPEC.md Section 5.2) and default visibility SWARM_VISIBILITY_PUBLIC_OPEN.
+// Optional bootstrapAddrs are dialed best-effort so the peer can connect to Public Ultrapeers.
+func (gm *GroupManager) EnsurePublicGroup(
+	ctx context.Context,
+	name string,
+	localPoolCapBytes uint64,
+	bootstrapAddrs []string,
+) (*pbv1.GroupSummary, error) {
+	groupName := strings.TrimSpace(name)
+	if groupName == "" {
+		groupName = PublicGroupDefaultName
+	}
+
+	nowUnix := gm.clock().UTC().Unix()
+	rec := storage.GroupRecord{
+		GroupID:           PublicGroupID,
+		Name:              groupName,
+		Tier:              pbv1.GroupTier_GROUP_TIER_PUBLIC,
+		KeyEpoch:          1,
+		GroupSecret:       nil, // NULL for Public group per SPEC.md Section 5.2
+		LocalPoolCapBytes: localPoolCapBytes,
+		CreatedAt:         nowUnix,
+	}
+	if err := gm.repo.EnsureGroup(ctx, rec); err != nil {
+		return nil, fmt.Errorf("ensure public group: %w", err)
+	}
+	if localPoolCapBytes > 0 {
+		if err := gm.repo.UpdateGroupPoolCap(ctx, PublicGroupID, localPoolCapBytes); err != nil {
+			return nil, fmt.Errorf("ensure public group: set pool cap: %w", err)
+		}
+	}
+	if err := gm.repo.UpsertGroupMember(ctx, storage.GroupMemberRecord{
+		GroupID:          PublicGroupID,
+		UserID:           gm.identity.UserID(),
+		Role:             pbv1.GroupRole_GROUP_ROLE_MEMBER,
+		ContractAccepted: true,
+		JoinedAt:         nowUnix,
+	}); err != nil {
+		return nil, fmt.Errorf("ensure public group: upsert local member: %w", err)
+	}
+
+	if _, cerr := gm.repo.GetActiveGroupContract(ctx, PublicGroupID); errors.Is(cerr, storage.ErrNotFound) {
+		pubContract := &pbv1.GroupContract{
+			ContractId:             PublicGroupID + ":v1",
+			GroupId:                PublicGroupID,
+			Version:                1,
+			EffectiveAt:            nowUnix,
+			AllowPublicSwarmBridge: false,
+			DefaultSwarmVisibility: pbv1.SwarmVisibility_SWARM_VISIBILITY_PUBLIC_OPEN,
+		}
+		if serr := gm.identity.SignGroupContract(pubContract); serr != nil {
+			return nil, fmt.Errorf("ensure public group: sign contract: %w", serr)
+		}
+		if uerr := gm.repo.UpsertGroupContract(ctx, pubContract); uerr != nil {
+			return nil, fmt.Errorf("ensure public group: persist contract: %w", uerr)
+		}
+	}
+
+	for _, addrStr := range bootstrapAddrs {
+		trimmed := strings.TrimSpace(addrStr)
+		if trimmed == "" {
+			continue
+		}
+		if _, cerr := gm.host.ConnectMultiaddr(ctx, trimmed); cerr != nil {
+			gm.logger.Debug("ensure public group: bootstrap connect failed", "addr", trimmed, "err", cerr)
+		}
+	}
+
+	return gm.groupSummary(ctx, PublicGroupID)
+}
+
 // CreateGroup creates a new Tier 0, Tier 1 (Dyadic), or Tier N (Private) group with default
 // strict ISOLATED visibility governance (allow_public_swarm_bridge = false).
 func (gm *GroupManager) CreateGroup(
@@ -336,6 +414,20 @@ func (gm *GroupManager) CreateGroupWithPolicy(
 			return nil, err
 		}
 		return gm.groupSummary(ctx, gid)
+	}
+	if tier == pbv1.GroupTier_GROUP_TIER_PUBLIC {
+		resolvedDefault := defaultVisibility
+		if resolvedDefault == pbv1.SwarmVisibility_SWARM_VISIBILITY_UNSPECIFIED {
+			resolvedDefault = pbv1.SwarmVisibility_SWARM_VISIBILITY_PUBLIC_OPEN
+		}
+		previewContract := &pbv1.GroupContract{
+			AllowPublicSwarmBridge: allowPublicSwarmBridge,
+			DefaultSwarmVisibility: resolvedDefault,
+		}
+		if err := contract.ValidateContractVisibility(tier, previewContract); err != nil {
+			return nil, fmt.Errorf("create group: %w", err)
+		}
+		return gm.EnsurePublicGroup(ctx, name, localPoolCapBytes, nil)
 	}
 	if name == "" {
 		return nil, errors.New("create group: name must not be empty")
@@ -597,6 +689,13 @@ func (gm *GroupManager) PublishEvent(ctx context.Context, groupID string, eventT
 	inserted, err := gm.validateAndPersistEvent(ctx, group, ev)
 	if err != nil {
 		return nil, fmt.Errorf("publish event %s: %w", groupID, err)
+	}
+
+	// GROUP_TIER_PUBLIC has group_secret = NULL and avoids global GossipSub/DAG flooding
+	// (discovery uses federated Ultrapeer Search over /peerpolis/search/1.0.0 per SPEC.md Section 4.2).
+	if group.Tier == pbv1.GroupTier_GROUP_TIER_PUBLIC {
+		_ = inserted
+		return ev, nil
 	}
 
 	evBytes, err := ppcrypto.MarshalDeterministic(ev)
@@ -928,6 +1027,11 @@ func (gm *GroupManager) PublishPrivatePEX(
 		return fmt.Errorf("publish private pex %s: sign: %w", groupID, err)
 	}
 	gm.recordObservedPEX(ann)
+
+	// GROUP_TIER_PUBLIC has no GroupSecret and relies on standard publicClient discovery.
+	if group.Tier == pbv1.GroupTier_GROUP_TIER_PUBLIC {
+		return nil
+	}
 
 	wire, err := EncodePrivatePEXPlaintext(ann)
 	if err != nil {
@@ -1592,6 +1696,9 @@ func (gm *GroupManager) RotateGroupKey(ctx context.Context, groupID string, revo
 	if group.Tier == pbv1.GroupTier_GROUP_TIER_SELF {
 		return 0, 0, errors.New("rotate group key: cannot rotate deterministic Tier 0 self-group secret")
 	}
+	if group.Tier == pbv1.GroupTier_GROUP_TIER_PUBLIC {
+		return 0, 0, errors.New("rotate group key: public group does not use a symmetric group secret")
+	}
 	isAdmin, err := gm.isGroupAdmin(ctx, groupID, gm.identity.UserID())
 	if err != nil {
 		return 0, 0, fmt.Errorf("rotate group key %s: check admin role: %w", groupID, err)
@@ -1822,6 +1929,11 @@ func (gm *GroupManager) CheckTopicRotation(ctx context.Context) error {
 }
 
 func (gm *GroupManager) ensureGroupTopic(g *storage.GroupRecord) error {
+	// GROUP_TIER_PUBLIC has group_secret = NULL and uses Ultrapeer Search (/peerpolis/search/1.0.0)
+	// rather than replicating a global encrypted GossipSub log.
+	if g.Tier == pbv1.GroupTier_GROUP_TIER_PUBLIC {
+		return nil
+	}
 	if len(g.GroupSecret) != ppcrypto.GroupSecretSize {
 		return fmt.Errorf("group %s: invalid group secret length %d", g.GroupID, len(g.GroupSecret))
 	}

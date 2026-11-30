@@ -186,7 +186,7 @@ func runGroupCommand(ctx context.Context, client pbv1.DaemonServiceClient, args 
 			defaultVisStr     string
 		)
 		fs.StringVar(&name, "name", "", "Group name")
-		fs.StringVar(&tierStr, "tier", "private", "Group tier: private, dyadic, self")
+		fs.StringVar(&tierStr, "tier", "private", "Group tier: private, dyadic, self, public")
 		fs.Uint64Var(&poolCap, "pool-cap", 0, "Local donated storage pool cap in bytes")
 		fs.BoolVar(&allowPublicBridge, "allow-public-bridge", false, "Allow HYBRID_RECIPROCAL public BitTorrent swarm bridging in group contract")
 		fs.StringVar(&defaultVisStr, "default-visibility", "", "Default swarm visibility: isolated, hybrid, public")
@@ -249,18 +249,30 @@ func runGroupCommand(ctx context.Context, client pbv1.DaemonServiceClient, args 
 
 	case "join":
 		fs := flag.NewFlagSet("group join", flag.ContinueOnError)
-		var token string
+		var (
+			token          string
+			publicGroup    bool
+			bootstrapAddrs stringListFlag
+		)
 		fs.StringVar(&token, "token", "", "Signed invite token")
+		fs.BoolVar(&publicGroup, "public", false, "Opt into the canonical Public Group (GROUP_TIER_PUBLIC)")
+		fs.Var(&bootstrapAddrs, "bootstrap", "Bootstrap / Ultrapeer multiaddr for Public Group (repeatable or comma-separated)")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
-		if token == "" && fs.NArg() > 0 {
-			token = fs.Arg(0)
+		if !publicGroup {
+			if token == "" && fs.NArg() > 0 {
+				token = fs.Arg(0)
+			}
+			if token == "" {
+				return errors.New("invite token is required (or pass --public)")
+			}
 		}
-		if token == "" {
-			return errors.New("invite token is required")
-		}
-		resp, err := client.JoinGroup(ctx, &pbv1.JoinGroupRequest{InviteToken: token})
+		resp, err := client.JoinGroup(ctx, &pbv1.JoinGroupRequest{
+			InviteToken:    token,
+			PublicGroup:    publicGroup,
+			BootstrapAddrs: bootstrapAddrs,
+		})
 		if err != nil {
 			return fmt.Errorf("group join: %w", err)
 		}
@@ -483,8 +495,10 @@ func parseTier(s string) (pbv1.GroupTier, error) {
 		return pbv1.GroupTier_GROUP_TIER_DYADIC, nil
 	case "private", "n", "":
 		return pbv1.GroupTier_GROUP_TIER_PRIVATE, nil
+	case "public", "global", "4":
+		return pbv1.GroupTier_GROUP_TIER_PUBLIC, nil
 	default:
-		return pbv1.GroupTier_GROUP_TIER_UNSPECIFIED, fmt.Errorf("invalid tier %q (expected private, dyadic, or self)", s)
+		return pbv1.GroupTier_GROUP_TIER_UNSPECIFIED, fmt.Errorf("invalid tier %q (expected private, dyadic, self, or public)", s)
 	}
 }
 
@@ -759,8 +773,16 @@ func runSearchCommand(ctx context.Context, client pbv1.DaemonServiceClient, args
 	}
 	for _, h := range resp.GetHits() {
 		tagStr := formatTagsInline(h.GetTags())
-		if _, err := fmt.Fprintf(out, "%s\tgroup=%s(%s)\tvis=%s\tsize=%d\tmime=%s\tinfo_hash_v2=%s\tpieces_root=%s\tstream=%s\ttags=%s\n",
-			h.GetRelativePath(), h.GetGroupName(), h.GetGroupId(), h.GetSwarmVisibility().String(),
+		source := "local"
+		if h.GetRemote() {
+			if h.GetSourcePeerId() != "" {
+				source = "ultrapeer:" + h.GetSourcePeerId()
+			} else {
+				source = "ultrapeer"
+			}
+		}
+		if _, err := fmt.Fprintf(out, "%s\tgroup=%s(%s)\tsource=%s\tvis=%s\tsize=%d\tmime=%s\tinfo_hash_v2=%s\tpieces_root=%s\tstream=%s\ttags=%s\n",
+			h.GetRelativePath(), h.GetGroupName(), h.GetGroupId(), source, h.GetSwarmVisibility().String(),
 			h.GetSizeBytes(), h.GetMimeType(), h.GetInfoHashV2Hex(), h.GetPiecesRootHex(), h.GetStreamUrl(), tagStr); err != nil {
 			return err
 		}
@@ -1296,12 +1318,12 @@ Commands:
   identity
   stream-url <group_id> <pieces_root_hex>
   events watch [--group <group_id>...] [--swarm-progress] [--interval-ms N]
-  group create --name <name> [--tier private|dyadic|self] [--pool-cap <bytes>] [--allow-public-bridge] [--default-visibility isolated|hybrid|public]
+  group create --name <name> [--tier private|dyadic|self|public] [--pool-cap <bytes>] [--allow-public-bridge] [--default-visibility isolated|hybrid|public]
   group info --group <group_id>
   group members --group <group_id>
   group rotate-key --group <group_id> [--revoke <user_id>]
   group invite --group <group_id> [--ttl 24h]
-  group join <invite_token>
+  group join <invite_token> | --public [--bootstrap <multiaddr>,...]
   group list
   group events --group <group_id> [--heads-only] [--limit N]
   group publish --group <group_id> --type <event_type> [--payload <text>]

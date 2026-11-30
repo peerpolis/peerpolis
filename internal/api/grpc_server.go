@@ -26,7 +26,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const daemonVersion = "0.5.0-m5"
+const daemonVersion = "0.6.0-m6a"
 
 // GRPCServer exposes the local DaemonService Control API over Unix Domain Socket or loopback TCP.
 type GRPCServer struct {
@@ -38,6 +38,7 @@ type GRPCServer struct {
 	swarm             *data.SwarmEngine
 	watcher           *indexer.Watcher
 	searchIdx         search.SearchIndex
+	ultrapeer         *search.UltrapeerRouter
 	channels          *control.ChannelManager
 	contracts         *contract.Engine
 	httpStreamBaseURL string
@@ -60,6 +61,12 @@ func (s *GRPCServer) AttachDataPlane(repo *storage.Repository, swarm *data.Swarm
 func (s *GRPCServer) AttachSearchAndChannels(searchIdx search.SearchIndex, channels *control.ChannelManager) {
 	s.searchIdx = searchIdx
 	s.channels = channels
+}
+
+// AttachUltrapeer wires the Milestone 6A UltrapeerRouter into the gRPC server so Public Group
+// bootstrap peers are registered for federated search automatically.
+func (s *GRPCServer) AttachUltrapeer(u *search.UltrapeerRouter) {
+	s.ultrapeer = u
 }
 
 // AttachContractEngine wires the Milestone 4 ContractEngine into the gRPC server.
@@ -244,8 +251,22 @@ func (s *GRPCServer) CreateInvite(ctx context.Context, req *pbv1.CreateInviteReq
 }
 
 func (s *GRPCServer) JoinGroup(ctx context.Context, req *pbv1.JoinGroupRequest) (*pbv1.JoinGroupResponse, error) {
+	if req.GetPublicGroup() {
+		summary, err := s.groups.EnsurePublicGroup(ctx, "", 0, req.GetBootstrapAddrs())
+		if err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "join public group: %v", err)
+		}
+		if s.ultrapeer != nil {
+			for _, addrStr := range req.GetBootstrapAddrs() {
+				if trimmed := strings.TrimSpace(addrStr); trimmed != "" {
+					_, _ = s.ultrapeer.ConnectAndAddUltrapeer(ctx, trimmed)
+				}
+			}
+		}
+		return &pbv1.JoinGroupResponse{Group: summary}, nil
+	}
 	if req.GetInviteToken() == "" {
-		return nil, status.Error(codes.InvalidArgument, "invite_token is required")
+		return nil, status.Error(codes.InvalidArgument, "invite_token is required (or set public_group=true)")
 	}
 	summary, err := s.groups.JoinGroupWithInvite(ctx, []byte(req.GetInviteToken()))
 	if err != nil {
@@ -522,6 +543,8 @@ func (s *GRPCServer) Search(ctx context.Context, req *pbv1.SearchRequest) (*pbv1
 			CreatedAt:       h.CreatedAt,
 			Rank:            h.Rank,
 			StreamUrl:       BuildStreamURL(s.httpStreamBaseURL, h.GroupID, piecesRootHex),
+			Remote:          h.Remote,
+			SourcePeerId:    h.SourcePeerID,
 		})
 	}
 	return &pbv1.SearchResponse{Hits: out}, nil

@@ -209,3 +209,39 @@ message StorageAuditResponse {
   bytes proof_hash = 2;         // SHA256(nonce || raw_16KiB_block_bytes)
   bytes responder_signature = 3;
 }
+
+// ==========================================
+// 7. FEDERATED ULTRAPEER SEARCH (/peerpolis/search/1.0.0)
+// ==========================================
+
+message BloomFilterSummary {
+  string group_id = 1;
+  string peer_id = 2;           // Leaf libp2p PeerID
+  bytes bitset = 3;             // Packed Bloom filter bit array
+  uint32 num_bits = 4;          // Total bit count m
+  uint32 num_hashes = 5;        // Number of hash functions k
+  uint32 item_count = 6;        // Indexed token count
+  uint64 generation = 7;        // Monotonic update counter
+  int64 updated_at = 8;         // Unix timestamp (seconds)
+  bytes signature = 9;          // Ed25519 signature by leaf NodeKey over fields 1-8
+}
+
+message UltrapeerSearchQuery {
+  string query_id = 1;          // Unique ID for deduplication & loop prevention
+  string group_id = 2;          // Target group (GROUP_TIER_PUBLIC or large group)
+  string query = 3;             // Raw user search query
+  repeated string tokens = 4;   // Normalized lowercase diacritic-stripped query tokens
+  string mime_type_prefix = 5;  // Optional MIME prefix filter (e.g. "audio/")
+  uint32 ttl = 6;               // Remaining hop count (default 3; dropped when 0)
+  uint32 limit = 7;             // Maximum manifests requested
+  string origin_peer_id = 8;    // Originating peer ID (prevents echo back)
+  int64 issued_at = 9;          // Unix timestamp (seconds)
+}
+
+message UltrapeerSearchResponse {
+  string query_id = 1;
+  string group_id = 2;
+  repeated ContentManifest manifests = 3; // Signed ContentManifest stubs
+  string responder_peer_id = 4;
+  repeated string source_peer_ids = 5;    // Optional source PeerID parallel to manifests
+}

@@ -1,0 +1,661 @@
+package node
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/peerpolis/peerpolis/internal/api"
+	"github.com/peerpolis/peerpolis/internal/config"
+	"github.com/peerpolis/peerpolis/internal/contract"
+	"github.com/peerpolis/peerpolis/internal/control"
+	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
+	"github.com/peerpolis/peerpolis/internal/data"
+	"github.com/peerpolis/peerpolis/internal/indexer"
+	"github.com/peerpolis/peerpolis/internal/search"
+	"github.com/peerpolis/peerpolis/internal/storage"
+	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
+	"golang.org/x/sync/errgroup"
+)
+
+// Node is an embeddable pure-Go PeerPolis daemon instance (CGO_ENABLED=0).
+// It encapsulates all Control Plane, Data Plane, Contract Engine, Search, gRPC,
+// and HTTP Range streaming subsystems for peerpolisd and embedded Go/mobile hosts.
+type Node struct {
+	paths  config.Paths
+	cfg    config.Config
+	logger *slog.Logger
+
+	identity       *ppcrypto.Identity
+	db             *storage.DB
+	repo           *storage.Repository
+	host           *control.Host
+	groupMgr       *control.GroupManager
+	authTransport  *data.AuthTransport
+	dedupStore     *data.DedupStore
+	swarmEngine    *data.SwarmEngine
+	searchIdx      *search.LocalFTSIndex
+	ultrapeer      *search.UltrapeerRouter
+	channelMgr     *control.ChannelManager
+	contractEngine *contract.Engine
+	mountWatcher   *indexer.Watcher
+	httpStreamSrv  *api.HTTPStreamServer
+	grpcSrv        *api.GRPCServer
+
+	ultrapeerBootstrapAddrs []string
+
+	mu        sync.Mutex
+	started   bool
+	stopped   bool
+	runCancel context.CancelFunc
+	eg        *errgroup.Group
+	waitDone  chan struct{}
+	waitErr   error
+}
+
+// New initializes all PeerPolis daemon subsystems and binds the local gRPC and HTTP streaming listeners.
+// Call Start(ctx) to launch background loops and begin serving requests, and Stop(ctx) for graceful shutdown.
+func New(ctx context.Context, cfg Config) (*Node, error) {
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	}
+
+	paths, err := config.ResolvePaths(cfg.DataDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve paths: %w", err)
+	}
+	if err := paths.EnsureDirs(); err != nil {
+		return nil, fmt.Errorf("ensure directories: %w", err)
+	}
+
+	fileCfg, err := config.Load(paths.ConfigPath)
+	if err != nil {
+		return nil, fmt.Errorf("load config: %w", err)
+	}
+	if strings.TrimSpace(cfg.GRPCAddr) != "" {
+		fileCfg.Listen.GRPCAddr = strings.TrimSpace(cfg.GRPCAddr)
+	} else if _, statErr := os.Stat(paths.ConfigPath); errors.Is(statErr, os.ErrNotExist) {
+		fileCfg.Listen.GRPCAddr = paths.DefaultGRPCSocketAddr()
+	}
+	if strings.TrimSpace(cfg.HTTPStreamAddr) != "" {
+		fileCfg.Listen.HTTPStreamAddr = strings.TrimSpace(cfg.HTTPStreamAddr)
+	}
+	if len(cfg.P2PAddrs) > 0 {
+		var parsed []string
+		for _, a := range cfg.P2PAddrs {
+			if trimmed := strings.TrimSpace(a); trimmed != "" {
+				parsed = append(parsed, trimmed)
+			}
+		}
+		if len(parsed) > 0 {
+			fileCfg.Listen.P2PAddrs = parsed
+		}
+	}
+	if strings.TrimSpace(cfg.PrivateDirectAddr) != "" {
+		fileCfg.DataPlane.PrivateDirectAddr = strings.TrimSpace(cfg.PrivateDirectAddr)
+	}
+	if strings.TrimSpace(cfg.PublicListenAddr) != "" {
+		fileCfg.DataPlane.PublicListenAddr = strings.TrimSpace(cfg.PublicListenAddr)
+	}
+	if cfg.DisablePublicBTNetwork {
+		fileCfg.DataPlane.EnablePublicDHT = false
+		fileCfg.DataPlane.EnablePublicTrackers = false
+		fileCfg.DataPlane.EnablePublicPEX = false
+	}
+	if cfg.IsUltrapeer {
+		fileCfg.Search.IsUltrapeer = true
+	}
+	if cfg.LargeGroupPeerThreshold > 0 {
+		fileCfg.Search.LargeGroupPeerThreshold = cfg.LargeGroupPeerThreshold
+	}
+	if cfg.QueryTTL > 0 {
+		fileCfg.Search.QueryTTL = cfg.QueryTTL
+	}
+	bootstrapUltrapeers := append([]string(nil), fileCfg.Search.UltrapeerBootstrapAddrs...)
+	for _, a := range cfg.UltrapeerBootstrapAddrs {
+		if trimmed := strings.TrimSpace(a); trimmed != "" {
+			bootstrapUltrapeers = append(bootstrapUltrapeers, trimmed)
+		}
+	}
+
+	passphrase := resolvePassphrase(cfg.Passphrase)
+	deviceName := resolveDeviceName(cfg.DeviceName)
+
+	id, err := loadOrCreateIdentity(paths, deviceName, []byte(passphrase), logger)
+	if err != nil {
+		return nil, err
+	}
+
+	n := &Node{
+		paths:                   paths,
+		cfg:                     fileCfg,
+		logger:                  logger,
+		identity:                id,
+		ultrapeerBootstrapAddrs: bootstrapUltrapeers,
+	}
+
+	cleanupOnErr := true
+	defer func() {
+		if cleanupOnErr {
+			shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = n.closeResources(shutCtx)
+		}
+	}()
+
+	db, err := storage.Open(ctx, paths.DBPath)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite db: %w", err)
+	}
+	n.db = db
+	n.repo = storage.NewRepository(db)
+
+	host, err := control.NewHost(ctx, id, control.HostConfig{
+		ListenAddrs: fileCfg.Listen.P2PAddrs,
+		EnableMDNS:  !cfg.DisableMDNS,
+		EnableDHT:   !cfg.DisableDHT,
+		EnableNAT:   !cfg.DisableNAT,
+		Logger:      logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("start libp2p host: %w", err)
+	}
+	n.host = host
+
+	groupMgr, err := control.NewGroupManager(ctx, host, n.repo, control.GroupManagerConfig{
+		AutoEnsureSelfGroup: true,
+		Logger:              logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("start group manager: %w", err)
+	}
+	n.groupMgr = groupMgr
+
+	authTransport, err := data.NewAuthTransport(host.Raw(), data.AuthTransportConfig{
+		DirectListenAddr: fileCfg.DataPlane.PrivateDirectAddr,
+		Logger:           logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("start auth transport: %w", err)
+	}
+	n.authTransport = authTransport
+
+	dedupStore, err := data.NewDedupStore(paths.GroupPoolDir)
+	if err != nil {
+		return nil, fmt.Errorf("init dedup store: %w", err)
+	}
+	n.dedupStore = dedupStore
+
+	swarmEngine, err := data.NewSwarmEngine(data.SwarmEngineConfig{
+		Identity:             id,
+		ManifestsDir:         paths.ManifestsDir,
+		StreamCacheDir:       paths.StreamCacheDir,
+		DedupStore:           dedupStore,
+		Auth:                 authTransport,
+		Groups:               &groupContextAdapter{gm: groupMgr},
+		StreamCatalog:        api.NewStreamCatalogAdapter(n.repo, groupMgr),
+		PublishPEX:           groupMgr.PublishPrivatePEX,
+		Logger:               logger,
+		PublicListenAddr:     fileCfg.DataPlane.PublicListenAddr,
+		EnablePublicDHT:      fileCfg.DataPlane.EnablePublicDHT && !cfg.DisableDHT,
+		EnablePublicTrackers: fileCfg.DataPlane.EnablePublicTrackers,
+		EnablePublicPEX:      fileCfg.DataPlane.EnablePublicPEX,
+		DisablePublicUTP:     cfg.DisablePublicBTNetwork,
+		DisablePublicIPv6:    cfg.DisablePublicBTNetwork,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("start swarm engine: %w", err)
+	}
+	n.swarmEngine = swarmEngine
+
+	groupMgr.SetPrivatePEXHandler(func(pctx context.Context, ann *pbv1.PrivatePEXAnnouncement) {
+		if perr := swarmEngine.AddGroupPeer(pctx, ann.GroupId, ann.InfoHashV2, data.PeerEndpoint{
+			Libp2pPeerID: ann.Libp2PPeerId,
+			DirectAddrs:  ann.DirectAddrs,
+			IsSeeder:     ann.IsSeeder,
+		}); perr != nil {
+			logger.Debug("add group peer from private pex failed", "group_id", ann.GroupId, "err", perr)
+		}
+	})
+
+	searchIdx, err := search.NewLocalFTSIndex(n.repo)
+	if err != nil {
+		return nil, fmt.Errorf("init search index: %w", err)
+	}
+	n.searchIdx = searchIdx
+
+	ultrapeer, err := search.NewUltrapeerRouter(host.Raw(), id, n.repo, search.UltrapeerConfig{
+		IsUltrapeer:             fileCfg.Search.IsUltrapeer,
+		DefaultTTL:              fileCfg.Search.QueryTTL,
+		LargeGroupPeerThreshold: fileCfg.Search.LargeGroupPeerThreshold,
+		GroupPeers:              &ultrapeerGroupAdapter{gm: groupMgr},
+		Logger:                  logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init ultrapeer router: %w", err)
+	}
+	n.ultrapeer = ultrapeer
+	searchIdx.SetFederatedSearcher(ultrapeer)
+	groupMgr.SetCatalogIndexer(searchIdx)
+
+	channelMgr, err := control.NewChannelManager(groupMgr, n.repo, control.ChannelManagerConfig{
+		GroupPoolDir:          paths.GroupPoolDir,
+		Swarm:                 &channelSwarmAdapter{engine: swarmEngine},
+		Logger:                logger,
+		DisableDirectAutoSeed: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init channel service: %w", err)
+	}
+	n.channelMgr = channelMgr
+
+	contractEngine, err := contract.NewEngine(
+		host.Raw(),
+		id,
+		n.repo,
+		&contractControlAdapter{gm: groupMgr},
+		&contractSwarmAdapter{engine: swarmEngine},
+		contract.EngineConfig{
+			GroupPoolDir: paths.GroupPoolDir,
+			Logger:       logger,
+		},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("init contract engine: %w", err)
+	}
+	n.contractEngine = contractEngine
+
+	groupMgr.SetEventHook(contractEngine.HandleGroupEvent)
+	authTransport.SetPeerAdmissionFunc(contractEngine.ValidatePeerDownloadAllowed)
+
+	mountWatcher, err := indexer.NewWatcher(func(wctx context.Context, target indexer.WatchTarget) {
+		mounts, merr := n.repo.ListShareMounts(wctx, target.GroupID)
+		if merr != nil {
+			logger.Warn("reindex watcher: list share mounts failed", "group_id", target.GroupID, "err", merr)
+			return
+		}
+		for _, m := range mounts {
+			if m.LocalPath != target.LocalPath {
+				continue
+			}
+			excludes, _ := n.repo.ListChildMountsOtherGroups(wctx, m.LocalPath, m.GroupID)
+			manifest, ierr := swarmEngine.IndexAndSeed(wctx, data.IndexRequest{
+				GroupID:              m.GroupID,
+				LocalPath:            m.LocalPath,
+				SwarmVisibility:      m.SwarmVisibility,
+				GenerateHybrid:       len(m.InfoHashV1) == 20,
+				RequestProactiveSeed: m.RequestProactiveSeed,
+				ExcludeSubpaths:      excludes,
+			})
+			if ierr != nil {
+				logger.Warn("reindex watcher: index failed", "group_id", m.GroupID, "path", m.LocalPath, "err", ierr)
+				continue
+			}
+			m.InfoHashV2 = manifest.InfoHashV2
+			m.InfoHashV1 = manifest.InfoHashV1
+			m.LastIndexedAt = manifest.CreatedAt
+			_ = n.repo.UpsertShareMount(wctx, m)
+			if _, perr := groupMgr.PublishManifest(wctx, m.GroupID, manifest); perr != nil {
+				logger.Warn("reindex watcher: publish manifest failed", "group_id", m.GroupID, "err", perr)
+			}
+		}
+	}, 0, logger)
+	if err != nil {
+		return nil, fmt.Errorf("start mount watcher: %w", err)
+	}
+	n.mountWatcher = mountWatcher
+
+	// Restore persisted local ShareMounts so seeding resumes across restarts.
+	if savedMounts, merr := n.repo.ListShareMounts(ctx, ""); merr == nil {
+		for _, m := range savedMounts {
+			excludes, _ := n.repo.ListChildMountsOtherGroups(ctx, m.LocalPath, m.GroupID)
+			if _, ierr := swarmEngine.IndexAndSeed(ctx, data.IndexRequest{
+				GroupID:              m.GroupID,
+				LocalPath:            m.LocalPath,
+				SwarmVisibility:      m.SwarmVisibility,
+				GenerateHybrid:       len(m.InfoHashV1) == 20,
+				RequestProactiveSeed: m.RequestProactiveSeed,
+				ExcludeSubpaths:      excludes,
+			}); ierr != nil {
+				logger.Warn("failed restoring share mount on startup", "group_id", m.GroupID, "path", m.LocalPath, "err", ierr)
+				continue
+			}
+			_ = mountWatcher.AddMount(indexer.WatchTarget{
+				GroupID:         m.GroupID,
+				LocalPath:       m.LocalPath,
+				ExcludeSubpaths: excludes,
+			})
+		}
+	}
+
+	httpStreamSrv, err := api.NewHTTPStreamServer(swarmEngine, api.HTTPStreamConfig{
+		ListenAddr:         fileCfg.Listen.HTTPStreamAddr,
+		AllowedCORSOrigins: fileCfg.Listen.AllowedCORSOrigins,
+		Logger:             logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("start http stream server: %w", err)
+	}
+	n.httpStreamSrv = httpStreamSrv
+
+	grpcSrv, err := api.NewGRPCServer(fileCfg.Listen.GRPCAddr, host, groupMgr)
+	if err != nil {
+		return nil, fmt.Errorf("start grpc server: %w", err)
+	}
+	grpcSrv.AttachDataPlane(n.repo, swarmEngine, mountWatcher)
+	grpcSrv.AttachSearchAndChannels(searchIdx, channelMgr)
+	grpcSrv.AttachUltrapeer(ultrapeer)
+	grpcSrv.AttachContractEngine(contractEngine)
+	grpcSrv.SetHTTPStreamBaseURL(httpStreamSrv.BaseURL())
+	grpcSrv.SetPrivateBTAddr(authTransport.DirectAddr())
+	n.grpcSrv = grpcSrv
+
+	cleanupOnErr = false
+	return n, nil
+}
+
+// Start launches all background daemon subsystems (Control Plane, Contract Engine, Mount Watcher,
+// Ultrapeer Router, gRPC server, HTTP Range streaming server, and stream-cache cleaner) under an
+// errgroup and returns once the node is live and serving requests.
+func (n *Node) Start(ctx context.Context) error {
+	n.mu.Lock()
+	if n.stopped {
+		n.mu.Unlock()
+		return errors.New("start node: node is already stopped")
+	}
+	if n.started {
+		n.mu.Unlock()
+		return errors.New("start node: node is already started")
+	}
+
+	runCtx, runCancel := context.WithCancel(context.Background())
+	eg, gctx := errgroup.WithContext(runCtx)
+	waitDone := make(chan struct{})
+
+	n.started = true
+	n.runCancel = runCancel
+	n.eg = eg
+	n.waitDone = waitDone
+	n.mu.Unlock()
+
+	// Tie caller ctx cancellation into runCancel if caller cancels before Stop.
+	if ctx != nil && ctx.Done() != nil {
+		go func() {
+			select {
+			case <-ctx.Done():
+				runCancel()
+			case <-waitDone:
+			}
+		}()
+	}
+
+	// Best-effort connect configured Ultrapeer bootstrap peers.
+	for _, addrStr := range n.ultrapeerBootstrapAddrs {
+		dialCtx, dialCancel := context.WithTimeout(gctx, 5*time.Second)
+		if _, err := n.ultrapeer.ConnectAndAddUltrapeer(dialCtx, addrStr); err != nil {
+			n.logger.Debug("ultrapeer bootstrap connect failed", "addr", addrStr, "err", err)
+		}
+		dialCancel()
+	}
+
+	eg.Go(func() error {
+		return n.groupMgr.Run(gctx)
+	})
+	eg.Go(func() error {
+		return n.contractEngine.Start(gctx)
+	})
+	eg.Go(func() error {
+		return n.mountWatcher.Run(gctx)
+	})
+	eg.Go(func() error {
+		return n.ultrapeer.Run(gctx)
+	})
+	eg.Go(func() error {
+		return n.grpcSrv.Serve(gctx)
+	})
+	eg.Go(func() error {
+		return n.httpStreamSrv.Serve(gctx)
+	})
+	eg.Go(func() error {
+		ttl := time.Duration(n.cfg.Storage.StreamCacheTTLSeconds) * time.Second
+		if ttl <= 0 {
+			ttl = time.Duration(config.DefaultStreamCacheTTLSeconds) * time.Second
+		}
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-gctx.Done():
+				return nil
+			case <-ticker.C:
+				if _, _, cerr := n.swarmEngine.CleanStreamCache(gctx, ttl, n.cfg.Storage.StreamCacheMaxBytes); cerr != nil && !errors.Is(cerr, context.Canceled) {
+					n.logger.Warn("stream cache cleanup failed", "err", cerr)
+				}
+			}
+		}
+	})
+
+	go func() {
+		err := eg.Wait()
+		n.mu.Lock()
+		n.waitErr = err
+		n.mu.Unlock()
+		close(waitDone)
+	}()
+
+	n.logger.Info("peerpolis node started",
+		"user_id", n.identity.UserID(),
+		"peer_id", n.host.PeerID().String(),
+		"grpc_addr", n.grpcSrv.ListenURI(),
+		"http_stream_url", n.httpStreamSrv.BaseURL(),
+		"p2p_addrs", n.host.FullAddrs(),
+		"private_bt_addr", n.authTransport.DirectAddr(),
+		"public_bt_addr", n.swarmEngine.PublicListenAddr(),
+		"ultrapeer", n.ultrapeer.IsUltrapeer(),
+		"data_dir", n.paths.DataDir,
+	)
+	return nil
+}
+
+// Wait blocks until all background daemon subsystems started by Start have exited.
+func (n *Node) Wait() error {
+	n.mu.Lock()
+	waitDone := n.waitDone
+	n.mu.Unlock()
+	if waitDone == nil {
+		return nil
+	}
+	<-waitDone
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if errors.Is(n.waitErr, context.Canceled) {
+		return nil
+	}
+	return n.waitErr
+}
+
+// Stop gracefully shuts down all daemon subsystems, drains background goroutines, stops swarms,
+// and checkpoints the SQLite WAL. Stop is safe to call multiple times.
+func (n *Node) Stop(ctx context.Context) error {
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+	}
+
+	n.mu.Lock()
+	if n.stopped {
+		n.mu.Unlock()
+		return nil
+	}
+	n.stopped = true
+	started := n.started
+	runCancel := n.runCancel
+	waitDone := n.waitDone
+	n.mu.Unlock()
+
+	if runCancel != nil {
+		runCancel()
+	}
+
+	var errs []error
+	if started && waitDone != nil {
+		select {
+		case <-waitDone:
+			n.mu.Lock()
+			werr := n.waitErr
+			n.mu.Unlock()
+			if werr != nil && !errors.Is(werr, context.Canceled) {
+				errs = append(errs, werr)
+			}
+		case <-ctx.Done():
+			errs = append(errs, fmt.Errorf("wait for daemon subsystems: %w", ctx.Err()))
+		}
+	}
+
+	if err := n.closeResources(ctx); err != nil {
+		errs = append(errs, err)
+	}
+
+	n.logger.Info("peerpolis node stopped")
+	return errors.Join(errs...)
+}
+
+func (n *Node) closeResources(ctx context.Context) error {
+	var errs []error
+
+	if n.grpcSrv != nil {
+		n.grpcSrv.Stop()
+		n.grpcSrv = nil
+	}
+	if n.httpStreamSrv != nil {
+		if err := n.httpStreamSrv.Shutdown(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			errs = append(errs, fmt.Errorf("shutdown http stream server: %w", err))
+		}
+		n.httpStreamSrv = nil
+	}
+	if n.mountWatcher != nil {
+		if err := n.mountWatcher.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close mount watcher: %w", err))
+		}
+		n.mountWatcher = nil
+	}
+	if n.contractEngine != nil {
+		n.contractEngine.Close()
+		n.contractEngine = nil
+	}
+	if n.ultrapeer != nil {
+		if err := n.ultrapeer.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close ultrapeer router: %w", err))
+		}
+		n.ultrapeer = nil
+	}
+	if n.swarmEngine != nil {
+		// SwarmEngine.Close also closes AuthTransport cleanly.
+		if err := n.swarmEngine.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close swarm engine: %w", err))
+		}
+		n.swarmEngine = nil
+		n.authTransport = nil
+	} else if n.authTransport != nil {
+		if err := n.authTransport.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close auth transport: %w", err))
+		}
+		n.authTransport = nil
+	}
+	if n.dedupStore != nil {
+		if err := n.dedupStore.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close dedup store: %w", err))
+		}
+		n.dedupStore = nil
+	}
+	if n.groupMgr != nil {
+		if err := n.groupMgr.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close group manager: %w", err))
+		}
+		n.groupMgr = nil
+	}
+	if n.host != nil {
+		if err := n.host.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close libp2p host: %w", err))
+		}
+		n.host = nil
+	}
+	if n.db != nil {
+		if err := n.db.Close(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("close sqlite db: %w", err))
+		}
+		n.db = nil
+	}
+	return errors.Join(errs...)
+}
+
+// GRPCAddr returns the canonical local gRPC dial address (unix:///... or 127.0.0.1:<port>).
+func (n *Node) GRPCAddr() string {
+	if n.grpcSrv == nil {
+		return ""
+	}
+	return n.grpcSrv.ListenURI()
+}
+
+// StreamBaseURL returns the local HTTP Range media streaming proxy base URL (e.g. http://127.0.0.1:17420).
+func (n *Node) StreamBaseURL() string {
+	if n.httpStreamSrv == nil {
+		return ""
+	}
+	return n.httpStreamSrv.BaseURL()
+}
+
+// UserID returns the node's canonical master UserID.
+func (n *Node) UserID() string {
+	if n.identity == nil {
+		return ""
+	}
+	return n.identity.UserID()
+}
+
+// PeerID returns the node's libp2p PeerID string.
+func (n *Node) PeerID() string {
+	if n.host == nil {
+		return ""
+	}
+	return n.host.PeerID().String()
+}
+
+// P2PAddrs returns the node's full libp2p listen multiaddrs (/p2p/<PeerID>).
+func (n *Node) P2PAddrs() []string {
+	if n.host == nil {
+		return nil
+	}
+	return n.host.FullAddrs()
+}
+
+func loadOrCreateIdentity(paths config.Paths, deviceName string, passphrase []byte, logger *slog.Logger) (*ppcrypto.Identity, error) {
+	now := time.Now().UTC()
+	if _, err := os.Stat(paths.UserKeyPath); err == nil {
+		id, lerr := ppcrypto.LoadIdentityFiles(paths.UserKeyPath, paths.NodeKeyPath, paths.DeviceCertPath, passphrase, now)
+		if lerr != nil {
+			return nil, fmt.Errorf("load persisted identity: %w", lerr)
+		}
+		logger.Info("loaded persisted identity", "user_id", id.UserID(), "device_name", id.DeviceCertificate().GetDeviceName())
+		return id, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("stat user key %q: %w", paths.UserKeyPath, err)
+	}
+
+	id, err := ppcrypto.GenerateIdentity(deviceName, now, 0)
+	if err != nil {
+		return nil, fmt.Errorf("generate identity: %w", err)
+	}
+	if err := ppcrypto.SaveIdentityFiles(paths.UserKeyPath, paths.NodeKeyPath, paths.DeviceCertPath, id, passphrase); err != nil {
+		return nil, fmt.Errorf("save identity files: %w", err)
+	}
+	logger.Info("generated new identity", "user_id", id.UserID(), "device_name", deviceName)
+	return id, nil
+}

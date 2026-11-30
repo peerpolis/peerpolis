@@ -201,6 +201,11 @@ func (gm *GroupManager) handleSyncStream(s network.Stream) {
 		_ = s.Reset()
 		return
 	}
+	if group.Tier == pbv1.GroupTier_GROUP_TIER_PUBLIC {
+		gm.logger.Debug("sync inbound: ignoring DAG sync for public group", "group_id", group.GroupID, "peer_id", remotePeer.String())
+		_ = s.Reset()
+		return
+	}
 
 	remoteHello, err := openSyncEnvelope(firstEnv, group)
 	if err != nil {
@@ -274,6 +279,9 @@ func (gm *GroupManager) SyncGroupWithPeer(ctx context.Context, groupID string, r
 	group, err := gm.repo.GetGroup(ctx, groupID)
 	if err != nil {
 		return fmt.Errorf("sync group %s: load group: %w", groupID, err)
+	}
+	if group.Tier == pbv1.GroupTier_GROUP_TIER_PUBLIC {
+		return nil
 	}
 
 	syncCtx, cancel := context.WithTimeout(ctx, syncStreamTimeout)

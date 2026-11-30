@@ -130,6 +130,8 @@ message CreateInviteResponse {
 
 message JoinGroupRequest {
   string invite_token = 1;
+  bool public_group = 2;               // Opt into canonical GROUP_TIER_PUBLIC without an invite token
+  repeated string bootstrap_addrs = 3; // Optional bootstrap / Ultrapeer multiaddrs for public group
 }
 
 message JoinGroupResponse {
@@ -275,6 +277,8 @@ message SearchHit {
   int64 created_at = 14;
   double rank = 15;
   string stream_url = 16; // Local HTTP Range streaming URL (e.g. http://127.0.0.1:17420/stream/{group_id}/{pieces_root_hex})
+  bool remote = 17;       // True when returned via federated Ultrapeer search
+  string source_peer_id = 18; // Originating/responding peer ID for federated hits
 }
 
 message SearchResponse {

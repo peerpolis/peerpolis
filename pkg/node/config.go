@@ -1,0 +1,76 @@
+package node
+
+import (
+	"log/slog"
+	"os"
+	"strings"
+)
+
+const defaultDevPassphrase = "peerpolis-local-dev-passphrase"
+
+// Config configures an embeddable pure-Go PeerPolis daemon Node (CGO_ENABLED=0).
+// Unset fields fall back to config.toml and XDG-compliant defaults.
+type Config struct {
+	// DataDir overrides the XDG data directory (defaults to $XDG_DATA_HOME/peerpolis or ~/.local/share/peerpolis).
+	DataDir string
+
+	// GRPCAddr overrides the local gRPC Control API listen address (e.g. "unix:///path/to/sock" or "127.0.0.1:0").
+	GRPCAddr string
+
+	// HTTPStreamAddr overrides the local HTTP Range media streaming proxy address (loopback only, e.g. "127.0.0.1:0").
+	HTTPStreamAddr string
+
+	// P2PAddrs overrides libp2p multiaddrs (e.g. "/ip4/127.0.0.1/tcp/0").
+	P2PAddrs []string
+
+	// PrivateDirectAddr overrides the direct SwarmAuthToken TCP listener address (default "0.0.0.0:0").
+	PrivateDirectAddr string
+
+	// PublicListenAddr overrides the publicClient BitTorrent listen address (default ":0").
+	PublicListenAddr string
+
+	// DeviceName sets the name embedded in newly generated DeviceCertificates (defaults to os.Hostname).
+	DeviceName string
+
+	// Passphrase unlocks/encrypts user.key.enc (falls back to PEERPOLIS_PASSPHRASE, then local dev default).
+	Passphrase string
+
+	// Control Plane discovery toggles.
+	DisableMDNS bool
+	DisableDHT  bool
+	DisableNAT  bool
+
+	// DisablePublicBTNetwork disables external Mainline DHT, public trackers, and public PEX on publicClient
+	// (useful for hermetic tests and offline deployments; NoUpload remains permanently false).
+	DisablePublicBTNetwork bool
+
+	// Federated Ultrapeer Search settings (Milestone 6A).
+	IsUltrapeer             bool
+	UltrapeerBootstrapAddrs []string
+	LargeGroupPeerThreshold int
+	QueryTTL                uint32
+
+	// Logger overrides the structured slog.Logger (defaults to text logger on os.Stdout).
+	Logger *slog.Logger
+}
+
+func resolveDeviceName(configured string) string {
+	if trimmed := strings.TrimSpace(configured); trimmed != "" {
+		return trimmed
+	}
+	hostName, err := os.Hostname()
+	if err != nil || strings.TrimSpace(hostName) == "" {
+		return "peerpolis-node"
+	}
+	return hostName
+}
+
+func resolvePassphrase(configured string) string {
+	if configured != "" {
+		return configured
+	}
+	if env := os.Getenv("PEERPOLIS_PASSPHRASE"); env != "" {
+		return env
+	}
+	return defaultDevPassphrase
+}

@@ -1342,6 +1342,108 @@ func (r *Repository) GetManifestByInfoHash(ctx context.Context, groupID string, 
 	return nil, ErrNotFound
 }
 
+// GetManifestByID returns the latest published ContentManifest matching (groupID, manifestID)
+// from the group's persisted MANIFEST_PUBLISH or CHANNEL_RELEASE event log.
+func (r *Repository) GetManifestByID(ctx context.Context, groupID, manifestID string) (*pbv1.ContentManifest, error) {
+	if groupID == "" || manifestID == "" {
+		return nil, ErrNotFound
+	}
+	rows, err := r.db.SQL().QueryContext(
+		ctx,
+		`SELECT event_type, raw_protobuf FROM group_events
+		 WHERE group_id = ? AND event_type IN ('MANIFEST_PUBLISH', 'CHANNEL_RELEASE')
+		 ORDER BY timestamp DESC, event_id DESC`,
+		groupID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get manifest by id %s/%s: %w", groupID, manifestID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	for rows.Next() {
+		var eventType string
+		var raw []byte
+		if err := rows.Scan(&eventType, &raw); err != nil {
+			return nil, fmt.Errorf("scan manifest event %s/%s: %w", groupID, manifestID, err)
+		}
+		var ev pbv1.GroupEvent
+		if err := proto.Unmarshal(raw, &ev); err != nil {
+			continue
+		}
+		switch eventType {
+		case "MANIFEST_PUBLISH":
+			var m pbv1.ContentManifest
+			if err := proto.Unmarshal(ev.Payload, &m); err != nil {
+				continue
+			}
+			if m.ManifestId == manifestID {
+				return &m, nil
+			}
+		case "CHANNEL_RELEASE":
+			var rel pbv1.ChannelReleaseEvent
+			if err := proto.Unmarshal(ev.Payload, &rel); err != nil || rel.Manifest == nil {
+				continue
+			}
+			if rel.Manifest.ManifestId == manifestID {
+				return rel.Manifest, nil
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate manifest events %s/%s: %w", groupID, manifestID, err)
+	}
+	return nil, ErrNotFound
+}
+
+// ListCatalogFilesByGroup returns all files_catalog entries indexed for groupID.
+func (r *Repository) ListCatalogFilesByGroup(ctx context.Context, groupID string) ([]CatalogFileRecord, error) {
+	if groupID == "" {
+		return nil, nil
+	}
+	rows, err := r.db.SQL().QueryContext(
+		ctx,
+		`SELECT manifest_id, group_id, owner_user_id, info_hash_v2, info_hash_v1,
+		        swarm_visibility, pieces_root, relative_path, file_name,
+		        size_bytes, mime_type, tags_json, created_at
+		 FROM files_catalog
+		 WHERE group_id = ?
+		 ORDER BY id ASC`,
+		groupID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list catalog files %s: %w", groupID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []CatalogFileRecord
+	for rows.Next() {
+		var (
+			rec      CatalogFileRecord
+			vis      int32
+			tagsJSON string
+		)
+		if err := rows.Scan(
+			&rec.ManifestID, &rec.GroupID, &rec.OwnerUserID, &rec.InfoHashV2, &rec.InfoHashV1,
+			&vis, &rec.PiecesRoot, &rec.RelativePath, &rec.FileName,
+			&rec.SizeBytes, &rec.MimeType, &tagsJSON, &rec.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan catalog file %s: %w", groupID, err)
+		}
+		rec.SwarmVisibility = pbv1.SwarmVisibility(vis)
+		if tagsJSON != "" && tagsJSON != "{}" {
+			var tags map[string]string
+			if uerr := json.Unmarshal([]byte(tagsJSON), &tags); uerr == nil && len(tags) > 0 {
+				rec.Tags = tags
+			}
+		}
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate catalog files %s: %w", groupID, err)
+	}
+	return out, nil
+}
+
 // GetGroupMember retrieves a single member record for (groupID, userID), or ErrNotFound.
 func (r *Repository) GetGroupMember(ctx context.Context, groupID, userID string) (*GroupMemberRecord, error) {
 	var rec GroupMemberRecord
