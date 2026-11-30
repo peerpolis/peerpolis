@@ -589,6 +589,7 @@ peerpolis/
 │       └── api.proto               # Local gRPC Daemon API
 ├── pkg/
 │   └── protocol/v1/                # Generated Go Protobuf & gRPC stubs
+│   └── node/                       # Embeddable pure-Go daemon lifecycle API (Start/Stop/Addrs)
 ├── cmd/
 │   ├── peerpolisd/                 # Background P2P daemon entrypoint
 │   │   └── main.go
@@ -800,12 +801,16 @@ Development is structured into seven incremental milestones. Each milestone prod
   * Local HTTP Range streaming server (`127.0.0.1:17420/stream/...`) with Head/Tail piece prioritization and sequential read-ahead buffer.
   * **Verification:** Stream a 40 MB FLAC track proactively seeded in a group directly into `mpv` or a browser on a peer that does not hold the file locally, with playback starting in under 2 seconds and working seek bar.
 
-### Milestone 6: Reference PoC UI ("PeerPolis Music") & Public Group Ultrapeers
-* **Goal:** End-to-end user experience and large-scale Public Group search.
-* **Packages:** `internal/search/ultrapeer.go`, external UI client repository (Tauri/Web or Python/Qt consuming the gRPC + HTTP Stream APIs).
+### Milestone 6A (Core Repo): Public Group Ultrapeers & Embeddable Node Package
+* **Goal:** Enable scalable federated search for the Public Group and expose an embeddable pure-Go daemon lifecycle API (`pkg/node`) for external desktop/mobile UIs.
+* **Packages:** `internal/search/ultrapeer.go`, `pkg/node/`, `cmd/peerpolisd/`.
 * **Deliverables:**
-  * Spotify-inspired desktop client showing Group Libraries, Subscribed Push Channels, per-group storage pool donation sliders, swarm visibility badges (`Isolated` / `Hybrid` / `Public`), and real-time swarm telemetry.
-  * Ultrapeer Bloom-filter search routing for the Public Group.
+  * Ultrapeer Bloom-filter search routing over `/peerpolis/search/1.0.0` (TTL=3, `query_id` deduplication, signed `ContentManifest` stub verification) merged transparently with local FTS5 results.
+  * Pure-Go `pkg/node` package encapsulating daemon startup/shutdown (`New`, `Start`, `Stop`, `GRPCAddr`, `StreamBaseURL`), with `cmd/peerpolisd` reduced to a thin CLI wrapper around `pkg/node`.
+  * **Verification:** 3-node Public Group Ultrapeer test (Leaf A → Ultrapeer B → Leaf C query routing, TTL enforcement, deduplication) plus `pkg/node` embeddable start/stop lifecycle test under `CGO_ENABLED=0` and `-race`.
+
+### Milestone 6B (External Repo `peerpolis-music`): Qt6/QML Reference Client
+* Developed in the sibling repository `peerpolis-music`, consuming `proto/peerpolis/v1/api.proto` and the local HTTP Range streaming proxy without coupling GUI toolchains into the core Go repository.
 
 ---
 

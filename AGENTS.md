@@ -61,6 +61,7 @@ Follow the exact module structure (`github.com/peerpolis/peerpolis`) defined in 
 | `internal/search/` | Local multi-group SQLite FTS5 search and Public Group Ultrapeer routing. |
 | `internal/indexer/` | `fsnotify` mount watcher, BEP 52 / hybrid metainfo hashing, media tag extraction (FLAC/MP3/Opus/Ogg). |
 | `internal/api/` | Local gRPC control server and HTTP Range streaming proxy (`127.0.0.1:17420`). |
+| `pkg/node/` | Embeddable pure-Go daemon lifecycle API used by cmd/peerpolisd and future mobile/FFI wrappers (must remain CGO_ENABLED=0). |
 
 ### Registered Custom libp2p Stream Protocols
 * `/peerpolis/sync/1.0.0` — Merkle-DAG `GroupEvent` delta synchronization.
