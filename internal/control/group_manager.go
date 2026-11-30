@@ -106,6 +106,12 @@ type GroupManager struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
+	// eventMu serializes SQLite read-validate-persist transitions in validateAndPersistEvent
+	// so concurrent GossipSub and /peerpolis/sync/1.0.0 deliveries of the same event or
+	// channel release cannot race on monotonic sequence/version checks. Never held across
+	// external hooks or subscriber notifications.
+	eventMu sync.Mutex
+
 	mu                 sync.RWMutex
 	runtimes           map[string]*groupRuntime
 	subscribers        map[string][]chan *pbv1.GroupEvent
@@ -1115,6 +1121,41 @@ func (gm *GroupManager) validateAndPersistEvent(ctx context.Context, group *stor
 		return false, fmt.Errorf("validate event: derive author user_id: %w", err)
 	}
 
+	inserted, parsedRelease, relHook, evHook, err := gm.validateAndPersistEventLocked(ctx, group, ev, authorUserID)
+	if err != nil {
+		return false, err
+	}
+	if inserted {
+		if parsedRelease != nil && relHook != nil {
+			relHook(ctx, group.GroupID, proto.Clone(parsedRelease).(*pbv1.ChannelReleaseEvent))
+		}
+		if evHook != nil {
+			evHook(ctx, group.GroupID, proto.Clone(ev).(*pbv1.GroupEvent))
+		}
+		gm.notifySubscribers(group.GroupID, ev)
+	}
+	return inserted, nil
+}
+
+func (gm *GroupManager) validateAndPersistEventLocked(
+	ctx context.Context,
+	group *storage.GroupRecord,
+	ev *pbv1.GroupEvent,
+	authorUserID string,
+) (bool, *pbv1.ChannelReleaseEvent, ChannelReleaseHook, GroupEventHook, error) {
+	gm.eventMu.Lock()
+	defer gm.eventMu.Unlock()
+
+	// Idempotent fast-path: ev.EventId and its signature have already been cryptographically
+	// verified above, so an already-persisted event_id is guaranteed bit-for-bit identical.
+	alreadyExists, herr := gm.repo.HasGroupEvent(ctx, group.GroupID, ev.EventId)
+	if herr != nil {
+		return false, nil, nil, nil, fmt.Errorf("validate event: check existing event: %w", herr)
+	}
+	if alreadyExists {
+		return false, nil, nil, nil, nil
+	}
+
 	// Pre-persistence domain validation for CONTRACT_UPDATE, MANIFEST_PUBLISH, MANIFEST_REVOKE,
 	// CHANNEL_UPSERT, and CHANNEL_RELEASE events.
 	var (
@@ -1130,63 +1171,63 @@ func (gm *GroupManager) validateAndPersistEvent(ctx context.Context, group *stor
 	case "CONTRACT_UPDATE":
 		var c pbv1.GroupContract
 		if err := proto.Unmarshal(ev.Payload, &c); err != nil {
-			return false, fmt.Errorf("validate contract update: unmarshal: %w", err)
+			return false, nil, nil, nil, fmt.Errorf("validate contract update: unmarshal: %w", err)
 		}
 		if c.GroupId != group.GroupID {
-			return false, fmt.Errorf("validate contract update: group_id mismatch (got %q, want %q)", c.GroupId, group.GroupID)
+			return false, nil, nil, nil, fmt.Errorf("validate contract update: group_id mismatch (got %q, want %q)", c.GroupId, group.GroupID)
 		}
 		if err := ppcrypto.VerifyGroupContract(ed25519.PublicKey(ev.AuthorUserKey), &c); err != nil {
-			return false, fmt.Errorf("validate contract update: %w", err)
+			return false, nil, nil, nil, fmt.Errorf("validate contract update: %w", err)
 		}
 		if err := contract.ValidateContractVisibility(group.Tier, &c); err != nil {
-			return false, fmt.Errorf("validate contract update: %w", err)
+			return false, nil, nil, nil, fmt.Errorf("validate contract update: %w", err)
 		}
 		parsedContract = &c
 
 	case "MANIFEST_PUBLISH":
 		var m pbv1.ContentManifest
 		if err := proto.Unmarshal(ev.Payload, &m); err != nil {
-			return false, fmt.Errorf("validate manifest publish: unmarshal: %w", err)
+			return false, nil, nil, nil, fmt.Errorf("validate manifest publish: unmarshal: %w", err)
 		}
 		if err := ppcrypto.VerifyContentManifest(&m); err != nil {
-			return false, fmt.Errorf("validate manifest publish: %w", err)
+			return false, nil, nil, nil, fmt.Errorf("validate manifest publish: %w", err)
 		}
 		if !bytes.Equal(m.OwnerUserKey, ev.AuthorUserKey) {
-			return false, errors.New("validate manifest publish: manifest owner_user_key does not match event author")
+			return false, nil, nil, nil, errors.New("validate manifest publish: manifest owner_user_key does not match event author")
 		}
 		activeContract, cerr := gm.repo.GetActiveGroupContract(ctx, group.GroupID)
 		if cerr != nil && !errors.Is(cerr, storage.ErrNotFound) {
-			return false, fmt.Errorf("validate manifest publish: load active contract: %w", cerr)
+			return false, nil, nil, nil, fmt.Errorf("validate manifest publish: load active contract: %w", cerr)
 		}
 		vis := m.SwarmVisibility
 		if vis == pbv1.SwarmVisibility_SWARM_VISIBILITY_UNSPECIFIED {
 			var rerr error
 			vis, rerr = contract.ResolveSwarmVisibility(group.Tier, activeContract, vis)
 			if rerr != nil {
-				return false, fmt.Errorf("validate manifest publish: %w", rerr)
+				return false, nil, nil, nil, fmt.Errorf("validate manifest publish: %w", rerr)
 			}
 			m.SwarmVisibility = vis
 		} else if err := contract.ValidateSwarmVisibility(group.Tier, activeContract, vis); err != nil {
-			return false, fmt.Errorf("validate manifest publish: %w", err)
+			return false, nil, nil, nil, fmt.Errorf("validate manifest publish: %w", err)
 		}
 		parsedManifest = &m
 
 	case "MANIFEST_REVOKE":
 		manifestID := strings.TrimSpace(string(ev.Payload))
 		if manifestID == "" {
-			return false, errors.New("validate manifest revoke: empty manifest_id")
+			return false, nil, nil, nil, errors.New("validate manifest revoke: empty manifest_id")
 		}
 		ownerID, oerr := gm.repo.GetManifestOwner(ctx, group.GroupID, manifestID)
 		if oerr != nil && !errors.Is(oerr, storage.ErrNotFound) {
-			return false, fmt.Errorf("validate manifest revoke: lookup owner: %w", oerr)
+			return false, nil, nil, nil, fmt.Errorf("validate manifest revoke: lookup owner: %w", oerr)
 		}
 		if oerr == nil && ownerID != authorUserID {
 			isAdmin, aerr := gm.isGroupAdmin(ctx, group.GroupID, authorUserID)
 			if aerr != nil {
-				return false, fmt.Errorf("validate manifest revoke: check admin role: %w", aerr)
+				return false, nil, nil, nil, fmt.Errorf("validate manifest revoke: check admin role: %w", aerr)
 			}
 			if !isAdmin {
-				return false, errors.New("validate manifest revoke: author is neither manifest owner nor group admin")
+				return false, nil, nil, nil, errors.New("validate manifest revoke: author is neither manifest owner nor group admin")
 			}
 		}
 		revokedManifest = manifestID
@@ -1194,42 +1235,42 @@ func (gm *GroupManager) validateAndPersistEvent(ctx context.Context, group *stor
 	case "CHANNEL_UPSERT":
 		var ch pbv1.Channel
 		if err := proto.Unmarshal(ev.Payload, &ch); err != nil {
-			return false, fmt.Errorf("validate channel upsert: unmarshal: %w", err)
+			return false, nil, nil, nil, fmt.Errorf("validate channel upsert: unmarshal: %w", err)
 		}
 		if !containsString(ch.BoundGroupIds, group.GroupID) {
-			return false, fmt.Errorf("validate channel upsert: group %s not listed in channel bound_group_ids", group.GroupID)
+			return false, nil, nil, nil, fmt.Errorf("validate channel upsert: group %s not listed in channel bound_group_ids", group.GroupID)
 		}
 		if err := ppcrypto.VerifyChannel(ed25519.PublicKey(ev.AuthorUserKey), &ch); err != nil {
-			return false, fmt.Errorf("validate channel upsert: %w", err)
+			return false, nil, nil, nil, fmt.Errorf("validate channel upsert: %w", err)
 		}
 
 		existing, gerr := gm.repo.GetChannel(ctx, ch.ChannelId)
 		if gerr != nil && !errors.Is(gerr, storage.ErrNotFound) {
-			return false, fmt.Errorf("validate channel upsert: load existing channel: %w", gerr)
+			return false, nil, nil, nil, fmt.Errorf("validate channel upsert: load existing channel: %w", gerr)
 		}
 		if existing == nil {
 			if !ppcrypto.HasMaintainerKey(ch.MaintainerPubKeys, ev.AuthorUserKey) {
-				return false, errors.New("validate channel upsert: creator must be listed in maintainer_pub_keys")
+				return false, nil, nil, nil, errors.New("validate channel upsert: creator must be listed in maintainer_pub_keys")
 			}
 			upsertChannel = true
 		} else {
 			if !ppcrypto.HasMaintainerKey(existing.Channel.MaintainerPubKeys, ev.AuthorUserKey) {
-				return false, errors.New("validate channel upsert: author is not an active maintainer of channel")
+				return false, nil, nil, nil, errors.New("validate channel upsert: author is not an active maintainer of channel")
 			}
 			switch {
 			case ch.Version < existing.Channel.Version:
-				return false, fmt.Errorf("validate channel upsert: stale channel version %d (active %d)", ch.Version, existing.Channel.Version)
+				return false, nil, nil, nil, fmt.Errorf("validate channel upsert: stale channel version %d (active %d)", ch.Version, existing.Channel.Version)
 			case ch.Version == existing.Channel.Version:
 				newRaw, merr := ppcrypto.MarshalDeterministic(&ch)
 				if merr != nil {
-					return false, fmt.Errorf("validate channel upsert: marshal candidate: %w", merr)
+					return false, nil, nil, nil, fmt.Errorf("validate channel upsert: marshal candidate: %w", merr)
 				}
 				oldRaw, merr := ppcrypto.MarshalDeterministic(existing.Channel)
 				if merr != nil {
-					return false, fmt.Errorf("validate channel upsert: marshal active: %w", merr)
+					return false, nil, nil, nil, fmt.Errorf("validate channel upsert: marshal active: %w", merr)
 				}
 				if !bytes.Equal(newRaw, oldRaw) {
-					return false, fmt.Errorf("validate channel upsert: conflicting channel payload at version %d", ch.Version)
+					return false, nil, nil, nil, fmt.Errorf("validate channel upsert: conflicting channel payload at version %d", ch.Version)
 				}
 				// Idempotent replay across another bound group: sync channel_groups binding.
 				upsertChannel = true
@@ -1242,59 +1283,59 @@ func (gm *GroupManager) validateAndPersistEvent(ctx context.Context, group *stor
 	case "CHANNEL_RELEASE":
 		var rel pbv1.ChannelReleaseEvent
 		if err := proto.Unmarshal(ev.Payload, &rel); err != nil {
-			return false, fmt.Errorf("validate channel release: unmarshal: %w", err)
+			return false, nil, nil, nil, fmt.Errorf("validate channel release: unmarshal: %w", err)
 		}
 		chRec, gerr := gm.repo.GetChannel(ctx, rel.ChannelId)
 		if gerr != nil {
 			if errors.Is(gerr, storage.ErrNotFound) {
-				return false, fmt.Errorf("validate channel release: unknown channel %s", rel.ChannelId)
+				return false, nil, nil, nil, fmt.Errorf("validate channel release: unknown channel %s", rel.ChannelId)
 			}
-			return false, fmt.Errorf("validate channel release: load channel: %w", gerr)
+			return false, nil, nil, nil, fmt.Errorf("validate channel release: load channel: %w", gerr)
 		}
 		if !containsString(chRec.Channel.BoundGroupIds, group.GroupID) {
-			return false, fmt.Errorf("validate channel release: group %s not bound to channel %s", group.GroupID, rel.ChannelId)
+			return false, nil, nil, nil, fmt.Errorf("validate channel release: group %s not bound to channel %s", group.GroupID, rel.ChannelId)
 		}
 		if !bytes.Equal(ev.AuthorUserKey, rel.MaintainerPubKey) {
-			return false, errors.New("validate channel release: event author_user_key does not match maintainer_pub_key")
+			return false, nil, nil, nil, errors.New("validate channel release: event author_user_key does not match maintainer_pub_key")
 		}
 		if err := ppcrypto.VerifyChannelRelease(&rel, chRec.Channel); err != nil {
-			return false, fmt.Errorf("validate channel release: %w", err)
+			return false, nil, nil, nil, fmt.Errorf("validate channel release: %w", err)
 		}
 
 		// Monotonic sequence_number check (while allowing idempotent identical release_id across bound groups).
 		existingRel, rerr := gm.repo.GetChannelRelease(ctx, rel.ReleaseId)
 		if rerr != nil && !errors.Is(rerr, storage.ErrNotFound) {
-			return false, fmt.Errorf("validate channel release: check existing release: %w", rerr)
+			return false, nil, nil, nil, fmt.Errorf("validate channel release: check existing release: %w", rerr)
 		}
 		if existingRel == nil {
 			maxSeq, merr := gm.repo.MaxChannelSequence(ctx, rel.ChannelId)
 			if merr != nil {
-				return false, fmt.Errorf("validate channel release: load max sequence: %w", merr)
+				return false, nil, nil, nil, fmt.Errorf("validate channel release: load max sequence: %w", merr)
 			}
 			if rel.SequenceNumber <= maxSeq {
-				return false, fmt.Errorf("validate channel release: non-monotonic sequence_number %d (latest %d)", rel.SequenceNumber, maxSeq)
+				return false, nil, nil, nil, fmt.Errorf("validate channel release: non-monotonic sequence_number %d (latest %d)", rel.SequenceNumber, maxSeq)
 			}
 		} else {
 			newRaw, merr := ppcrypto.MarshalDeterministic(&rel)
 			if merr != nil {
-				return false, fmt.Errorf("validate channel release: marshal candidate: %w", merr)
+				return false, nil, nil, nil, fmt.Errorf("validate channel release: marshal candidate: %w", merr)
 			}
 			oldRaw, merr := ppcrypto.MarshalDeterministic(existingRel.Release)
 			if merr != nil {
-				return false, fmt.Errorf("validate channel release: marshal existing: %w", merr)
+				return false, nil, nil, nil, fmt.Errorf("validate channel release: marshal existing: %w", merr)
 			}
 			if !bytes.Equal(newRaw, oldRaw) {
-				return false, fmt.Errorf("validate channel release: conflicting release payload for release_id %s", rel.ReleaseId)
+				return false, nil, nil, nil, fmt.Errorf("validate channel release: conflicting release payload for release_id %s", rel.ReleaseId)
 			}
 		}
 
 		// Enforce SwarmVisibility governance lock across the current group AND all locally joined bound groups.
 		activeContract, cerr := gm.repo.GetActiveGroupContract(ctx, group.GroupID)
 		if cerr != nil && !errors.Is(cerr, storage.ErrNotFound) {
-			return false, fmt.Errorf("validate channel release: load active contract: %w", cerr)
+			return false, nil, nil, nil, fmt.Errorf("validate channel release: load active contract: %w", cerr)
 		}
 		if err := contract.ValidateSwarmVisibility(group.Tier, activeContract, rel.Manifest.SwarmVisibility); err != nil {
-			return false, fmt.Errorf("validate channel release: group %s visibility rejected: %w", group.GroupID, err)
+			return false, nil, nil, nil, fmt.Errorf("validate channel release: group %s visibility rejected: %w", group.GroupID, err)
 		}
 		for _, boundGID := range chRec.Channel.BoundGroupIds {
 			if boundGID == group.GroupID {
@@ -1305,10 +1346,10 @@ func (gm *GroupManager) validateAndPersistEvent(ctx context.Context, group *stor
 				continue
 			}
 			if berr != nil {
-				return false, fmt.Errorf("validate channel release: load bound group %s: %w", boundGID, berr)
+				return false, nil, nil, nil, fmt.Errorf("validate channel release: load bound group %s: %w", boundGID, berr)
 			}
 			if err := contract.ValidateSwarmVisibility(bg.Tier, bc, rel.Manifest.SwarmVisibility); err != nil {
-				return false, fmt.Errorf("validate channel release: bound group %s visibility rejected: %w", boundGID, err)
+				return false, nil, nil, nil, fmt.Errorf("validate channel release: bound group %s visibility rejected: %w", boundGID, err)
 			}
 		}
 
@@ -1320,70 +1361,65 @@ func (gm *GroupManager) validateAndPersistEvent(ctx context.Context, group *stor
 
 	inserted, err := gm.repo.InsertGroupEvent(ctx, ev, authorUserID)
 	if err != nil {
-		return false, err
+		return false, nil, nil, nil, err
 	}
-	if inserted {
-		gm.mu.RLock()
-		catIdx := gm.catalogIndexer
-		relHook := gm.channelReleaseHook
-		evHook := gm.eventHook
-		gm.mu.RUnlock()
+	if !inserted {
+		return false, nil, nil, nil, nil
+	}
 
-		if parsedContract != nil {
-			if err := gm.repo.UpsertGroupContract(ctx, parsedContract); err != nil {
-				return false, fmt.Errorf("project contract update %s: %w", ev.EventId, err)
-			}
+	gm.mu.RLock()
+	catIdx := gm.catalogIndexer
+	relHook := gm.channelReleaseHook
+	evHook := gm.eventHook
+	gm.mu.RUnlock()
+
+	if parsedContract != nil {
+		if err := gm.repo.UpsertGroupContract(ctx, parsedContract); err != nil {
+			return false, nil, nil, nil, fmt.Errorf("project contract update %s: %w", ev.EventId, err)
 		}
-		if parsedManifest != nil {
-			if catIdx != nil {
-				if err := catIdx.IndexManifest(ctx, group.GroupID, parsedManifest); err != nil {
-					return false, fmt.Errorf("project manifest publish %s: %w", ev.EventId, err)
-				}
-			} else {
-				if err := gm.repo.IndexManifestFiles(ctx, group.GroupID, authorUserID, parsedManifest); err != nil {
-					return false, fmt.Errorf("project manifest publish %s: %w", ev.EventId, err)
-				}
-			}
-		}
-		if revokedManifest != "" {
-			if catIdx != nil {
-				if err := catIdx.RemoveManifest(ctx, group.GroupID, revokedManifest); err != nil {
-					return false, fmt.Errorf("project manifest revoke %s: %w", ev.EventId, err)
-				}
-			} else {
-				if err := gm.repo.DeleteManifestFiles(ctx, group.GroupID, revokedManifest); err != nil {
-					return false, fmt.Errorf("project manifest revoke %s: %w", ev.EventId, err)
-				}
-			}
-		}
-		if parsedChannel != nil && upsertChannel {
-			if err := gm.repo.UpsertChannel(ctx, parsedChannel); err != nil {
-				return false, fmt.Errorf("project channel upsert %s: %w", ev.EventId, err)
-			}
-		}
-		if parsedRelease != nil {
-			if _, err := gm.repo.InsertChannelRelease(ctx, group.GroupID, parsedRelease, releaseExpiresAt); err != nil {
-				return false, fmt.Errorf("project channel release %s: %w", ev.EventId, err)
-			}
-			if catIdx != nil {
-				if err := catIdx.IndexManifest(ctx, group.GroupID, parsedRelease.Manifest); err != nil {
-					return false, fmt.Errorf("index channel release %s: %w", ev.EventId, err)
-				}
-			} else {
-				if err := gm.repo.IndexManifestFiles(ctx, group.GroupID, authorUserID, parsedRelease.Manifest); err != nil {
-					return false, fmt.Errorf("index channel release %s: %w", ev.EventId, err)
-				}
-			}
-			if relHook != nil {
-				relHook(ctx, group.GroupID, proto.Clone(parsedRelease).(*pbv1.ChannelReleaseEvent))
-			}
-		}
-		if evHook != nil {
-			evHook(ctx, group.GroupID, proto.Clone(ev).(*pbv1.GroupEvent))
-		}
-		gm.notifySubscribers(group.GroupID, ev)
 	}
-	return inserted, nil
+	if parsedManifest != nil {
+		if catIdx != nil {
+			if err := catIdx.IndexManifest(ctx, group.GroupID, parsedManifest); err != nil {
+				return false, nil, nil, nil, fmt.Errorf("project manifest publish %s: %w", ev.EventId, err)
+			}
+		} else {
+			if err := gm.repo.IndexManifestFiles(ctx, group.GroupID, authorUserID, parsedManifest); err != nil {
+				return false, nil, nil, nil, fmt.Errorf("project manifest publish %s: %w", ev.EventId, err)
+			}
+		}
+	}
+	if revokedManifest != "" {
+		if catIdx != nil {
+			if err := catIdx.RemoveManifest(ctx, group.GroupID, revokedManifest); err != nil {
+				return false, nil, nil, nil, fmt.Errorf("project manifest revoke %s: %w", ev.EventId, err)
+			}
+		} else {
+			if err := gm.repo.DeleteManifestFiles(ctx, group.GroupID, revokedManifest); err != nil {
+				return false, nil, nil, nil, fmt.Errorf("project manifest revoke %s: %w", ev.EventId, err)
+			}
+		}
+	}
+	if parsedChannel != nil && upsertChannel {
+		if err := gm.repo.UpsertChannel(ctx, parsedChannel); err != nil {
+			return false, nil, nil, nil, fmt.Errorf("project channel upsert %s: %w", ev.EventId, err)
+		}
+	}
+	if parsedRelease != nil {
+		if _, err := gm.repo.InsertChannelRelease(ctx, group.GroupID, parsedRelease, releaseExpiresAt); err != nil {
+			return false, nil, nil, nil, fmt.Errorf("project channel release %s: %w", ev.EventId, err)
+		}
+		if catIdx != nil {
+			if err := catIdx.IndexManifest(ctx, group.GroupID, parsedRelease.Manifest); err != nil {
+				return false, nil, nil, nil, fmt.Errorf("index channel release %s: %w", ev.EventId, err)
+			}
+		} else {
+			if err := gm.repo.IndexManifestFiles(ctx, group.GroupID, authorUserID, parsedRelease.Manifest); err != nil {
+				return false, nil, nil, nil, fmt.Errorf("index channel release %s: %w", ev.EventId, err)
+			}
+		}
+	}
+	return true, parsedRelease, relHook, evHook, nil
 }
 
 func (gm *GroupManager) isGroupAdmin(ctx context.Context, groupID, userID string) (bool, error) {

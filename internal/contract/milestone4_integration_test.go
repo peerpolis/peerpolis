@@ -535,14 +535,20 @@ func TestM4_PushToPoolSurvival(t *testing.T) {
 
 	// Wait until both HRW-selected pool peers finish downloading into group_pool/ and begin seeding.
 	for _, s := range poolSeeders {
-		waitUntil(t, 20*time.Second, s.name+" completes PROACTIVE_POOL seeding", func() bool {
+		deadline := time.Now().Add(20 * time.Second)
+		for {
 			st, err := s.swarm.SwarmHealth(ctx, groupID, manifest.InfoHashV2)
-			if err != nil || !st.Complete || !st.IsSeeding {
-				return false
-			}
 			leases, lerr := s.repo.GetStorageLeasesByInfoHash(ctx, groupID, manifest.InfoHashV2)
-			return lerr == nil && len(leases) == 3 && leases[0].LeaseType == storage.LeaseTypeProactivePool
-		})
+			if err == nil && st.Complete && st.IsSeeding && lerr == nil && len(leases) == 3 && leases[0].LeaseType == storage.LeaseTypeProactivePool {
+				break
+			}
+			if time.Now().After(deadline) {
+				stA, errA := nodeA.swarm.SwarmHealth(ctx, groupID, manifest.InfoHashV2)
+				t.Fatalf("timed out waiting for %s PROACTIVE_POOL: s.health=%+v (err=%v) leases=%d nodeA.health=%+v (err=%v)",
+					s.name, st, err, len(leases), stA, errA)
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
 	}
 
 	// Confirm the 4th non-selected node did NOT proactively pull the item.
@@ -854,14 +860,22 @@ func TestM4_Tier0SelfGroupPersonalBackup(t *testing.T) {
 	_ = dev1.groups.PublishPrivatePEX(ctx, selfGroupID, manifest.InfoHashV2, dev1.auth.DirectAddrs(), true)
 
 	// Device 2 automatically mirrors the folder into group_pool/ under SELF_BACKUP leases.
-	waitUntil(t, 15*time.Second, "dev2 completes SELF_BACKUP replication", func() bool {
+	deadline := time.Now().Add(15 * time.Second)
+	for {
 		st, err := dev2.swarm.SwarmHealth(ctx, selfGroupID, manifest.InfoHashV2)
-		if err != nil || !st.Complete || !st.IsSeeding {
-			return false
-		}
 		leases, lerr := dev2.repo.GetStorageLeasesByInfoHash(ctx, selfGroupID, manifest.InfoHashV2)
-		return lerr == nil && len(leases) == 2 && leases[0].LeaseType == storage.LeaseTypeSelfBackup
-	})
+		if err == nil && st.Complete && st.IsSeeding && lerr == nil && len(leases) == 2 && leases[0].LeaseType == storage.LeaseTypeSelfBackup {
+			break
+		}
+		if time.Now().After(deadline) {
+			st1, err1 := dev1.swarm.SwarmHealth(ctx, selfGroupID, manifest.InfoHashV2)
+			manifests2, _ := dev2.repo.ListGroupManifests(ctx, selfGroupID)
+			obs2 := dev2.groups.ObservedSeeders(selfGroupID, manifest.InfoHashV2, time.Hour)
+			t.Fatalf("timed out waiting for dev2 SELF_BACKUP: dev2.health=%+v (err=%v) dev2.leases=%d dev2.manifests=%d dev2.obs=%d dev1.health=%+v (err=%v)",
+				st, err, len(leases), len(manifests2), len(obs2), st1, err1)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 
 	// Verify byte-for-byte integrity of both replicated files on Device 2 and zero publicClient usage.
 	if dev1.swarm.PublicTorrentCount() != 0 || dev2.swarm.PublicTorrentCount() != 0 {

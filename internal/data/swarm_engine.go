@@ -120,6 +120,7 @@ type activeSwarm struct {
 	streamCacheDir   string
 	streamReaders    int
 	lastStreamAccess time.Time
+	lastPEXAnnounce  time.Time
 	torrent          *torrent.Torrent
 	storage          interface{ Close() error }
 }
@@ -450,6 +451,10 @@ func (e *SwarmEngine) IndexAndSeed(ctx context.Context, req IndexRequest) (*pbv1
 		directAddrs := e.directAddrsForVisibility(vis)
 		if perr := pubFn(ctx, req.GroupID, res.InfoHashV2[:], directAddrs, true); perr != nil {
 			e.logger.Debug("private pex announce after seed failed", "group_id", req.GroupID, "err", perr)
+		} else {
+			e.mu.Lock()
+			as.lastPEXAnnounce = e.clock()
+			e.mu.Unlock()
 		}
 	}
 
@@ -657,7 +662,9 @@ func (e *SwarmEngine) ensureSwarmInternal(
 				if announceFn != nil {
 					_ = announceFn(context.Background(), groupID, v2Hash[:], e.directAddrsForVisibility(vis), true)
 				}
+				return
 			}
+			watchV2PieceLayerHashes(t)
 		case <-t.Closed():
 		}
 	}()
@@ -700,7 +707,20 @@ func (e *SwarmEngine) AddGroupPeer(ctx context.Context, groupID string, infoHash
 	return e.injectPeerIntoSwarm(ctx, gctx, as, ep)
 }
 
-func (e *SwarmEngine) injectPeerIntoSwarm(_ context.Context, gctx *GroupContext, as *activeSwarm, ep PeerEndpoint) error {
+func (e *SwarmEngine) injectPeerIntoSwarm(ctx context.Context, gctx *GroupContext, as *activeSwarm, ep PeerEndpoint) error {
+	// Completed seeders passively accept inbound connections and never dial outbound peers:
+	// dialing outbound from a seeder while a leecher simultaneously dials the seeder can trigger
+	// duplicate-PeerID connection drops on isolated AuthTransport virtual loopback routes.
+	// If a leecher announces itself to an already-seeding peer, respond with a debounced
+	// PrivatePEX seeder announcement so late-joining leechers initiate a single-direction dial.
+	localComplete := as.isSeeder || (as.torrent.Info() != nil && as.torrent.BytesMissing() == 0 && as.torrent.BytesCompleted() == as.torrent.Length())
+	if localComplete {
+		if !ep.IsSeeder {
+			e.maybeAnnounceSeederPEX(ctx, as)
+		}
+		return nil
+	}
+
 	if as.visibility == pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED {
 		token := ppcrypto.DeriveSwarmAuthToken(gctx.GroupSecret, as.infoHashV2[:])
 		vaddr, err := e.auth.RegisterPeerRoute(as.groupID, as.infoHashV2[:], token, ep)
@@ -732,6 +752,28 @@ func (e *SwarmEngine) injectPeerIntoSwarm(_ context.Context, gctx *GroupContext,
 		as.torrent.AddPeers(peers)
 	}
 	return nil
+}
+
+const seederPEXReplyCooldown = 2 * time.Second
+
+func (e *SwarmEngine) maybeAnnounceSeederPEX(ctx context.Context, as *activeSwarm) {
+	now := e.clock()
+	e.mu.Lock()
+	if e.closed || e.publishPEX == nil {
+		e.mu.Unlock()
+		return
+	}
+	if !as.lastPEXAnnounce.IsZero() && now.Sub(as.lastPEXAnnounce) < seederPEXReplyCooldown {
+		e.mu.Unlock()
+		return
+	}
+	as.lastPEXAnnounce = now
+	pubFn := e.publishPEX
+	e.mu.Unlock()
+
+	if err := pubFn(ctx, as.groupID, as.infoHashV2[:], e.directAddrsForVisibility(as.visibility), true); err != nil {
+		e.logger.Debug("private pex seeder reply announce failed", "group_id", as.groupID, "err", err)
+	}
 }
 
 // DropSwarm stops seeding/downloading for (groupID, infoHashV2), unregisters its SwarmAuthToken,
@@ -789,6 +831,69 @@ func (e *SwarmEngine) SwarmHealth(_ context.Context, groupID string, infoHashV2 
 		return SwarmStats{}, fmt.Errorf("swarm health: swarm %s/%s not active", groupID, hex.EncodeToString(infoHashV2))
 	}
 	return as.stats(), nil
+}
+
+// watchV2PieceLayerHashes works around an anacrolix/torrent v1.63.0 BEP 52 magnet wake-up gap:
+// when a v2 torrent is joined by info_hash_v2 without cached piece layers and storage already
+// reports Completion{Complete: false, Ok: true} (such as DedupStore), Piece.setV2Hash updates
+// pieceRequestOrder once BEP 52 Hashes arrive without calling onNeedUpdateRequests on peers.
+// Pulsing each newly-hashed piece's priority wakes connected peers immediately.
+func watchV2PieceLayerHashes(t *torrent.Torrent) {
+	if t == nil {
+		return
+	}
+	numPieces := t.NumPieces()
+	if numPieces <= 0 {
+		return
+	}
+
+	// If piece-layer hashes already arrived between GotInfo() and this watcher starting while
+	// no data bytes have been read yet, pulse all ready wanted pieces once so peers wake up.
+	ts := t.Stats()
+	noDataYet := ts.BytesReadData.Int64() == 0
+	missing := make([]bool, numPieces)
+	missingCount := 0
+	for i := 0; i < numPieces; i++ {
+		ps := t.PieceState(i)
+		if ps.MissingPieceLayerHash {
+			missing[i] = true
+			missingCount++
+		} else if noDataYet && !ps.Complete && ps.Priority != torrent.PiecePriorityNone {
+			p := t.Piece(i)
+			p.SetPriority(torrent.PiecePriorityNone)
+			p.SetPriority(ps.Priority)
+		}
+	}
+	if missingCount == 0 {
+		return
+	}
+
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+
+	for missingCount > 0 {
+		select {
+		case <-t.Closed():
+			return
+		case <-ticker.C:
+		}
+		for i := 0; i < numPieces; i++ {
+			if !missing[i] {
+				continue
+			}
+			ps := t.PieceState(i)
+			if ps.MissingPieceLayerHash {
+				continue
+			}
+			missing[i] = false
+			missingCount--
+			if !ps.Complete && ps.Priority != torrent.PiecePriorityNone {
+				p := t.Piece(i)
+				p.SetPriority(torrent.PiecePriorityNone)
+				p.SetPriority(ps.Priority)
+			}
+		}
+	}
 }
 
 // GetMetaInfoBytes reads the cached BEP 52 / hybrid .torrent file for infoHashV2 from ManifestsDir.

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -417,5 +419,105 @@ func TestInboundChannelReleaseRejectsUnauthorizedAndNonMonotonic(t *testing.T) {
 	afterHits, err := searchA.Query(ctx, search.SearchRequest{Query: "Miles Davis"})
 	if err != nil || len(afterHits) != 0 {
 		t.Fatalf("expected 0 hits after MANIFEST_REVOKE, got %d (err=%v)", len(afterHits), err)
+	}
+}
+
+func TestChannelReleaseConcurrentIngestIdempotency(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	idA, repoA, gmA, cmA, _, _ := startChannelUnitNode(t, "concurrent-node-a")
+
+	g, err := gmA.CreateGroup(ctx, "Concurrent Release Group", pbv1.GroupTier_GROUP_TIER_PRIVATE, 0)
+	if err != nil {
+		t.Fatalf("CreateGroup: %v", err)
+	}
+	createdCh, err := cmA.CreateChannel(ctx, "Concurrent Channel", []string{g.GroupId}, nil)
+	if err != nil {
+		t.Fatalf("CreateChannel: %v", err)
+	}
+
+	var hookCalls atomic.Int32
+	gmA.SetChannelReleaseHook(func(_ context.Context, _ string, _ *pbv1.ChannelReleaseEvent) {
+		hookCalls.Add(1)
+	})
+
+	groupRec, err := repoA.GetGroup(ctx, g.GroupId)
+	if err != nil {
+		t.Fatalf("GetGroup: %v", err)
+	}
+
+	manifest := &pbv1.ContentManifest{
+		InfoHashV2:      bytes.Repeat([]byte{0x42}, 32),
+		PieceLength:     16384,
+		Title:           "Concurrent Drop",
+		TotalSizeBytes:  128,
+		Files:           []*pbv1.FileEntry{{RelativePath: "track.flac", SizeBytes: 128, PiecesRoot: bytes.Repeat([]byte{0x43}, 32)}},
+		CreatedAt:       time.Now().UTC().Unix(),
+		SwarmVisibility: pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED,
+	}
+	if err := idA.SignContentManifest(manifest); err != nil {
+		t.Fatalf("SignContentManifest: %v", err)
+	}
+	rel := &pbv1.ChannelReleaseEvent{
+		ChannelId:      createdCh.ChannelId,
+		SequenceNumber: 1,
+		Manifest:       manifest,
+		ReleaseNotes:   "simultaneous gossipsub + sync delivery",
+		PublishedAt:    time.Now().UTC().Unix(),
+	}
+	if err := idA.SignChannelRelease(rel); err != nil {
+		t.Fatalf("SignChannelRelease: %v", err)
+	}
+	relPayload, err := ppcrypto.MarshalDeterministic(rel)
+	if err != nil {
+		t.Fatalf("MarshalDeterministic release: %v", err)
+	}
+	ev := &pbv1.GroupEvent{
+		GroupId:   g.GroupId,
+		KeyEpoch:  groupRec.KeyEpoch,
+		Timestamp: time.Now().UTC().Unix(),
+		EventType: "CHANNEL_RELEASE",
+		Payload:   relPayload,
+	}
+	if err := idA.SignGroupEvent(ev); err != nil {
+		t.Fatalf("SignGroupEvent: %v", err)
+	}
+	evBytes, err := ppcrypto.MarshalDeterministic(ev)
+	if err != nil {
+		t.Fatalf("MarshalDeterministic event: %v", err)
+	}
+	env, err := ppcrypto.SealGroupEnvelope(g.GroupId, groupRec.KeyEpoch, groupRec.GroupSecret, evBytes)
+	if err != nil {
+		t.Fatalf("SealGroupEnvelope: %v", err)
+	}
+
+	const workers = 16
+	start := make(chan struct{})
+	errCh := make(chan error, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if _, ierr := gmA.IngestEnvelope(ctx, g.GroupId, env, ""); ierr != nil {
+				errCh <- ierr
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errCh)
+
+	for ierr := range errCh {
+		t.Fatalf("concurrent IngestEnvelope failed: %v", ierr)
+	}
+	if got := hookCalls.Load(); got != 1 {
+		t.Fatalf("channelReleaseHook called %d times, want exactly 1", got)
+	}
+	releases, err := repoA.ListChannelReleases(ctx, createdCh.ChannelId, 10)
+	if err != nil || len(releases) != 1 || releases[0].Release.SequenceNumber != 1 {
+		t.Fatalf("ListChannelReleases: releases=%+v err=%v", releases, err)
 	}
 }

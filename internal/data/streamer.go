@@ -330,6 +330,7 @@ func (e *SwarmEngine) OpenStream(ctx context.Context, groupID string, piecesRoot
 	info := as.torrent.Info()
 	plan := ComputeStreamPiecePlan(tf.Offset(), tf.Length(), info.PieceLength, info.NumPieces(), 0)
 	applyInitialStreamPriorities(as.torrent, plan)
+	go watchV2PieceLayerHashes(as.torrent)
 
 	tr := tf.NewReader()
 	tr.SetContext(ctx)
