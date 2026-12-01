@@ -22,6 +22,7 @@ import (
 	"github.com/peerpolis/peerpolis/internal/indexer"
 	ppnet "github.com/peerpolis/peerpolis/internal/network"
 	"github.com/peerpolis/peerpolis/internal/search"
+	"github.com/peerpolis/peerpolis/internal/session"
 	"github.com/peerpolis/peerpolis/internal/storage"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"golang.org/x/sync/errgroup"
@@ -53,6 +54,8 @@ type Node struct {
 	integrityAuditor *storage.IntegrityAuditor
 	diagCollector    *diag.Collector
 	metricsSrv       *diag.MetricsServer
+	sessionMgr       *session.Manager
+	stremioBridge    *api.StremioBridge
 	mountWatcher     *indexer.Watcher
 	httpStreamSrv    *api.HTTPStreamServer
 	grpcSrv          *api.GRPCServer
@@ -506,6 +509,41 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	}
 	n.httpStreamSrv = httpStreamSrv
 
+	enableStremio := cfg.EnableStremioBridge || fileCfg.Stremio.Enabled
+	stremioToken := strings.TrimSpace(cfg.StremioToken)
+	if stremioToken == "" {
+		stremioToken = strings.TrimSpace(fileCfg.Stremio.Token)
+	}
+	stremioBridge, err := api.NewStremioBridge(api.NewRepositoryStremioCatalog(n.repo), api.StremioBridgeConfig{
+		Enabled: enableStremio,
+		Token:   stremioToken,
+		BaseURL: httpStreamSrv.BaseURL(),
+		Logger:  logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init stremio bridge: %w", err)
+	}
+	if err := httpStreamSrv.AttachStremioBridge(stremioBridge); err != nil {
+		return nil, fmt.Errorf("attach stremio bridge: %w", err)
+	}
+	n.stremioBridge = stremioBridge
+
+	sessionMgr, err := session.NewManager(
+		host.PubSub(),
+		host.PeerID(),
+		id,
+		&sessionGroupDirectoryAdapter{repo: n.repo},
+		session.ManagerConfig{
+			HeartbeatInterval: cfg.SessionHeartbeatInterval,
+			ParticipantTTL:    cfg.SessionParticipantTTL,
+			Logger:            logger,
+		},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("init session manager: %w", err)
+	}
+	n.sessionMgr = sessionMgr
+
 	grpcSrv, err := api.NewGRPCServer(fileCfg.Listen.GRPCAddr, host, groupMgr)
 	if err != nil {
 		return nil, fmt.Errorf("start grpc server: %w", err)
@@ -518,6 +556,8 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	grpcSrv.AttachBandwidthGovernor(bandwidthGov)
 	grpcSrv.AttachStorageHygiene(storageGC, integrityAuditor)
 	grpcSrv.AttachDiagnostics(diagCollector)
+	grpcSrv.AttachSessionManager(sessionMgr)
+	grpcSrv.AttachStremioBridge(stremioBridge)
 	grpcSrv.SetHTTPStreamBaseURL(httpStreamSrv.BaseURL())
 	grpcSrv.SetPrivateBTAddr(authTransport.DirectAddr())
 	n.grpcSrv = grpcSrv
@@ -606,6 +646,11 @@ func (n *Node) Start(ctx context.Context) error {
 	if n.metricsSrv != nil {
 		eg.Go(func() error {
 			return n.metricsSrv.Serve(gctx)
+		})
+	}
+	if n.sessionMgr != nil {
+		eg.Go(func() error {
+			return n.sessionMgr.Run(gctx)
 		})
 	}
 	eg.Go(func() error {
@@ -775,6 +820,12 @@ func (n *Node) closeResources(ctx context.Context) error {
 		}
 		n.identityMgr = nil
 	}
+	if n.sessionMgr != nil {
+		if err := n.sessionMgr.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close session manager: %w", err))
+		}
+		n.sessionMgr = nil
+	}
 	if n.groupMgr != nil {
 		if err := n.groupMgr.Close(); err != nil {
 			errs = append(errs, fmt.Errorf("close group manager: %w", err))
@@ -828,6 +879,14 @@ func (n *Node) MetricsURL() string {
 // HeadlessSeedbox reports whether this node is running with the headless seedbox profile enabled.
 func (n *Node) HeadlessSeedbox() bool {
 	return n.headlessSeedbox
+}
+
+// StremioManifestURL returns the loopback Stremio addon manifest URL when enabled, or empty otherwise.
+func (n *Node) StremioManifestURL() string {
+	if n.stremioBridge == nil || !n.stremioBridge.Enabled() {
+		return ""
+	}
+	return n.stremioBridge.ManifestURL()
 }
 
 func mergeTrimmedAddrs(base, extra []string) []string {

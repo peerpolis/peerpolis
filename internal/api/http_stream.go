@@ -47,17 +47,20 @@ type HTTPStreamConfig struct {
 	Logger             *slog.Logger
 }
 
-// HTTPStreamServer exposes GET/HEAD /stream/{group_id}/{pieces_root_hex} and
-// GET/HEAD /stream/external/{info_hash_hex}/{file_index} strictly over loopback
-// with RFC 9110 Range seeking backed by SwarmEngine and http.ServeContent.
+// HTTPStreamServer exposes GET/HEAD /stream/{group_id}/{pieces_root_hex},
+// GET/HEAD /stream/external/{info_hash_hex}/{file_index}, and the opt-in loopback-only
+// Stremio Addon HTTP bridge (/stremio/<token>/...) with RFC 9110 Range seeking backed by
+// SwarmEngine and http.ServeContent.
 type HTTPStreamServer struct {
-	opener          StreamOpener
-	externalOpener  ExternalStreamOpener
-	server          *http.Server
-	listener        net.Listener
-	allowedOrigins  map[string]struct{}
-	shutdownTimeout time.Duration
-	logger          *slog.Logger
+	opener           StreamOpener
+	externalOpener   ExternalStreamOpener
+	stremioBridge    *StremioBridge
+	allowNonLoopback bool
+	server           *http.Server
+	listener         net.Listener
+	allowedOrigins   map[string]struct{}
+	shutdownTimeout  time.Duration
+	logger           *slog.Logger
 }
 
 // BuildStreamURL builds the canonical local HTTP streaming URL for (groupID, piecesRootHex).
@@ -137,23 +140,48 @@ func NewHTTPStreamServer(opener StreamOpener, cfg HTTPStreamConfig) (*HTTPStream
 
 	extOpener, _ := opener.(ExternalStreamOpener)
 	s := &HTTPStreamServer{
-		opener:          opener,
-		externalOpener:  extOpener,
-		listener:        lis,
-		allowedOrigins:  allowed,
-		shutdownTimeout: shutdownTimeout,
-		logger:          logger,
+		opener:           opener,
+		externalOpener:   extOpener,
+		allowNonLoopback: cfg.AllowNonLoopback,
+		listener:         lis,
+		allowedOrigins:   allowed,
+		shutdownTimeout:  shutdownTimeout,
+		logger:           logger,
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/stream/external/", s.handleExternalStream)
 	mux.HandleFunc("/stream/", s.handleStream)
+	mux.HandleFunc("/stremio/", s.handleStremio)
 
 	s.server = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	return s, nil
+}
+
+// AttachStremioBridge mounts an opt-in StremioBridge onto this loopback HTTPStreamServer.
+// Refuses attachment if AllowNonLoopback is enabled so private group catalogs can never be exposed off-host.
+func (s *HTTPStreamServer) AttachStremioBridge(bridge *StremioBridge) error {
+	if bridge == nil || !bridge.Enabled() {
+		s.stremioBridge = nil
+		return nil
+	}
+	if s.allowNonLoopback {
+		return ErrStremioNonLoopbackForbidden
+	}
+	bridge.SetBaseURL(s.BaseURL())
+	s.stremioBridge = bridge
+	return nil
+}
+
+func (s *HTTPStreamServer) handleStremio(w http.ResponseWriter, r *http.Request) {
+	if s.stremioBridge == nil || !s.stremioBridge.Enabled() {
+		http.NotFound(w, r)
+		return
+	}
+	s.stremioBridge.ServeHTTP(w, r)
 }
 
 // Addr returns the bound TCP address (useful when listening on 127.0.0.1:0 in tests).

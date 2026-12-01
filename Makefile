@@ -29,4 +29,4 @@ vet:
 check: proto build test test-race vet
 
 clean:
-	rm -rf bin/ peerpolisd peerpolis-cli peerpolis-relay
+	rm -rf bin/ peerpolisd peerpolis-cli peerpolis-relay peerpolis-tui

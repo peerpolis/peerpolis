@@ -131,6 +131,13 @@ type Config struct {
 	Search    SearchConfig    `toml:"search"`
 	Network   NetworkConfig   `toml:"network"`
 	Seedbox   SeedboxConfig   `toml:"seedbox"`
+	Stremio   StremioConfig   `toml:"stremio"`
+}
+
+// StremioConfig configures the opt-in loopback-only Stremio Addon Protocol v3 HTTP bridge.
+type StremioConfig struct {
+	Enabled bool   `toml:"enabled"`
+	Token   string `toml:"token"`
 }
 
 // NetworkConfig configures NAT traversal relays, DHT bootstrap peers, and optional loopback metrics.

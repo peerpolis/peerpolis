@@ -378,3 +378,93 @@ message SocialRecoveryFetchResponse {
   bytes custodian_pub_key = 13;     // Ed25519 32 bytes
   bytes custodian_signature = 14;   // Ed25519 signature by custodian_pub_key over fields 1-13
 }
+
+// ==========================================
+// 9. EPHEMERAL GROUP SESSIONS / LISTENING PARTIES (Milestone 9)
+// ==========================================
+
+message SessionTrackRef {
+  string group_id = 1;
+  string manifest_id = 2;
+  bytes pieces_root = 3;            // BEP 52 SHA-256 Merkle root (32 bytes)
+  string title = 4;
+  string artist = 5;
+  string album = 6;
+  int64 duration_ms = 7;
+  string recording_mbid = 8;
+  string added_by_user_id = 9;
+}
+
+message SessionParticipant {
+  string user_id = 1;
+  string peer_id = 2;               // libp2p PeerID string
+  string device_id = 3;             // Canonical device_id = DeriveNodeID(node_pub_key)
+  string display_name = 4;
+  int64 last_seen_ms = 5;           // Unix epoch milliseconds
+}
+
+message SessionState {
+  string session_id = 1;
+  string group_id = 2;
+  string host_peer_id = 3;
+  uint64 version = 4;
+  int64 updated_at_ms = 5;
+  bool is_playing = 6;
+  int64 reference_wall_ms = 7;      // Wall-clock reference timestamp (ms) for drift calculation
+  int64 reference_pos_ms = 8;       // Playback offset (ms) at reference_wall_ms
+  SessionTrackRef active_track = 9;
+  repeated SessionTrackRef queue = 10;
+  repeated SessionParticipant participants = 11;
+  string last_writer_peer_id = 12;  // Deterministic LWW tie-breaker on equal (version, updated_at_ms)
+}
+
+enum SessionCommandType {
+  SESSION_COMMAND_TYPE_UNSPECIFIED = 0;
+  SESSION_COMMAND_TYPE_PLAY = 1;
+  SESSION_COMMAND_TYPE_PAUSE = 2;
+  SESSION_COMMAND_TYPE_SEEK = 3;
+  SESSION_COMMAND_TYPE_SET_TRACK = 4;
+  SESSION_COMMAND_TYPE_QUEUE_ADD = 5;
+  SESSION_COMMAND_TYPE_QUEUE_REMOVE = 6;
+  SESSION_COMMAND_TYPE_QUEUE_REORDER = 7;
+  SESSION_COMMAND_TYPE_QUEUE_NEXT = 8;
+  SESSION_COMMAND_TYPE_REACTION = 9;
+  SESSION_COMMAND_TYPE_TRANSFER_HOST = 10;
+}
+
+message SessionCommand {
+  SessionCommandType type = 1;
+  int64 position_ms = 2;            // PLAY / PAUSE / SEEK playback position in milliseconds
+  SessionTrackRef track = 3;        // SET_TRACK / QUEUE_ADD track reference
+  uint32 queue_index = 4;           // QUEUE_REMOVE / QUEUE_REORDER source index
+  uint32 target_index = 5;          // QUEUE_REORDER destination index
+  string reaction_emoji = 6;        // REACTION emoji/code
+  string reaction_text = 7;         // Optional short ephemeral reaction message
+  string target_host_peer_id = 8;   // TRANSFER_HOST target active peer_id
+  int64 issued_at_ms = 9;           // Sender wall-clock timestamp (ms)
+}
+
+enum SessionFrameKind {
+  SESSION_FRAME_KIND_UNSPECIFIED = 0;
+  SESSION_FRAME_KIND_STATE_SYNC = 1;
+  SESSION_FRAME_KIND_COMMAND = 2;
+  SESSION_FRAME_KIND_HEARTBEAT = 3;
+  SESSION_FRAME_KIND_LEAVE = 4;
+}
+
+message SessionEnvelope {
+  string group_id = 1;
+  string session_id = 2;
+  uint64 key_epoch = 3;
+  SessionFrameKind kind = 4;
+  string sender_user_id = 5;
+  string sender_peer_id = 6;
+  string sender_device_id = 7;
+  bytes sender_user_pub_key = 8;    // Ed25519 32 bytes (root user identity)
+  DeviceCertificate sender_device_cert = 9; // Root-signed cert binding node/device key -> user_pub_key
+  int64 sent_at_ms = 10;
+  SessionState state = 11;
+  SessionCommand command = 12;
+  SessionParticipant participant = 13;
+  bytes signature = 14;             // Ed25519 signature by EffectiveDevicePubKey(sender_device_cert)
+}

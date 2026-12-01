@@ -70,6 +70,12 @@ const (
 	DaemonService_GetDiagnostics_FullMethodName             = "/peerpolis.v1.DaemonService/GetDiagnostics"
 	DaemonService_RunStorageGC_FullMethodName               = "/peerpolis.v1.DaemonService/RunStorageGC"
 	DaemonService_RunIntegrityAudit_FullMethodName          = "/peerpolis.v1.DaemonService/RunIntegrityAudit"
+	DaemonService_JoinGroupSession_FullMethodName           = "/peerpolis.v1.DaemonService/JoinGroupSession"
+	DaemonService_LeaveGroupSession_FullMethodName          = "/peerpolis.v1.DaemonService/LeaveGroupSession"
+	DaemonService_SendSessionCommand_FullMethodName         = "/peerpolis.v1.DaemonService/SendSessionCommand"
+	DaemonService_GetGroupSession_FullMethodName            = "/peerpolis.v1.DaemonService/GetGroupSession"
+	DaemonService_WatchGroupSession_FullMethodName          = "/peerpolis.v1.DaemonService/WatchGroupSession"
+	DaemonService_GetStremioBridgeInfo_FullMethodName       = "/peerpolis.v1.DaemonService/GetStremioBridgeInfo"
 )
 
 // DaemonServiceClient is the client API for DaemonService service.
@@ -139,6 +145,13 @@ type DaemonServiceClient interface {
 	GetDiagnostics(ctx context.Context, in *GetDiagnosticsRequest, opts ...grpc.CallOption) (*GetDiagnosticsResponse, error)
 	RunStorageGC(ctx context.Context, in *RunStorageGCRequest, opts ...grpc.CallOption) (*RunStorageGCResponse, error)
 	RunIntegrityAudit(ctx context.Context, in *RunIntegrityAuditRequest, opts ...grpc.CallOption) (*RunIntegrityAuditResponse, error)
+	// Milestone 9: Ephemeral Group Sessions (Listening Parties) & Local Stremio Addon Bridge
+	JoinGroupSession(ctx context.Context, in *JoinGroupSessionRequest, opts ...grpc.CallOption) (*JoinGroupSessionResponse, error)
+	LeaveGroupSession(ctx context.Context, in *LeaveGroupSessionRequest, opts ...grpc.CallOption) (*LeaveGroupSessionResponse, error)
+	SendSessionCommand(ctx context.Context, in *SendSessionCommandRequest, opts ...grpc.CallOption) (*SendSessionCommandResponse, error)
+	GetGroupSession(ctx context.Context, in *GetGroupSessionRequest, opts ...grpc.CallOption) (*GetGroupSessionResponse, error)
+	WatchGroupSession(ctx context.Context, in *WatchGroupSessionRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchGroupSessionEvent], error)
+	GetStremioBridgeInfo(ctx context.Context, in *GetStremioBridgeInfoRequest, opts ...grpc.CallOption) (*GetStremioBridgeInfoResponse, error)
 }
 
 type daemonServiceClient struct {
@@ -668,6 +681,75 @@ func (c *daemonServiceClient) RunIntegrityAudit(ctx context.Context, in *RunInte
 	return out, nil
 }
 
+func (c *daemonServiceClient) JoinGroupSession(ctx context.Context, in *JoinGroupSessionRequest, opts ...grpc.CallOption) (*JoinGroupSessionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(JoinGroupSessionResponse)
+	err := c.cc.Invoke(ctx, DaemonService_JoinGroupSession_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) LeaveGroupSession(ctx context.Context, in *LeaveGroupSessionRequest, opts ...grpc.CallOption) (*LeaveGroupSessionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LeaveGroupSessionResponse)
+	err := c.cc.Invoke(ctx, DaemonService_LeaveGroupSession_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) SendSessionCommand(ctx context.Context, in *SendSessionCommandRequest, opts ...grpc.CallOption) (*SendSessionCommandResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SendSessionCommandResponse)
+	err := c.cc.Invoke(ctx, DaemonService_SendSessionCommand_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetGroupSession(ctx context.Context, in *GetGroupSessionRequest, opts ...grpc.CallOption) (*GetGroupSessionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetGroupSessionResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetGroupSession_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) WatchGroupSession(ctx context.Context, in *WatchGroupSessionRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchGroupSessionEvent], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &DaemonService_ServiceDesc.Streams[1], DaemonService_WatchGroupSession_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchGroupSessionRequest, WatchGroupSessionEvent]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaemonService_WatchGroupSessionClient = grpc.ServerStreamingClient[WatchGroupSessionEvent]
+
+func (c *daemonServiceClient) GetStremioBridgeInfo(ctx context.Context, in *GetStremioBridgeInfoRequest, opts ...grpc.CallOption) (*GetStremioBridgeInfoResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetStremioBridgeInfoResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetStremioBridgeInfo_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DaemonServiceServer is the server API for DaemonService service.
 // All implementations must embed UnimplementedDaemonServiceServer
 // for forward compatibility.
@@ -735,6 +817,13 @@ type DaemonServiceServer interface {
 	GetDiagnostics(context.Context, *GetDiagnosticsRequest) (*GetDiagnosticsResponse, error)
 	RunStorageGC(context.Context, *RunStorageGCRequest) (*RunStorageGCResponse, error)
 	RunIntegrityAudit(context.Context, *RunIntegrityAuditRequest) (*RunIntegrityAuditResponse, error)
+	// Milestone 9: Ephemeral Group Sessions (Listening Parties) & Local Stremio Addon Bridge
+	JoinGroupSession(context.Context, *JoinGroupSessionRequest) (*JoinGroupSessionResponse, error)
+	LeaveGroupSession(context.Context, *LeaveGroupSessionRequest) (*LeaveGroupSessionResponse, error)
+	SendSessionCommand(context.Context, *SendSessionCommandRequest) (*SendSessionCommandResponse, error)
+	GetGroupSession(context.Context, *GetGroupSessionRequest) (*GetGroupSessionResponse, error)
+	WatchGroupSession(*WatchGroupSessionRequest, grpc.ServerStreamingServer[WatchGroupSessionEvent]) error
+	GetStremioBridgeInfo(context.Context, *GetStremioBridgeInfoRequest) (*GetStremioBridgeInfoResponse, error)
 	mustEmbedUnimplementedDaemonServiceServer()
 }
 
@@ -897,6 +986,24 @@ func (UnimplementedDaemonServiceServer) RunStorageGC(context.Context, *RunStorag
 }
 func (UnimplementedDaemonServiceServer) RunIntegrityAudit(context.Context, *RunIntegrityAuditRequest) (*RunIntegrityAuditResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RunIntegrityAudit not implemented")
+}
+func (UnimplementedDaemonServiceServer) JoinGroupSession(context.Context, *JoinGroupSessionRequest) (*JoinGroupSessionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method JoinGroupSession not implemented")
+}
+func (UnimplementedDaemonServiceServer) LeaveGroupSession(context.Context, *LeaveGroupSessionRequest) (*LeaveGroupSessionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method LeaveGroupSession not implemented")
+}
+func (UnimplementedDaemonServiceServer) SendSessionCommand(context.Context, *SendSessionCommandRequest) (*SendSessionCommandResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SendSessionCommand not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetGroupSession(context.Context, *GetGroupSessionRequest) (*GetGroupSessionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetGroupSession not implemented")
+}
+func (UnimplementedDaemonServiceServer) WatchGroupSession(*WatchGroupSessionRequest, grpc.ServerStreamingServer[WatchGroupSessionEvent]) error {
+	return status.Error(codes.Unimplemented, "method WatchGroupSession not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetStremioBridgeInfo(context.Context, *GetStremioBridgeInfoRequest) (*GetStremioBridgeInfoResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetStremioBridgeInfo not implemented")
 }
 func (UnimplementedDaemonServiceServer) mustEmbedUnimplementedDaemonServiceServer() {}
 func (UnimplementedDaemonServiceServer) testEmbeddedByValue()                       {}
@@ -1830,6 +1937,107 @@ func _DaemonService_RunIntegrityAudit_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_JoinGroupSession_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(JoinGroupSessionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).JoinGroupSession(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_JoinGroupSession_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).JoinGroupSession(ctx, req.(*JoinGroupSessionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_LeaveGroupSession_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(LeaveGroupSessionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).LeaveGroupSession(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_LeaveGroupSession_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).LeaveGroupSession(ctx, req.(*LeaveGroupSessionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_SendSessionCommand_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SendSessionCommandRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).SendSessionCommand(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_SendSessionCommand_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).SendSessionCommand(ctx, req.(*SendSessionCommandRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetGroupSession_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetGroupSessionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetGroupSession(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetGroupSession_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetGroupSession(ctx, req.(*GetGroupSessionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_WatchGroupSession_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchGroupSessionRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(DaemonServiceServer).WatchGroupSession(m, &grpc.GenericServerStream[WatchGroupSessionRequest, WatchGroupSessionEvent]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaemonService_WatchGroupSessionServer = grpc.ServerStreamingServer[WatchGroupSessionEvent]
+
+func _DaemonService_GetStremioBridgeInfo_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetStremioBridgeInfoRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetStremioBridgeInfo(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetStremioBridgeInfo_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetStremioBridgeInfo(ctx, req.(*GetStremioBridgeInfoRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DaemonService_ServiceDesc is the grpc.ServiceDesc for DaemonService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -2037,11 +2245,36 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "RunIntegrityAudit",
 			Handler:    _DaemonService_RunIntegrityAudit_Handler,
 		},
+		{
+			MethodName: "JoinGroupSession",
+			Handler:    _DaemonService_JoinGroupSession_Handler,
+		},
+		{
+			MethodName: "LeaveGroupSession",
+			Handler:    _DaemonService_LeaveGroupSession_Handler,
+		},
+		{
+			MethodName: "SendSessionCommand",
+			Handler:    _DaemonService_SendSessionCommand_Handler,
+		},
+		{
+			MethodName: "GetGroupSession",
+			Handler:    _DaemonService_GetGroupSession_Handler,
+		},
+		{
+			MethodName: "GetStremioBridgeInfo",
+			Handler:    _DaemonService_GetStremioBridgeInfo_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
 			StreamName:    "WatchEvents",
 			Handler:       _DaemonService_WatchEvents_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "WatchGroupSession",
+			Handler:       _DaemonService_WatchGroupSession_Handler,
 			ServerStreams: true,
 		},
 	},

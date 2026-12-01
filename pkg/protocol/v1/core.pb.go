@@ -327,6 +327,134 @@ func (DeviceStatus) EnumDescriptor() ([]byte, []int) {
 	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{5}
 }
 
+type SessionCommandType int32
+
+const (
+	SessionCommandType_SESSION_COMMAND_TYPE_UNSPECIFIED   SessionCommandType = 0
+	SessionCommandType_SESSION_COMMAND_TYPE_PLAY          SessionCommandType = 1
+	SessionCommandType_SESSION_COMMAND_TYPE_PAUSE         SessionCommandType = 2
+	SessionCommandType_SESSION_COMMAND_TYPE_SEEK          SessionCommandType = 3
+	SessionCommandType_SESSION_COMMAND_TYPE_SET_TRACK     SessionCommandType = 4
+	SessionCommandType_SESSION_COMMAND_TYPE_QUEUE_ADD     SessionCommandType = 5
+	SessionCommandType_SESSION_COMMAND_TYPE_QUEUE_REMOVE  SessionCommandType = 6
+	SessionCommandType_SESSION_COMMAND_TYPE_QUEUE_REORDER SessionCommandType = 7
+	SessionCommandType_SESSION_COMMAND_TYPE_QUEUE_NEXT    SessionCommandType = 8
+	SessionCommandType_SESSION_COMMAND_TYPE_REACTION      SessionCommandType = 9
+	SessionCommandType_SESSION_COMMAND_TYPE_TRANSFER_HOST SessionCommandType = 10
+)
+
+// Enum value maps for SessionCommandType.
+var (
+	SessionCommandType_name = map[int32]string{
+		0:  "SESSION_COMMAND_TYPE_UNSPECIFIED",
+		1:  "SESSION_COMMAND_TYPE_PLAY",
+		2:  "SESSION_COMMAND_TYPE_PAUSE",
+		3:  "SESSION_COMMAND_TYPE_SEEK",
+		4:  "SESSION_COMMAND_TYPE_SET_TRACK",
+		5:  "SESSION_COMMAND_TYPE_QUEUE_ADD",
+		6:  "SESSION_COMMAND_TYPE_QUEUE_REMOVE",
+		7:  "SESSION_COMMAND_TYPE_QUEUE_REORDER",
+		8:  "SESSION_COMMAND_TYPE_QUEUE_NEXT",
+		9:  "SESSION_COMMAND_TYPE_REACTION",
+		10: "SESSION_COMMAND_TYPE_TRANSFER_HOST",
+	}
+	SessionCommandType_value = map[string]int32{
+		"SESSION_COMMAND_TYPE_UNSPECIFIED":   0,
+		"SESSION_COMMAND_TYPE_PLAY":          1,
+		"SESSION_COMMAND_TYPE_PAUSE":         2,
+		"SESSION_COMMAND_TYPE_SEEK":          3,
+		"SESSION_COMMAND_TYPE_SET_TRACK":     4,
+		"SESSION_COMMAND_TYPE_QUEUE_ADD":     5,
+		"SESSION_COMMAND_TYPE_QUEUE_REMOVE":  6,
+		"SESSION_COMMAND_TYPE_QUEUE_REORDER": 7,
+		"SESSION_COMMAND_TYPE_QUEUE_NEXT":    8,
+		"SESSION_COMMAND_TYPE_REACTION":      9,
+		"SESSION_COMMAND_TYPE_TRANSFER_HOST": 10,
+	}
+)
+
+func (x SessionCommandType) Enum() *SessionCommandType {
+	p := new(SessionCommandType)
+	*p = x
+	return p
+}
+
+func (x SessionCommandType) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SessionCommandType) Descriptor() protoreflect.EnumDescriptor {
+	return file_peerpolis_v1_core_proto_enumTypes[6].Descriptor()
+}
+
+func (SessionCommandType) Type() protoreflect.EnumType {
+	return &file_peerpolis_v1_core_proto_enumTypes[6]
+}
+
+func (x SessionCommandType) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SessionCommandType.Descriptor instead.
+func (SessionCommandType) EnumDescriptor() ([]byte, []int) {
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{6}
+}
+
+type SessionFrameKind int32
+
+const (
+	SessionFrameKind_SESSION_FRAME_KIND_UNSPECIFIED SessionFrameKind = 0
+	SessionFrameKind_SESSION_FRAME_KIND_STATE_SYNC  SessionFrameKind = 1
+	SessionFrameKind_SESSION_FRAME_KIND_COMMAND     SessionFrameKind = 2
+	SessionFrameKind_SESSION_FRAME_KIND_HEARTBEAT   SessionFrameKind = 3
+	SessionFrameKind_SESSION_FRAME_KIND_LEAVE       SessionFrameKind = 4
+)
+
+// Enum value maps for SessionFrameKind.
+var (
+	SessionFrameKind_name = map[int32]string{
+		0: "SESSION_FRAME_KIND_UNSPECIFIED",
+		1: "SESSION_FRAME_KIND_STATE_SYNC",
+		2: "SESSION_FRAME_KIND_COMMAND",
+		3: "SESSION_FRAME_KIND_HEARTBEAT",
+		4: "SESSION_FRAME_KIND_LEAVE",
+	}
+	SessionFrameKind_value = map[string]int32{
+		"SESSION_FRAME_KIND_UNSPECIFIED": 0,
+		"SESSION_FRAME_KIND_STATE_SYNC":  1,
+		"SESSION_FRAME_KIND_COMMAND":     2,
+		"SESSION_FRAME_KIND_HEARTBEAT":   3,
+		"SESSION_FRAME_KIND_LEAVE":       4,
+	}
+)
+
+func (x SessionFrameKind) Enum() *SessionFrameKind {
+	p := new(SessionFrameKind)
+	*p = x
+	return p
+}
+
+func (x SessionFrameKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SessionFrameKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_peerpolis_v1_core_proto_enumTypes[7].Descriptor()
+}
+
+func (SessionFrameKind) Type() protoreflect.EnumType {
+	return &file_peerpolis_v1_core_proto_enumTypes[7]
+}
+
+func (x SessionFrameKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SessionFrameKind.Descriptor instead.
+func (SessionFrameKind) EnumDescriptor() ([]byte, []int) {
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{7}
+}
+
 type DeviceCertificate struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	UserPubKey    []byte                 `protobuf:"bytes,1,opt,name=user_pub_key,json=userPubKey,proto3" json:"user_pub_key,omitempty"` // Ed25519 32 bytes
@@ -2922,6 +3050,578 @@ func (x *SocialRecoveryFetchResponse) GetCustodianSignature() []byte {
 	return nil
 }
 
+type SessionTrackRef struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	GroupId       string                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	ManifestId    string                 `protobuf:"bytes,2,opt,name=manifest_id,json=manifestId,proto3" json:"manifest_id,omitempty"`
+	PiecesRoot    []byte                 `protobuf:"bytes,3,opt,name=pieces_root,json=piecesRoot,proto3" json:"pieces_root,omitempty"` // BEP 52 SHA-256 Merkle root (32 bytes)
+	Title         string                 `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
+	Artist        string                 `protobuf:"bytes,5,opt,name=artist,proto3" json:"artist,omitempty"`
+	Album         string                 `protobuf:"bytes,6,opt,name=album,proto3" json:"album,omitempty"`
+	DurationMs    int64                  `protobuf:"varint,7,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
+	RecordingMbid string                 `protobuf:"bytes,8,opt,name=recording_mbid,json=recordingMbid,proto3" json:"recording_mbid,omitempty"`
+	AddedByUserId string                 `protobuf:"bytes,9,opt,name=added_by_user_id,json=addedByUserId,proto3" json:"added_by_user_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionTrackRef) Reset() {
+	*x = SessionTrackRef{}
+	mi := &file_peerpolis_v1_core_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionTrackRef) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionTrackRef) ProtoMessage() {}
+
+func (x *SessionTrackRef) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_core_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionTrackRef.ProtoReflect.Descriptor instead.
+func (*SessionTrackRef) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *SessionTrackRef) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *SessionTrackRef) GetManifestId() string {
+	if x != nil {
+		return x.ManifestId
+	}
+	return ""
+}
+
+func (x *SessionTrackRef) GetPiecesRoot() []byte {
+	if x != nil {
+		return x.PiecesRoot
+	}
+	return nil
+}
+
+func (x *SessionTrackRef) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *SessionTrackRef) GetArtist() string {
+	if x != nil {
+		return x.Artist
+	}
+	return ""
+}
+
+func (x *SessionTrackRef) GetAlbum() string {
+	if x != nil {
+		return x.Album
+	}
+	return ""
+}
+
+func (x *SessionTrackRef) GetDurationMs() int64 {
+	if x != nil {
+		return x.DurationMs
+	}
+	return 0
+}
+
+func (x *SessionTrackRef) GetRecordingMbid() string {
+	if x != nil {
+		return x.RecordingMbid
+	}
+	return ""
+}
+
+func (x *SessionTrackRef) GetAddedByUserId() string {
+	if x != nil {
+		return x.AddedByUserId
+	}
+	return ""
+}
+
+type SessionParticipant struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	PeerId        string                 `protobuf:"bytes,2,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`       // libp2p PeerID string
+	DeviceId      string                 `protobuf:"bytes,3,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"` // Canonical device_id = DeriveNodeID(node_pub_key)
+	DisplayName   string                 `protobuf:"bytes,4,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	LastSeenMs    int64                  `protobuf:"varint,5,opt,name=last_seen_ms,json=lastSeenMs,proto3" json:"last_seen_ms,omitempty"` // Unix epoch milliseconds
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionParticipant) Reset() {
+	*x = SessionParticipant{}
+	mi := &file_peerpolis_v1_core_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionParticipant) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionParticipant) ProtoMessage() {}
+
+func (x *SessionParticipant) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_core_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionParticipant.ProtoReflect.Descriptor instead.
+func (*SessionParticipant) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *SessionParticipant) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+func (x *SessionParticipant) GetPeerId() string {
+	if x != nil {
+		return x.PeerId
+	}
+	return ""
+}
+
+func (x *SessionParticipant) GetDeviceId() string {
+	if x != nil {
+		return x.DeviceId
+	}
+	return ""
+}
+
+func (x *SessionParticipant) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *SessionParticipant) GetLastSeenMs() int64 {
+	if x != nil {
+		return x.LastSeenMs
+	}
+	return 0
+}
+
+type SessionState struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	SessionId        string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	GroupId          string                 `protobuf:"bytes,2,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	HostPeerId       string                 `protobuf:"bytes,3,opt,name=host_peer_id,json=hostPeerId,proto3" json:"host_peer_id,omitempty"`
+	Version          uint64                 `protobuf:"varint,4,opt,name=version,proto3" json:"version,omitempty"`
+	UpdatedAtMs      int64                  `protobuf:"varint,5,opt,name=updated_at_ms,json=updatedAtMs,proto3" json:"updated_at_ms,omitempty"`
+	IsPlaying        bool                   `protobuf:"varint,6,opt,name=is_playing,json=isPlaying,proto3" json:"is_playing,omitempty"`
+	ReferenceWallMs  int64                  `protobuf:"varint,7,opt,name=reference_wall_ms,json=referenceWallMs,proto3" json:"reference_wall_ms,omitempty"` // Wall-clock reference timestamp (ms) for drift calculation
+	ReferencePosMs   int64                  `protobuf:"varint,8,opt,name=reference_pos_ms,json=referencePosMs,proto3" json:"reference_pos_ms,omitempty"`    // Playback offset (ms) at reference_wall_ms
+	ActiveTrack      *SessionTrackRef       `protobuf:"bytes,9,opt,name=active_track,json=activeTrack,proto3" json:"active_track,omitempty"`
+	Queue            []*SessionTrackRef     `protobuf:"bytes,10,rep,name=queue,proto3" json:"queue,omitempty"`
+	Participants     []*SessionParticipant  `protobuf:"bytes,11,rep,name=participants,proto3" json:"participants,omitempty"`
+	LastWriterPeerId string                 `protobuf:"bytes,12,opt,name=last_writer_peer_id,json=lastWriterPeerId,proto3" json:"last_writer_peer_id,omitempty"` // Deterministic LWW tie-breaker on equal (version, updated_at_ms)
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *SessionState) Reset() {
+	*x = SessionState{}
+	mi := &file_peerpolis_v1_core_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionState) ProtoMessage() {}
+
+func (x *SessionState) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_core_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionState.ProtoReflect.Descriptor instead.
+func (*SessionState) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *SessionState) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SessionState) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *SessionState) GetHostPeerId() string {
+	if x != nil {
+		return x.HostPeerId
+	}
+	return ""
+}
+
+func (x *SessionState) GetVersion() uint64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *SessionState) GetUpdatedAtMs() int64 {
+	if x != nil {
+		return x.UpdatedAtMs
+	}
+	return 0
+}
+
+func (x *SessionState) GetIsPlaying() bool {
+	if x != nil {
+		return x.IsPlaying
+	}
+	return false
+}
+
+func (x *SessionState) GetReferenceWallMs() int64 {
+	if x != nil {
+		return x.ReferenceWallMs
+	}
+	return 0
+}
+
+func (x *SessionState) GetReferencePosMs() int64 {
+	if x != nil {
+		return x.ReferencePosMs
+	}
+	return 0
+}
+
+func (x *SessionState) GetActiveTrack() *SessionTrackRef {
+	if x != nil {
+		return x.ActiveTrack
+	}
+	return nil
+}
+
+func (x *SessionState) GetQueue() []*SessionTrackRef {
+	if x != nil {
+		return x.Queue
+	}
+	return nil
+}
+
+func (x *SessionState) GetParticipants() []*SessionParticipant {
+	if x != nil {
+		return x.Participants
+	}
+	return nil
+}
+
+func (x *SessionState) GetLastWriterPeerId() string {
+	if x != nil {
+		return x.LastWriterPeerId
+	}
+	return ""
+}
+
+type SessionCommand struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Type             SessionCommandType     `protobuf:"varint,1,opt,name=type,proto3,enum=peerpolis.v1.SessionCommandType" json:"type,omitempty"`
+	PositionMs       int64                  `protobuf:"varint,2,opt,name=position_ms,json=positionMs,proto3" json:"position_ms,omitempty"`                      // PLAY / PAUSE / SEEK playback position in milliseconds
+	Track            *SessionTrackRef       `protobuf:"bytes,3,opt,name=track,proto3" json:"track,omitempty"`                                                   // SET_TRACK / QUEUE_ADD track reference
+	QueueIndex       uint32                 `protobuf:"varint,4,opt,name=queue_index,json=queueIndex,proto3" json:"queue_index,omitempty"`                      // QUEUE_REMOVE / QUEUE_REORDER source index
+	TargetIndex      uint32                 `protobuf:"varint,5,opt,name=target_index,json=targetIndex,proto3" json:"target_index,omitempty"`                   // QUEUE_REORDER destination index
+	ReactionEmoji    string                 `protobuf:"bytes,6,opt,name=reaction_emoji,json=reactionEmoji,proto3" json:"reaction_emoji,omitempty"`              // REACTION emoji/code
+	ReactionText     string                 `protobuf:"bytes,7,opt,name=reaction_text,json=reactionText,proto3" json:"reaction_text,omitempty"`                 // Optional short ephemeral reaction message
+	TargetHostPeerId string                 `protobuf:"bytes,8,opt,name=target_host_peer_id,json=targetHostPeerId,proto3" json:"target_host_peer_id,omitempty"` // TRANSFER_HOST target active peer_id
+	IssuedAtMs       int64                  `protobuf:"varint,9,opt,name=issued_at_ms,json=issuedAtMs,proto3" json:"issued_at_ms,omitempty"`                    // Sender wall-clock timestamp (ms)
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *SessionCommand) Reset() {
+	*x = SessionCommand{}
+	mi := &file_peerpolis_v1_core_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionCommand) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionCommand) ProtoMessage() {}
+
+func (x *SessionCommand) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_core_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionCommand.ProtoReflect.Descriptor instead.
+func (*SessionCommand) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *SessionCommand) GetType() SessionCommandType {
+	if x != nil {
+		return x.Type
+	}
+	return SessionCommandType_SESSION_COMMAND_TYPE_UNSPECIFIED
+}
+
+func (x *SessionCommand) GetPositionMs() int64 {
+	if x != nil {
+		return x.PositionMs
+	}
+	return 0
+}
+
+func (x *SessionCommand) GetTrack() *SessionTrackRef {
+	if x != nil {
+		return x.Track
+	}
+	return nil
+}
+
+func (x *SessionCommand) GetQueueIndex() uint32 {
+	if x != nil {
+		return x.QueueIndex
+	}
+	return 0
+}
+
+func (x *SessionCommand) GetTargetIndex() uint32 {
+	if x != nil {
+		return x.TargetIndex
+	}
+	return 0
+}
+
+func (x *SessionCommand) GetReactionEmoji() string {
+	if x != nil {
+		return x.ReactionEmoji
+	}
+	return ""
+}
+
+func (x *SessionCommand) GetReactionText() string {
+	if x != nil {
+		return x.ReactionText
+	}
+	return ""
+}
+
+func (x *SessionCommand) GetTargetHostPeerId() string {
+	if x != nil {
+		return x.TargetHostPeerId
+	}
+	return ""
+}
+
+func (x *SessionCommand) GetIssuedAtMs() int64 {
+	if x != nil {
+		return x.IssuedAtMs
+	}
+	return 0
+}
+
+type SessionEnvelope struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	GroupId          string                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	SessionId        string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	KeyEpoch         uint64                 `protobuf:"varint,3,opt,name=key_epoch,json=keyEpoch,proto3" json:"key_epoch,omitempty"`
+	Kind             SessionFrameKind       `protobuf:"varint,4,opt,name=kind,proto3,enum=peerpolis.v1.SessionFrameKind" json:"kind,omitempty"`
+	SenderUserId     string                 `protobuf:"bytes,5,opt,name=sender_user_id,json=senderUserId,proto3" json:"sender_user_id,omitempty"`
+	SenderPeerId     string                 `protobuf:"bytes,6,opt,name=sender_peer_id,json=senderPeerId,proto3" json:"sender_peer_id,omitempty"`
+	SenderDeviceId   string                 `protobuf:"bytes,7,opt,name=sender_device_id,json=senderDeviceId,proto3" json:"sender_device_id,omitempty"`
+	SenderUserPubKey []byte                 `protobuf:"bytes,8,opt,name=sender_user_pub_key,json=senderUserPubKey,proto3" json:"sender_user_pub_key,omitempty"` // Ed25519 32 bytes (root user identity)
+	SenderDeviceCert *DeviceCertificate     `protobuf:"bytes,9,opt,name=sender_device_cert,json=senderDeviceCert,proto3" json:"sender_device_cert,omitempty"`   // Root-signed cert binding node/device key -> user_pub_key
+	SentAtMs         int64                  `protobuf:"varint,10,opt,name=sent_at_ms,json=sentAtMs,proto3" json:"sent_at_ms,omitempty"`
+	State            *SessionState          `protobuf:"bytes,11,opt,name=state,proto3" json:"state,omitempty"`
+	Command          *SessionCommand        `protobuf:"bytes,12,opt,name=command,proto3" json:"command,omitempty"`
+	Participant      *SessionParticipant    `protobuf:"bytes,13,opt,name=participant,proto3" json:"participant,omitempty"`
+	Signature        []byte                 `protobuf:"bytes,14,opt,name=signature,proto3" json:"signature,omitempty"` // Ed25519 signature by EffectiveDevicePubKey(sender_device_cert)
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *SessionEnvelope) Reset() {
+	*x = SessionEnvelope{}
+	mi := &file_peerpolis_v1_core_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionEnvelope) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionEnvelope) ProtoMessage() {}
+
+func (x *SessionEnvelope) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_core_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionEnvelope.ProtoReflect.Descriptor instead.
+func (*SessionEnvelope) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *SessionEnvelope) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *SessionEnvelope) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SessionEnvelope) GetKeyEpoch() uint64 {
+	if x != nil {
+		return x.KeyEpoch
+	}
+	return 0
+}
+
+func (x *SessionEnvelope) GetKind() SessionFrameKind {
+	if x != nil {
+		return x.Kind
+	}
+	return SessionFrameKind_SESSION_FRAME_KIND_UNSPECIFIED
+}
+
+func (x *SessionEnvelope) GetSenderUserId() string {
+	if x != nil {
+		return x.SenderUserId
+	}
+	return ""
+}
+
+func (x *SessionEnvelope) GetSenderPeerId() string {
+	if x != nil {
+		return x.SenderPeerId
+	}
+	return ""
+}
+
+func (x *SessionEnvelope) GetSenderDeviceId() string {
+	if x != nil {
+		return x.SenderDeviceId
+	}
+	return ""
+}
+
+func (x *SessionEnvelope) GetSenderUserPubKey() []byte {
+	if x != nil {
+		return x.SenderUserPubKey
+	}
+	return nil
+}
+
+func (x *SessionEnvelope) GetSenderDeviceCert() *DeviceCertificate {
+	if x != nil {
+		return x.SenderDeviceCert
+	}
+	return nil
+}
+
+func (x *SessionEnvelope) GetSentAtMs() int64 {
+	if x != nil {
+		return x.SentAtMs
+	}
+	return 0
+}
+
+func (x *SessionEnvelope) GetState() *SessionState {
+	if x != nil {
+		return x.State
+	}
+	return nil
+}
+
+func (x *SessionEnvelope) GetCommand() *SessionCommand {
+	if x != nil {
+		return x.Command
+	}
+	return nil
+}
+
+func (x *SessionEnvelope) GetParticipant() *SessionParticipant {
+	if x != nil {
+		return x.Participant
+	}
+	return nil
+}
+
+func (x *SessionEnvelope) GetSignature() []byte {
+	if x != nil {
+		return x.Signature
+	}
+	return nil
+}
+
 var File_peerpolis_v1_core_proto protoreflect.FileDescriptor
 
 const file_peerpolis_v1_core_proto_rawDesc = "" +
@@ -3223,7 +3923,75 @@ const file_peerpolis_v1_core_proto_rawDesc = "" +
 	"\x05nonce\x18\v \x01(\fR\x05nonce\x12+\n" +
 	"\x11reencrypted_share\x18\f \x01(\fR\x10reencryptedShare\x12*\n" +
 	"\x11custodian_pub_key\x18\r \x01(\fR\x0fcustodianPubKey\x12/\n" +
-	"\x13custodian_signature\x18\x0e \x01(\fR\x12custodianSignature*\x82\x01\n" +
+	"\x13custodian_signature\x18\x0e \x01(\fR\x12custodianSignature\"\xa3\x02\n" +
+	"\x0fSessionTrackRef\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\tR\agroupId\x12\x1f\n" +
+	"\vmanifest_id\x18\x02 \x01(\tR\n" +
+	"manifestId\x12\x1f\n" +
+	"\vpieces_root\x18\x03 \x01(\fR\n" +
+	"piecesRoot\x12\x14\n" +
+	"\x05title\x18\x04 \x01(\tR\x05title\x12\x16\n" +
+	"\x06artist\x18\x05 \x01(\tR\x06artist\x12\x14\n" +
+	"\x05album\x18\x06 \x01(\tR\x05album\x12\x1f\n" +
+	"\vduration_ms\x18\a \x01(\x03R\n" +
+	"durationMs\x12%\n" +
+	"\x0erecording_mbid\x18\b \x01(\tR\rrecordingMbid\x12'\n" +
+	"\x10added_by_user_id\x18\t \x01(\tR\raddedByUserId\"\xa8\x01\n" +
+	"\x12SessionParticipant\x12\x17\n" +
+	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x17\n" +
+	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x1b\n" +
+	"\tdevice_id\x18\x03 \x01(\tR\bdeviceId\x12!\n" +
+	"\fdisplay_name\x18\x04 \x01(\tR\vdisplayName\x12 \n" +
+	"\flast_seen_ms\x18\x05 \x01(\x03R\n" +
+	"lastSeenMs\"\x89\x04\n" +
+	"\fSessionState\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x19\n" +
+	"\bgroup_id\x18\x02 \x01(\tR\agroupId\x12 \n" +
+	"\fhost_peer_id\x18\x03 \x01(\tR\n" +
+	"hostPeerId\x12\x18\n" +
+	"\aversion\x18\x04 \x01(\x04R\aversion\x12\"\n" +
+	"\rupdated_at_ms\x18\x05 \x01(\x03R\vupdatedAtMs\x12\x1d\n" +
+	"\n" +
+	"is_playing\x18\x06 \x01(\bR\tisPlaying\x12*\n" +
+	"\x11reference_wall_ms\x18\a \x01(\x03R\x0freferenceWallMs\x12(\n" +
+	"\x10reference_pos_ms\x18\b \x01(\x03R\x0ereferencePosMs\x12@\n" +
+	"\factive_track\x18\t \x01(\v2\x1d.peerpolis.v1.SessionTrackRefR\vactiveTrack\x123\n" +
+	"\x05queue\x18\n" +
+	" \x03(\v2\x1d.peerpolis.v1.SessionTrackRefR\x05queue\x12D\n" +
+	"\fparticipants\x18\v \x03(\v2 .peerpolis.v1.SessionParticipantR\fparticipants\x12-\n" +
+	"\x13last_writer_peer_id\x18\f \x01(\tR\x10lastWriterPeerId\"\xfd\x02\n" +
+	"\x0eSessionCommand\x124\n" +
+	"\x04type\x18\x01 \x01(\x0e2 .peerpolis.v1.SessionCommandTypeR\x04type\x12\x1f\n" +
+	"\vposition_ms\x18\x02 \x01(\x03R\n" +
+	"positionMs\x123\n" +
+	"\x05track\x18\x03 \x01(\v2\x1d.peerpolis.v1.SessionTrackRefR\x05track\x12\x1f\n" +
+	"\vqueue_index\x18\x04 \x01(\rR\n" +
+	"queueIndex\x12!\n" +
+	"\ftarget_index\x18\x05 \x01(\rR\vtargetIndex\x12%\n" +
+	"\x0ereaction_emoji\x18\x06 \x01(\tR\rreactionEmoji\x12#\n" +
+	"\rreaction_text\x18\a \x01(\tR\freactionText\x12-\n" +
+	"\x13target_host_peer_id\x18\b \x01(\tR\x10targetHostPeerId\x12 \n" +
+	"\fissued_at_ms\x18\t \x01(\x03R\n" +
+	"issuedAtMs\"\xfa\x04\n" +
+	"\x0fSessionEnvelope\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\tR\agroupId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x1b\n" +
+	"\tkey_epoch\x18\x03 \x01(\x04R\bkeyEpoch\x122\n" +
+	"\x04kind\x18\x04 \x01(\x0e2\x1e.peerpolis.v1.SessionFrameKindR\x04kind\x12$\n" +
+	"\x0esender_user_id\x18\x05 \x01(\tR\fsenderUserId\x12$\n" +
+	"\x0esender_peer_id\x18\x06 \x01(\tR\fsenderPeerId\x12(\n" +
+	"\x10sender_device_id\x18\a \x01(\tR\x0esenderDeviceId\x12-\n" +
+	"\x13sender_user_pub_key\x18\b \x01(\fR\x10senderUserPubKey\x12M\n" +
+	"\x12sender_device_cert\x18\t \x01(\v2\x1f.peerpolis.v1.DeviceCertificateR\x10senderDeviceCert\x12\x1c\n" +
+	"\n" +
+	"sent_at_ms\x18\n" +
+	" \x01(\x03R\bsentAtMs\x120\n" +
+	"\x05state\x18\v \x01(\v2\x1a.peerpolis.v1.SessionStateR\x05state\x126\n" +
+	"\acommand\x18\f \x01(\v2\x1c.peerpolis.v1.SessionCommandR\acommand\x12B\n" +
+	"\vparticipant\x18\r \x01(\v2 .peerpolis.v1.SessionParticipantR\vparticipant\x12\x1c\n" +
+	"\tsignature\x18\x0e \x01(\fR\tsignature*\x82\x01\n" +
 	"\tGroupTier\x12\x1a\n" +
 	"\x16GROUP_TIER_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fGROUP_TIER_SELF\x10\x01\x12\x15\n" +
@@ -3251,7 +4019,26 @@ const file_peerpolis_v1_core_proto_rawDesc = "" +
 	"\fDeviceStatus\x12\x1d\n" +
 	"\x19DEVICE_STATUS_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14DEVICE_STATUS_ACTIVE\x10\x01\x12\x19\n" +
-	"\x15DEVICE_STATUS_REVOKED\x10\x02B5Z3github.com/peerpolis/peerpolis/pkg/protocol/v1;pbv1b\x06proto3"
+	"\x15DEVICE_STATUS_REVOKED\x10\x02*\x9f\x03\n" +
+	"\x12SessionCommandType\x12$\n" +
+	" SESSION_COMMAND_TYPE_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19SESSION_COMMAND_TYPE_PLAY\x10\x01\x12\x1e\n" +
+	"\x1aSESSION_COMMAND_TYPE_PAUSE\x10\x02\x12\x1d\n" +
+	"\x19SESSION_COMMAND_TYPE_SEEK\x10\x03\x12\"\n" +
+	"\x1eSESSION_COMMAND_TYPE_SET_TRACK\x10\x04\x12\"\n" +
+	"\x1eSESSION_COMMAND_TYPE_QUEUE_ADD\x10\x05\x12%\n" +
+	"!SESSION_COMMAND_TYPE_QUEUE_REMOVE\x10\x06\x12&\n" +
+	"\"SESSION_COMMAND_TYPE_QUEUE_REORDER\x10\a\x12#\n" +
+	"\x1fSESSION_COMMAND_TYPE_QUEUE_NEXT\x10\b\x12!\n" +
+	"\x1dSESSION_COMMAND_TYPE_REACTION\x10\t\x12&\n" +
+	"\"SESSION_COMMAND_TYPE_TRANSFER_HOST\x10\n" +
+	"*\xb9\x01\n" +
+	"\x10SessionFrameKind\x12\"\n" +
+	"\x1eSESSION_FRAME_KIND_UNSPECIFIED\x10\x00\x12!\n" +
+	"\x1dSESSION_FRAME_KIND_STATE_SYNC\x10\x01\x12\x1e\n" +
+	"\x1aSESSION_FRAME_KIND_COMMAND\x10\x02\x12 \n" +
+	"\x1cSESSION_FRAME_KIND_HEARTBEAT\x10\x03\x12\x1c\n" +
+	"\x18SESSION_FRAME_KIND_LEAVE\x10\x04B5Z3github.com/peerpolis/peerpolis/pkg/protocol/v1;pbv1b\x06proto3"
 
 var (
 	file_peerpolis_v1_core_proto_rawDescOnce sync.Once
@@ -3265,8 +4052,8 @@ func file_peerpolis_v1_core_proto_rawDescGZIP() []byte {
 	return file_peerpolis_v1_core_proto_rawDescData
 }
 
-var file_peerpolis_v1_core_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_peerpolis_v1_core_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_peerpolis_v1_core_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
+var file_peerpolis_v1_core_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_peerpolis_v1_core_proto_goTypes = []any{
 	(GroupTier)(0),                      // 0: peerpolis.v1.GroupTier
 	(GroupRole)(0),                      // 1: peerpolis.v1.GroupRole
@@ -3274,54 +4061,71 @@ var file_peerpolis_v1_core_proto_goTypes = []any{
 	(RatioPolicy)(0),                    // 3: peerpolis.v1.RatioPolicy
 	(PoolEvictionPolicy)(0),             // 4: peerpolis.v1.PoolEvictionPolicy
 	(DeviceStatus)(0),                   // 5: peerpolis.v1.DeviceStatus
-	(*DeviceCertificate)(nil),           // 6: peerpolis.v1.DeviceCertificate
-	(*GroupMember)(nil),                 // 7: peerpolis.v1.GroupMember
-	(*GroupContract)(nil),               // 8: peerpolis.v1.GroupContract
-	(*FileEntry)(nil),                   // 9: peerpolis.v1.FileEntry
-	(*ContentManifest)(nil),             // 10: peerpolis.v1.ContentManifest
-	(*Channel)(nil),                     // 11: peerpolis.v1.Channel
-	(*ChannelReleaseEvent)(nil),         // 12: peerpolis.v1.ChannelReleaseEvent
-	(*GroupEvent)(nil),                  // 13: peerpolis.v1.GroupEvent
-	(*EncryptedGroupEnvelope)(nil),      // 14: peerpolis.v1.EncryptedGroupEnvelope
-	(*PrivatePEXAnnouncement)(nil),      // 15: peerpolis.v1.PrivatePEXAnnouncement
-	(*StorageAuditChallenge)(nil),       // 16: peerpolis.v1.StorageAuditChallenge
-	(*StorageAuditResponse)(nil),        // 17: peerpolis.v1.StorageAuditResponse
-	(*BloomFilterSummary)(nil),          // 18: peerpolis.v1.BloomFilterSummary
-	(*UltrapeerSearchQuery)(nil),        // 19: peerpolis.v1.UltrapeerSearchQuery
-	(*UltrapeerSearchResponse)(nil),     // 20: peerpolis.v1.UltrapeerSearchResponse
-	(*DeviceRecord)(nil),                // 21: peerpolis.v1.DeviceRecord
-	(*DeviceRevocationEvent)(nil),       // 22: peerpolis.v1.DeviceRevocationEvent
-	(*KeyRotationRecipient)(nil),        // 23: peerpolis.v1.KeyRotationRecipient
-	(*GroupKeyRotationPayload)(nil),     // 24: peerpolis.v1.GroupKeyRotationPayload
-	(*PairingHello)(nil),                // 25: peerpolis.v1.PairingHello
-	(*PairingConfirm)(nil),              // 26: peerpolis.v1.PairingConfirm
-	(*PairingBundlePayload)(nil),        // 27: peerpolis.v1.PairingBundlePayload
-	(*PairingBundle)(nil),               // 28: peerpolis.v1.PairingBundle
-	(*SocialRecoveryShare)(nil),         // 29: peerpolis.v1.SocialRecoveryShare
-	(*SocialRecoveryFetchRequest)(nil),  // 30: peerpolis.v1.SocialRecoveryFetchRequest
-	(*SocialRecoveryFetchResponse)(nil), // 31: peerpolis.v1.SocialRecoveryFetchResponse
-	nil,                                 // 32: peerpolis.v1.FileEntry.TagsEntry
+	(SessionCommandType)(0),             // 6: peerpolis.v1.SessionCommandType
+	(SessionFrameKind)(0),               // 7: peerpolis.v1.SessionFrameKind
+	(*DeviceCertificate)(nil),           // 8: peerpolis.v1.DeviceCertificate
+	(*GroupMember)(nil),                 // 9: peerpolis.v1.GroupMember
+	(*GroupContract)(nil),               // 10: peerpolis.v1.GroupContract
+	(*FileEntry)(nil),                   // 11: peerpolis.v1.FileEntry
+	(*ContentManifest)(nil),             // 12: peerpolis.v1.ContentManifest
+	(*Channel)(nil),                     // 13: peerpolis.v1.Channel
+	(*ChannelReleaseEvent)(nil),         // 14: peerpolis.v1.ChannelReleaseEvent
+	(*GroupEvent)(nil),                  // 15: peerpolis.v1.GroupEvent
+	(*EncryptedGroupEnvelope)(nil),      // 16: peerpolis.v1.EncryptedGroupEnvelope
+	(*PrivatePEXAnnouncement)(nil),      // 17: peerpolis.v1.PrivatePEXAnnouncement
+	(*StorageAuditChallenge)(nil),       // 18: peerpolis.v1.StorageAuditChallenge
+	(*StorageAuditResponse)(nil),        // 19: peerpolis.v1.StorageAuditResponse
+	(*BloomFilterSummary)(nil),          // 20: peerpolis.v1.BloomFilterSummary
+	(*UltrapeerSearchQuery)(nil),        // 21: peerpolis.v1.UltrapeerSearchQuery
+	(*UltrapeerSearchResponse)(nil),     // 22: peerpolis.v1.UltrapeerSearchResponse
+	(*DeviceRecord)(nil),                // 23: peerpolis.v1.DeviceRecord
+	(*DeviceRevocationEvent)(nil),       // 24: peerpolis.v1.DeviceRevocationEvent
+	(*KeyRotationRecipient)(nil),        // 25: peerpolis.v1.KeyRotationRecipient
+	(*GroupKeyRotationPayload)(nil),     // 26: peerpolis.v1.GroupKeyRotationPayload
+	(*PairingHello)(nil),                // 27: peerpolis.v1.PairingHello
+	(*PairingConfirm)(nil),              // 28: peerpolis.v1.PairingConfirm
+	(*PairingBundlePayload)(nil),        // 29: peerpolis.v1.PairingBundlePayload
+	(*PairingBundle)(nil),               // 30: peerpolis.v1.PairingBundle
+	(*SocialRecoveryShare)(nil),         // 31: peerpolis.v1.SocialRecoveryShare
+	(*SocialRecoveryFetchRequest)(nil),  // 32: peerpolis.v1.SocialRecoveryFetchRequest
+	(*SocialRecoveryFetchResponse)(nil), // 33: peerpolis.v1.SocialRecoveryFetchResponse
+	(*SessionTrackRef)(nil),             // 34: peerpolis.v1.SessionTrackRef
+	(*SessionParticipant)(nil),          // 35: peerpolis.v1.SessionParticipant
+	(*SessionState)(nil),                // 36: peerpolis.v1.SessionState
+	(*SessionCommand)(nil),              // 37: peerpolis.v1.SessionCommand
+	(*SessionEnvelope)(nil),             // 38: peerpolis.v1.SessionEnvelope
+	nil,                                 // 39: peerpolis.v1.FileEntry.TagsEntry
 }
 var file_peerpolis_v1_core_proto_depIdxs = []int32{
 	1,  // 0: peerpolis.v1.GroupMember.role:type_name -> peerpolis.v1.GroupRole
 	3,  // 1: peerpolis.v1.GroupContract.ratio_policy:type_name -> peerpolis.v1.RatioPolicy
 	4,  // 2: peerpolis.v1.GroupContract.eviction_policy:type_name -> peerpolis.v1.PoolEvictionPolicy
 	2,  // 3: peerpolis.v1.GroupContract.default_swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
-	32, // 4: peerpolis.v1.FileEntry.tags:type_name -> peerpolis.v1.FileEntry.TagsEntry
-	9,  // 5: peerpolis.v1.ContentManifest.files:type_name -> peerpolis.v1.FileEntry
+	39, // 4: peerpolis.v1.FileEntry.tags:type_name -> peerpolis.v1.FileEntry.TagsEntry
+	11, // 5: peerpolis.v1.ContentManifest.files:type_name -> peerpolis.v1.FileEntry
 	2,  // 6: peerpolis.v1.ContentManifest.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
-	10, // 7: peerpolis.v1.ChannelReleaseEvent.manifest:type_name -> peerpolis.v1.ContentManifest
-	6,  // 8: peerpolis.v1.GroupEvent.author_device_cert:type_name -> peerpolis.v1.DeviceCertificate
-	10, // 9: peerpolis.v1.UltrapeerSearchResponse.manifests:type_name -> peerpolis.v1.ContentManifest
+	12, // 7: peerpolis.v1.ChannelReleaseEvent.manifest:type_name -> peerpolis.v1.ContentManifest
+	8,  // 8: peerpolis.v1.GroupEvent.author_device_cert:type_name -> peerpolis.v1.DeviceCertificate
+	12, // 9: peerpolis.v1.UltrapeerSearchResponse.manifests:type_name -> peerpolis.v1.ContentManifest
 	5,  // 10: peerpolis.v1.DeviceRecord.status:type_name -> peerpolis.v1.DeviceStatus
-	6,  // 11: peerpolis.v1.DeviceRecord.certificate:type_name -> peerpolis.v1.DeviceCertificate
-	23, // 12: peerpolis.v1.GroupKeyRotationPayload.recipients:type_name -> peerpolis.v1.KeyRotationRecipient
-	6,  // 13: peerpolis.v1.PairingBundlePayload.device_certificate:type_name -> peerpolis.v1.DeviceCertificate
-	14, // [14:14] is the sub-list for method output_type
-	14, // [14:14] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	8,  // 11: peerpolis.v1.DeviceRecord.certificate:type_name -> peerpolis.v1.DeviceCertificate
+	25, // 12: peerpolis.v1.GroupKeyRotationPayload.recipients:type_name -> peerpolis.v1.KeyRotationRecipient
+	8,  // 13: peerpolis.v1.PairingBundlePayload.device_certificate:type_name -> peerpolis.v1.DeviceCertificate
+	34, // 14: peerpolis.v1.SessionState.active_track:type_name -> peerpolis.v1.SessionTrackRef
+	34, // 15: peerpolis.v1.SessionState.queue:type_name -> peerpolis.v1.SessionTrackRef
+	35, // 16: peerpolis.v1.SessionState.participants:type_name -> peerpolis.v1.SessionParticipant
+	6,  // 17: peerpolis.v1.SessionCommand.type:type_name -> peerpolis.v1.SessionCommandType
+	34, // 18: peerpolis.v1.SessionCommand.track:type_name -> peerpolis.v1.SessionTrackRef
+	7,  // 19: peerpolis.v1.SessionEnvelope.kind:type_name -> peerpolis.v1.SessionFrameKind
+	8,  // 20: peerpolis.v1.SessionEnvelope.sender_device_cert:type_name -> peerpolis.v1.DeviceCertificate
+	36, // 21: peerpolis.v1.SessionEnvelope.state:type_name -> peerpolis.v1.SessionState
+	37, // 22: peerpolis.v1.SessionEnvelope.command:type_name -> peerpolis.v1.SessionCommand
+	35, // 23: peerpolis.v1.SessionEnvelope.participant:type_name -> peerpolis.v1.SessionParticipant
+	24, // [24:24] is the sub-list for method output_type
+	24, // [24:24] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_peerpolis_v1_core_proto_init() }
@@ -3334,8 +4138,8 @@ func file_peerpolis_v1_core_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_peerpolis_v1_core_proto_rawDesc), len(file_peerpolis_v1_core_proto_rawDesc)),
-			NumEnums:      6,
-			NumMessages:   27,
+			NumEnums:      8,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

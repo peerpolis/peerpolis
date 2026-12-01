@@ -21,6 +21,7 @@ import (
 	"github.com/peerpolis/peerpolis/internal/indexer"
 	ppnet "github.com/peerpolis/peerpolis/internal/network"
 	"github.com/peerpolis/peerpolis/internal/search"
+	"github.com/peerpolis/peerpolis/internal/session"
 	"github.com/peerpolis/peerpolis/internal/storage"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"google.golang.org/grpc"
@@ -29,7 +30,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const daemonVersion = "0.8.0-m8"
+const daemonVersion = "0.9.0-m9"
 
 // GRPCServer exposes the local DaemonService Control API over Unix Domain Socket or loopback TCP.
 type GRPCServer struct {
@@ -49,6 +50,8 @@ type GRPCServer struct {
 	storageGC         *storage.StorageGC
 	integrityAuditor  *storage.IntegrityAuditor
 	diagCollector     *diag.Collector
+	sessionMgr        *session.Manager
+	stremioBridge     *StremioBridge
 	httpStreamBaseURL string
 	privateBTAddr     string
 	startedAt         time.Time
@@ -101,6 +104,16 @@ func (s *GRPCServer) AttachStorageHygiene(gc *storage.StorageGC, auditor *storag
 // AttachDiagnostics wires the Milestone 8 diagnostics Collector into GetDiagnostics.
 func (s *GRPCServer) AttachDiagnostics(collector *diag.Collector) {
 	s.diagCollector = collector
+}
+
+// AttachSessionManager wires the Milestone 9 ephemeral Listening Party Manager into the gRPC server.
+func (s *GRPCServer) AttachSessionManager(mgr *session.Manager) {
+	s.sessionMgr = mgr
+}
+
+// AttachStremioBridge wires the Milestone 9 opt-in StremioBridge into GetStremioBridgeInfo.
+func (s *GRPCServer) AttachStremioBridge(bridge *StremioBridge) {
+	s.stremioBridge = bridge
 }
 
 // SetHTTPStreamBaseURL configures the local HTTP streaming base URL (e.g. http://127.0.0.1:17420)
@@ -1549,4 +1562,148 @@ func (s *GRPCServer) RunIntegrityAudit(ctx context.Context, req *pbv1.RunIntegri
 		RepairedChunks:     res.RepairedChunks,
 		UnrepairableChunks: res.UnrepairableChunks,
 	}, nil
+}
+
+// Milestone 9: Ephemeral Group Sessions (Listening Parties) & Local Stremio Addon Bridge RPC handlers
+
+func (s *GRPCServer) JoinGroupSession(ctx context.Context, req *pbv1.JoinGroupSessionRequest) (*pbv1.JoinGroupSessionResponse, error) {
+	if s.sessionMgr == nil {
+		return nil, status.Error(codes.FailedPrecondition, "session manager is not initialized")
+	}
+	if strings.TrimSpace(req.GetGroupId()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "group_id is required")
+	}
+	state, err := s.sessionMgr.JoinGroupSession(ctx, req.GetGroupId(), req.GetDisplayName())
+	if err != nil {
+		return nil, mapSessionGRPCError("join group session", err)
+	}
+	return &pbv1.JoinGroupSessionResponse{State: state}, nil
+}
+
+func (s *GRPCServer) LeaveGroupSession(ctx context.Context, req *pbv1.LeaveGroupSessionRequest) (*pbv1.LeaveGroupSessionResponse, error) {
+	if s.sessionMgr == nil {
+		return nil, status.Error(codes.FailedPrecondition, "session manager is not initialized")
+	}
+	if strings.TrimSpace(req.GetGroupId()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "group_id is required")
+	}
+	left, err := s.sessionMgr.LeaveGroupSession(ctx, req.GetGroupId())
+	if err != nil {
+		return nil, mapSessionGRPCError("leave group session", err)
+	}
+	return &pbv1.LeaveGroupSessionResponse{
+		GroupId: req.GetGroupId(),
+		Left:    left,
+	}, nil
+}
+
+func (s *GRPCServer) SendSessionCommand(ctx context.Context, req *pbv1.SendSessionCommandRequest) (*pbv1.SendSessionCommandResponse, error) {
+	if s.sessionMgr == nil {
+		return nil, status.Error(codes.FailedPrecondition, "session manager is not initialized")
+	}
+	if strings.TrimSpace(req.GetGroupId()) == "" || req.GetCommand() == nil {
+		return nil, status.Error(codes.InvalidArgument, "group_id and command are required")
+	}
+	state, err := s.sessionMgr.SendSessionCommand(ctx, req.GetGroupId(), req.GetCommand())
+	if err != nil {
+		return nil, mapSessionGRPCError("send session command", err)
+	}
+	return &pbv1.SendSessionCommandResponse{State: state}, nil
+}
+
+func (s *GRPCServer) GetGroupSession(_ context.Context, req *pbv1.GetGroupSessionRequest) (*pbv1.GetGroupSessionResponse, error) {
+	if s.sessionMgr == nil {
+		return nil, status.Error(codes.FailedPrecondition, "session manager is not initialized")
+	}
+	groupID := strings.TrimSpace(req.GetGroupId())
+	if groupID == "" {
+		active := s.sessionMgr.ListActiveSessions()
+		return &pbv1.GetGroupSessionResponse{
+			Active:         len(active) > 0,
+			ActiveSessions: active,
+		}, nil
+	}
+	state, ok := s.sessionMgr.GetGroupSession(groupID)
+	if !ok {
+		return &pbv1.GetGroupSessionResponse{Active: false}, nil
+	}
+	return &pbv1.GetGroupSessionResponse{
+		Active:         true,
+		State:          state,
+		ActiveSessions: []*pbv1.SessionState{state},
+	}, nil
+}
+
+func (s *GRPCServer) WatchGroupSession(req *pbv1.WatchGroupSessionRequest, stream pbv1.DaemonService_WatchGroupSessionServer) error {
+	if s.sessionMgr == nil {
+		return status.Error(codes.FailedPrecondition, "session manager is not initialized")
+	}
+	ctx := stream.Context()
+	groupID := strings.TrimSpace(req.GetGroupId())
+	ch := s.sessionMgr.Watch(ctx, groupID)
+
+	// Immediately deliver current snapshot(s) so watchers start synchronized without waiting for the next mutation.
+	if groupID != "" {
+		if st, ok := s.sessionMgr.GetGroupSession(groupID); ok {
+			if err := stream.Send(&pbv1.WatchGroupSessionEvent{
+				Kind:        pbv1.SessionEventKind_SESSION_EVENT_KIND_STATE_UPDATED,
+				GroupId:     groupID,
+				TimestampMs: time.Now().UTC().UnixMilli(),
+				State:       st,
+			}); err != nil {
+				return err
+			}
+		}
+	} else {
+		for _, st := range s.sessionMgr.ListActiveSessions() {
+			if err := stream.Send(&pbv1.WatchGroupSessionEvent{
+				Kind:        pbv1.SessionEventKind_SESSION_EVENT_KIND_STATE_UPDATED,
+				GroupId:     st.GetGroupId(),
+				TimestampMs: time.Now().UTC().UnixMilli(),
+				State:       st,
+			}); err != nil {
+				return err
+			}
+		}
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case ev, ok := <-ch:
+			if !ok {
+				return nil
+			}
+			if err := stream.Send(ev); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func (s *GRPCServer) GetStremioBridgeInfo(_ context.Context, _ *pbv1.GetStremioBridgeInfoRequest) (*pbv1.GetStremioBridgeInfoResponse, error) {
+	if s.stremioBridge == nil || !s.stremioBridge.Enabled() {
+		return &pbv1.GetStremioBridgeInfoResponse{Enabled: false}, nil
+	}
+	return &pbv1.GetStremioBridgeInfoResponse{
+		Enabled:     true,
+		ManifestUrl: s.stremioBridge.ManifestURL(),
+		BaseUrl:     s.stremioBridge.AddonBaseURL(),
+	}, nil
+}
+
+func mapSessionGRPCError(op string, err error) error {
+	switch {
+	case errors.Is(err, storage.ErrNotFound):
+		return status.Errorf(codes.NotFound, "%s: %v", op, err)
+	case errors.Is(err, session.ErrNotHost), errors.Is(err, session.ErrUnauthorizedPeer):
+		return status.Errorf(codes.PermissionDenied, "%s: %v", op, err)
+	case errors.Is(err, session.ErrSessionNotJoined):
+		return status.Errorf(codes.FailedPrecondition, "%s: %v", op, err)
+	case errors.Is(err, session.ErrInvalidCommand):
+		return status.Errorf(codes.InvalidArgument, "%s: %v", op, err)
+	default:
+		return status.Errorf(codes.Internal, "%s: %v", op, err)
+	}
 }

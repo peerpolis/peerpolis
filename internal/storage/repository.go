@@ -1586,6 +1586,131 @@ func (r *Repository) SearchFilesFTS(
 	return out, nil
 }
 
+// ListCatalogMediaFiles lists files_catalog rows across joined groups (or filtered by groupIDs)
+// matching any of mimePrefixes (defaults to video/ and audio/ when empty), ordered newest-first.
+func (r *Repository) ListCatalogMediaFiles(
+	ctx context.Context,
+	groupIDs []string,
+	mimePrefixes []string,
+	limit int,
+	offset int,
+) ([]FileSearchRecord, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	if len(mimePrefixes) == 0 {
+		mimePrefixes = []string{"video/", "audio/"}
+	}
+
+	var query strings.Builder
+	args := make([]any, 0, len(groupIDs)+len(mimePrefixes)+2)
+
+	query.WriteString(`
+		SELECT c.group_id, g.name, c.manifest_id, c.owner_user_id,
+		       c.info_hash_v2, c.info_hash_v1, c.swarm_visibility, c.pieces_root,
+		       c.relative_path, c.file_name, c.size_bytes, c.mime_type,
+		       c.tags_json, c.created_at
+		FROM files_catalog c
+		JOIN groups g ON g.group_id = c.group_id
+		WHERE 1=1`)
+
+	if len(groupIDs) > 0 {
+		placeholders := make([]string, len(groupIDs))
+		for i, gid := range groupIDs {
+			placeholders[i] = "?"
+			args = append(args, gid)
+		}
+		query.WriteString(" AND c.group_id IN (")
+		query.WriteString(strings.Join(placeholders, ","))
+		query.WriteString(")")
+	}
+
+	if len(mimePrefixes) > 0 {
+		clauses := make([]string, 0, len(mimePrefixes))
+		for _, pfx := range mimePrefixes {
+			trimmed := strings.TrimSpace(pfx)
+			if trimmed == "" {
+				continue
+			}
+			clauses = append(clauses, "c.mime_type LIKE ?")
+			args = append(args, trimmed+"%")
+		}
+		if len(clauses) > 0 {
+			query.WriteString(" AND (")
+			query.WriteString(strings.Join(clauses, " OR "))
+			query.WriteString(")")
+		}
+	}
+
+	query.WriteString(" ORDER BY c.created_at DESC, c.id DESC LIMIT ? OFFSET ?")
+	args = append(args, limit, offset)
+
+	rows, err := r.db.SQL().QueryContext(ctx, query.String(), args...)
+	if err != nil {
+		return nil, fmt.Errorf("list catalog media files: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	return scanFileSearchRecords(rows)
+}
+
+// ListCatalogFilesByPiecesRoot returns all files_catalog entries matching piecesRoot across joined groups.
+func (r *Repository) ListCatalogFilesByPiecesRoot(ctx context.Context, piecesRoot []byte) ([]FileSearchRecord, error) {
+	if len(piecesRoot) == 0 {
+		return nil, nil
+	}
+	rows, err := r.db.SQL().QueryContext(
+		ctx,
+		`SELECT c.group_id, g.name, c.manifest_id, c.owner_user_id,
+		        c.info_hash_v2, c.info_hash_v1, c.swarm_visibility, c.pieces_root,
+		        c.relative_path, c.file_name, c.size_bytes, c.mime_type,
+		        c.tags_json, c.created_at
+		 FROM files_catalog c
+		 JOIN groups g ON g.group_id = c.group_id
+		 WHERE c.pieces_root = ?
+		 ORDER BY c.created_at DESC, c.id DESC`,
+		piecesRoot,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list catalog files by pieces_root: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	return scanFileSearchRecords(rows)
+}
+
+func scanFileSearchRecords(rows *sql.Rows) ([]FileSearchRecord, error) {
+	var out []FileSearchRecord
+	for rows.Next() {
+		var rec FileSearchRecord
+		var vis int32
+		var tagsJSON string
+		if err := rows.Scan(
+			&rec.GroupID, &rec.GroupName, &rec.ManifestID, &rec.OwnerUserID,
+			&rec.InfoHashV2, &rec.InfoHashV1, &vis, &rec.PiecesRoot,
+			&rec.RelativePath, &rec.FileName, &rec.SizeBytes, &rec.MimeType,
+			&tagsJSON, &rec.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan catalog media record: %w", err)
+		}
+		rec.SwarmVisibility = pbv1.SwarmVisibility(vis)
+		if tagsJSON != "" && tagsJSON != "{}" {
+			var tags map[string]string
+			if uerr := json.Unmarshal([]byte(tagsJSON), &tags); uerr == nil && len(tags) > 0 {
+				rec.Tags = tags
+			}
+		}
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate catalog media records: %w", err)
+	}
+	return out, nil
+}
+
 // UpsertChannel persists a verified Channel while preserving local subscribed/auto_seed preferences,
 // and synchronizes channel_groups bindings for all locally joined groups.
 func (r *Repository) UpsertChannel(ctx context.Context, ch *pbv1.Channel) error {

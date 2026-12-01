@@ -162,6 +162,12 @@ func run(args []string, out io.Writer) error {
 	case "bandwidth":
 		return runBandwidthCommand(ctx, client, rest[1:], asJSON, out)
 
+	case "session":
+		return runSessionCommand(ctx, client, rest[1:], asJSON, out)
+
+	case "stremio":
+		return runStremioCommand(ctx, client, rest[1:], asJSON, out)
+
 	default:
 		printUsage(out)
 		return fmt.Errorf("unknown command %q", rest[0])
@@ -1938,6 +1944,291 @@ func printBandwidthPolicy(out io.Writer, pol *pbv1.BandwidthPolicy) error {
 	return nil
 }
 
+func runSessionCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("usage: peerpolis-cli session <join|leave|status|cmd|watch> [flags]")
+	}
+	switch args[0] {
+	case "join":
+		fs := flag.NewFlagSet("session join", flag.ContinueOnError)
+		var (
+			groupID     string
+			displayName string
+		)
+		fs.StringVar(&groupID, "group", "", "Group ID")
+		fs.StringVar(&displayName, "name", "", "Optional display name in session")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if groupID == "" && fs.NArg() > 0 {
+			groupID = fs.Arg(0)
+		}
+		if groupID == "" {
+			return errors.New("--group is required")
+		}
+		resp, err := client.JoinGroupSession(ctx, &pbv1.JoinGroupSessionRequest{
+			GroupId:     groupID,
+			DisplayName: displayName,
+		})
+		if err != nil {
+			return fmt.Errorf("session join: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp.GetState())
+		}
+		return printSessionState(out, resp.GetState())
+
+	case "leave":
+		fs := flag.NewFlagSet("session leave", flag.ContinueOnError)
+		var groupID string
+		fs.StringVar(&groupID, "group", "", "Group ID")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if groupID == "" && fs.NArg() > 0 {
+			groupID = fs.Arg(0)
+		}
+		if groupID == "" {
+			return errors.New("--group is required")
+		}
+		resp, err := client.LeaveGroupSession(ctx, &pbv1.LeaveGroupSessionRequest{GroupId: groupID})
+		if err != nil {
+			return fmt.Errorf("session leave: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, err = fmt.Fprintf(out, "session group=%s left=%t\n", resp.GetGroupId(), resp.GetLeft())
+		return err
+
+	case "status":
+		fs := flag.NewFlagSet("session status", flag.ContinueOnError)
+		var groupID string
+		fs.StringVar(&groupID, "group", "", "Optional Group ID (empty lists all active sessions)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if groupID == "" && fs.NArg() > 0 {
+			groupID = fs.Arg(0)
+		}
+		resp, err := client.GetGroupSession(ctx, &pbv1.GetGroupSessionRequest{GroupId: groupID})
+		if err != nil {
+			return fmt.Errorf("session status: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		if !resp.GetActive() {
+			_, err = fmt.Fprintln(out, "active=false")
+			return err
+		}
+		if groupID != "" && resp.GetState() != nil {
+			return printSessionState(out, resp.GetState())
+		}
+		for _, st := range resp.GetActiveSessions() {
+			if err := printSessionState(out, st); err != nil {
+				return err
+			}
+		}
+		return nil
+
+	case "cmd":
+		fs := flag.NewFlagSet("session cmd", flag.ContinueOnError)
+		var (
+			groupID       string
+			cmdTypeStr    string
+			posMS         int64
+			piecesRootHex string
+			manifestID    string
+			title         string
+			artist        string
+			album         string
+			durationMS    int64
+			recordingMBID string
+			queueIdx      uint
+			targetIdx     uint
+			emoji         string
+			text          string
+			targetHost    string
+		)
+		fs.StringVar(&groupID, "group", "", "Group ID")
+		fs.StringVar(&cmdTypeStr, "type", "", "Command type: play, pause, seek, set-track, queue-add, queue-remove, queue-reorder, queue-next, reaction, transfer-host")
+		fs.Int64Var(&posMS, "pos-ms", 0, "Playback position in milliseconds")
+		fs.StringVar(&piecesRootHex, "pieces-root", "", "Track 64-char hex pieces_root")
+		fs.StringVar(&manifestID, "manifest-id", "", "Track manifest ID")
+		fs.StringVar(&title, "title", "", "Track title")
+		fs.StringVar(&artist, "artist", "", "Track artist")
+		fs.StringVar(&album, "album", "", "Track album")
+		fs.Int64Var(&durationMS, "duration-ms", 0, "Track duration in ms")
+		fs.StringVar(&recordingMBID, "mbid", "", "Optional MusicBrainz recording ID")
+		fs.UintVar(&queueIdx, "index", 0, "Queue index (for queue-remove / queue-reorder)")
+		fs.UintVar(&targetIdx, "target-index", 0, "Target queue index (for queue-reorder)")
+		fs.StringVar(&emoji, "emoji", "", "Reaction emoji")
+		fs.StringVar(&text, "text", "", "Reaction text")
+		fs.StringVar(&targetHost, "target-host", "", "Target host libp2p PeerID (for transfer-host)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if groupID == "" || cmdTypeStr == "" {
+			return errors.New("--group and --type are required")
+		}
+		cmdType, err := parseSessionCommandType(cmdTypeStr)
+		if err != nil {
+			return err
+		}
+		cmd := &pbv1.SessionCommand{
+			Type:             cmdType,
+			PositionMs:       posMS,
+			QueueIndex:       uint32(queueIdx),
+			TargetIndex:      uint32(targetIdx),
+			ReactionEmoji:    emoji,
+			ReactionText:     text,
+			TargetHostPeerId: targetHost,
+			IssuedAtMs:       time.Now().UTC().UnixMilli(),
+		}
+		if cmdType == pbv1.SessionCommandType_SESSION_COMMAND_TYPE_SET_TRACK ||
+			cmdType == pbv1.SessionCommandType_SESSION_COMMAND_TYPE_QUEUE_ADD {
+			var rootBytes []byte
+			if strings.TrimSpace(piecesRootHex) != "" {
+				rootBytes, err = hex.DecodeString(strings.TrimSpace(piecesRootHex))
+				if err != nil {
+					return fmt.Errorf("invalid --pieces-root hex: %w", err)
+				}
+			}
+			cmd.Track = &pbv1.SessionTrackRef{
+				GroupId:       groupID,
+				ManifestId:    manifestID,
+				PiecesRoot:    rootBytes,
+				Title:         title,
+				Artist:        artist,
+				Album:         album,
+				DurationMs:    durationMS,
+				RecordingMbid: recordingMBID,
+			}
+		}
+		resp, err := client.SendSessionCommand(ctx, &pbv1.SendSessionCommandRequest{
+			GroupId: groupID,
+			Command: cmd,
+		})
+		if err != nil {
+			return fmt.Errorf("session cmd: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp.GetState())
+		}
+		return printSessionState(out, resp.GetState())
+
+	case "watch":
+		fs := flag.NewFlagSet("session watch", flag.ContinueOnError)
+		var groupID string
+		fs.StringVar(&groupID, "group", "", "Optional Group ID (empty watches all active sessions)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if groupID == "" && fs.NArg() > 0 {
+			groupID = fs.Arg(0)
+		}
+
+		watchCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+
+		stream, err := client.WatchGroupSession(watchCtx, &pbv1.WatchGroupSessionRequest{GroupId: groupID})
+		if err != nil {
+			return fmt.Errorf("session watch: %w", err)
+		}
+		for {
+			ev, err := stream.Recv()
+			if err != nil {
+				if errors.Is(err, io.EOF) || watchCtx.Err() != nil {
+					return nil
+				}
+				return fmt.Errorf("session watch recv: %w", err)
+			}
+			if asJSON {
+				if werr := writeJSON(out, ev); werr != nil {
+					return werr
+				}
+				continue
+			}
+			st := ev.GetState()
+			if ev.GetKind() == pbv1.SessionEventKind_SESSION_EVENT_KIND_REACTION {
+				_, _ = fmt.Fprintf(out, "[%s] group=%s actor=%s emoji=%s text=%s\n",
+					ev.GetKind().String(), ev.GetGroupId(), ev.GetActorPeerId(),
+					ev.GetCommand().GetReactionEmoji(), ev.GetCommand().GetReactionText())
+				continue
+			}
+			_, _ = fmt.Fprintf(out, "[%s] group=%s ver=%d host=%s playing=%t pos_ms=%d track=%q queue=%d participants=%d\n",
+				ev.GetKind().String(), ev.GetGroupId(), st.GetVersion(), st.GetHostPeerId(),
+				st.GetIsPlaying(), st.GetReferencePosMs(), st.GetActiveTrack().GetTitle(),
+				len(st.GetQueue()), len(st.GetParticipants()))
+		}
+
+	default:
+		return fmt.Errorf("unknown session subcommand %q (expected join, leave, status, cmd, or watch)", args[0])
+	}
+}
+
+func parseSessionCommandType(s string) (pbv1.SessionCommandType, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "play":
+		return pbv1.SessionCommandType_SESSION_COMMAND_TYPE_PLAY, nil
+	case "pause":
+		return pbv1.SessionCommandType_SESSION_COMMAND_TYPE_PAUSE, nil
+	case "seek":
+		return pbv1.SessionCommandType_SESSION_COMMAND_TYPE_SEEK, nil
+	case "set-track", "set_track":
+		return pbv1.SessionCommandType_SESSION_COMMAND_TYPE_SET_TRACK, nil
+	case "queue-add", "queue_add":
+		return pbv1.SessionCommandType_SESSION_COMMAND_TYPE_QUEUE_ADD, nil
+	case "queue-remove", "queue_remove":
+		return pbv1.SessionCommandType_SESSION_COMMAND_TYPE_QUEUE_REMOVE, nil
+	case "queue-reorder", "queue_reorder":
+		return pbv1.SessionCommandType_SESSION_COMMAND_TYPE_QUEUE_REORDER, nil
+	case "queue-next", "queue_next":
+		return pbv1.SessionCommandType_SESSION_COMMAND_TYPE_QUEUE_NEXT, nil
+	case "reaction":
+		return pbv1.SessionCommandType_SESSION_COMMAND_TYPE_REACTION, nil
+	case "transfer-host", "transfer_host":
+		return pbv1.SessionCommandType_SESSION_COMMAND_TYPE_TRANSFER_HOST, nil
+	default:
+		return pbv1.SessionCommandType_SESSION_COMMAND_TYPE_UNSPECIFIED, fmt.Errorf("invalid session command type %q", s)
+	}
+}
+
+func printSessionState(out io.Writer, st *pbv1.SessionState) error {
+	if st == nil {
+		_, err := fmt.Fprintln(out, "session=none")
+		return err
+	}
+	trackTitle := ""
+	if st.GetActiveTrack() != nil {
+		trackTitle = st.GetActiveTrack().GetTitle()
+	}
+	_, err := fmt.Fprintf(out, "session=%s group=%s ver=%d host=%s playing=%t pos_ms=%d track=%q queue=%d participants=%d\n",
+		st.GetSessionId(), st.GetGroupId(), st.GetVersion(), st.GetHostPeerId(),
+		st.GetIsPlaying(), st.GetReferencePosMs(), trackTitle, len(st.GetQueue()), len(st.GetParticipants()))
+	return err
+}
+
+func runStremioCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	if len(args) == 0 || args[0] != "url" {
+		return errors.New("usage: peerpolis-cli stremio url")
+	}
+	resp, err := client.GetStremioBridgeInfo(ctx, &pbv1.GetStremioBridgeInfoRequest{})
+	if err != nil {
+		return fmt.Errorf("stremio url: %w", err)
+	}
+	if asJSON {
+		return writeJSON(out, resp)
+	}
+	if !resp.GetEnabled() {
+		_, err = fmt.Fprintln(out, "stremio_bridge=disabled (start peerpolisd with --enable-stremio-bridge)")
+		return err
+	}
+	_, err = fmt.Fprintln(out, resp.GetManifestUrl())
+	return err
+}
+
 func printUsage(out io.Writer) {
 	_, _ = fmt.Fprintln(out, `Usage: peerpolis-cli [--addr ADDR] [--json] <command> [args]
 
@@ -1949,6 +2240,12 @@ Commands:
   audit run [--group <group_id>] [--no-repair]
   bandwidth get
   bandwidth set [--upload-bps N] [--download-bps N] [--schedule JSON]
+  session join --group <group_id> [--name <display_name>]
+  session leave --group <group_id>
+  session status [--group <group_id>]
+  session cmd --group <group_id> --type <play|pause|seek|set-track|queue-add|queue-remove|queue-reorder|queue-next|reaction|transfer-host> [flags]
+  session watch [--group <group_id>]
+  stremio url
   identity [export-mnemonic | recover --mnemonic "<24 words>" | social-split --threshold M --peers <uids> | social-recover --shares <files> | --peers <addrs> --owner <uid>]
   device pair [--ttl 5m] [--name <label>] [--qr] [--wait]
   device join <pairing_uri> [--name <label>] [--wait]

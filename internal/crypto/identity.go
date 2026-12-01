@@ -629,6 +629,17 @@ func (id *Identity) SignBloomFilterSummary(summary *pbv1.BloomFilterSummary) err
 	return SignBloomFilterSummary(nodePriv, summary)
 }
 
+// SignSessionEnvelope signs env deterministically using the device's delegated Ed25519 signing key
+// and attaches the root-signed DeviceCertificate.
+func (id *Identity) SignSessionEnvelope(env *pbv1.SessionEnvelope) error {
+	id.mu.RLock()
+	devicePriv := append(ed25519.PrivateKey(nil), id.devicePriv...)
+	cert := proto.Clone(id.deviceCert).(*pbv1.DeviceCertificate)
+	id.mu.RUnlock()
+	defer zeroBytes(devicePriv)
+	return SignSessionEnvelope(devicePriv, cert, env)
+}
+
 // DeriveDeviceIdentity mints a new device NodeKey and signed DeviceCertificate under the same UserKey.
 // Two devices created from the same UserKey automatically authenticate into Tier 0 (Self-Group).
 func (id *Identity) DeriveDeviceIdentity(deviceName string, now time.Time, ttl time.Duration) (*Identity, error) {

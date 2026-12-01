@@ -77,6 +77,14 @@ service DaemonService {
   rpc GetDiagnostics(GetDiagnosticsRequest) returns (GetDiagnosticsResponse);
   rpc RunStorageGC(RunStorageGCRequest) returns (RunStorageGCResponse);
   rpc RunIntegrityAudit(RunIntegrityAuditRequest) returns (RunIntegrityAuditResponse);
+
+  // Milestone 9: Ephemeral Group Sessions (Listening Parties) & Local Stremio Addon Bridge
+  rpc JoinGroupSession(JoinGroupSessionRequest) returns (JoinGroupSessionResponse);
+  rpc LeaveGroupSession(LeaveGroupSessionRequest) returns (LeaveGroupSessionResponse);
+  rpc SendSessionCommand(SendSessionCommandRequest) returns (SendSessionCommandResponse);
+  rpc GetGroupSession(GetGroupSessionRequest) returns (GetGroupSessionResponse);
+  rpc WatchGroupSession(WatchGroupSessionRequest) returns (stream WatchGroupSessionEvent);
+  rpc GetStremioBridgeInfo(GetStremioBridgeInfoRequest) returns (GetStremioBridgeInfoResponse);
 }
 
 message PingRequest {}
@@ -831,4 +839,75 @@ message RunIntegrityAuditResponse {
   uint64 corrupted_chunks = 4;
   uint64 repaired_chunks = 5;
   uint64 unrepairable_chunks = 6;
+}
+
+// Milestone 9: Ephemeral Group Sessions (Listening Parties) & Local Stremio Addon Bridge
+
+message JoinGroupSessionRequest {
+  string group_id = 1;
+  string display_name = 2;          // Optional override for participant display name
+}
+
+message JoinGroupSessionResponse {
+  SessionState state = 1;
+}
+
+message LeaveGroupSessionRequest {
+  string group_id = 1;
+}
+
+message LeaveGroupSessionResponse {
+  string group_id = 1;
+  bool left = 2;
+}
+
+message SendSessionCommandRequest {
+  string group_id = 1;
+  SessionCommand command = 2;
+}
+
+message SendSessionCommandResponse {
+  SessionState state = 1;
+}
+
+message GetGroupSessionRequest {
+  string group_id = 1;              // Empty returns all active sessions in active_sessions
+}
+
+message GetGroupSessionResponse {
+  bool active = 1;
+  SessionState state = 2;
+  repeated SessionState active_sessions = 3;
+}
+
+enum SessionEventKind {
+  SESSION_EVENT_KIND_UNSPECIFIED = 0;
+  SESSION_EVENT_KIND_STATE_UPDATED = 1;
+  SESSION_EVENT_KIND_REACTION = 2;
+  SESSION_EVENT_KIND_HOST_CHANGED = 3;
+  SESSION_EVENT_KIND_PARTICIPANT_JOINED = 4;
+  SESSION_EVENT_KIND_PARTICIPANT_LEFT = 5;
+  SESSION_EVENT_KIND_SESSION_ENDED = 6;
+}
+
+message WatchGroupSessionRequest {
+  string group_id = 1;              // Empty watches all active group sessions
+}
+
+message WatchGroupSessionEvent {
+  SessionEventKind kind = 1;
+  string group_id = 2;
+  int64 timestamp_ms = 3;
+  SessionState state = 4;
+  SessionCommand command = 5;       // Populated for REACTION or command events
+  string actor_peer_id = 6;
+  string actor_user_id = 7;
+}
+
+message GetStremioBridgeInfoRequest {}
+
+message GetStremioBridgeInfoResponse {
+  bool enabled = 1;
+  string manifest_url = 2;          // Empty when disabled; loopback /stremio/<token>/manifest.json when active
+  string base_url = 3;              // Empty when disabled; loopback /stremio/<token> when active
 }

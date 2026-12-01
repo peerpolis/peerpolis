@@ -24,22 +24,24 @@ func main() {
 func run(args []string) error {
 	fs := flag.NewFlagSet("peerpolisd", flag.ContinueOnError)
 	var (
-		dataDir           string
-		grpcAddr          string
-		httpStreamAddr    string
-		p2pAddrsCSV       string
-		deviceName        string
-		passphrase        string
-		disableMDNS       bool
-		disableDHT        bool
-		disableNAT        bool
-		isUltrapeer       bool
-		ultrapeerPeersCSV string
-		headless          bool
-		seedbox           bool
-		relayAddrsCSV     string
-		bootstrapPeersCSV string
-		metricsAddr       string
+		dataDir             string
+		grpcAddr            string
+		httpStreamAddr      string
+		p2pAddrsCSV         string
+		deviceName          string
+		passphrase          string
+		disableMDNS         bool
+		disableDHT          bool
+		disableNAT          bool
+		isUltrapeer         bool
+		ultrapeerPeersCSV   string
+		headless            bool
+		seedbox             bool
+		relayAddrsCSV       string
+		bootstrapPeersCSV   string
+		metricsAddr         string
+		enableStremioBridge bool
+		stremioToken        string
 	)
 	fs.StringVar(&dataDir, "data-dir", "", "Override XDG data directory")
 	fs.StringVar(&grpcAddr, "grpc-addr", "", "Override local gRPC listen address (e.g. unix:///path/to/sock or 127.0.0.1:17421)")
@@ -57,6 +59,8 @@ func run(args []string) error {
 	fs.StringVar(&relayAddrsCSV, "relay-addrs", "", "Comma-separated static Circuit Relay v2 /p2p/<PeerID> multiaddrs")
 	fs.StringVar(&bootstrapPeersCSV, "bootstrap-peers", "", "Comma-separated Kademlia DHT bootstrap /p2p/<PeerID> multiaddrs")
 	fs.StringVar(&metricsAddr, "metrics-addr", "", "Optional loopback-only Prometheus /metrics listen address (e.g. 127.0.0.1:17422)")
+	fs.BoolVar(&enableStremioBridge, "enable-stremio-bridge", false, "Enable opt-in loopback-only Stremio Addon Protocol v3 HTTP bridge")
+	fs.StringVar(&stremioToken, "stremio-token", "", "Optional high-entropy token for Stremio bridge (auto-generated if empty)")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -83,6 +87,8 @@ func run(args []string) error {
 		RelayAddrs:              splitCSV(relayAddrsCSV),
 		BootstrapPeers:          splitCSV(bootstrapPeersCSV),
 		MetricsAddr:             metricsAddr,
+		EnableStremioBridge:     enableStremioBridge,
+		StremioToken:            stremioToken,
 		Logger:                  logger,
 	})
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -362,4 +363,49 @@ func (a *storageTelemetryAdapter) GetStorageHygieneState(ctx context.Context) (s
 		return storage.StorageHygieneState{}, nil
 	}
 	return a.repo.GetStorageHygieneState(ctx)
+}
+
+// Milestone 9 adapter bridging internal/session.GroupDirectory to storage.Repository.
+type sessionGroupDirectoryAdapter struct {
+	repo *storage.Repository
+}
+
+func (a *sessionGroupDirectoryAdapter) GetGroup(ctx context.Context, groupID string) (*storage.GroupRecord, error) {
+	return a.repo.GetGroup(ctx, groupID)
+}
+
+func (a *sessionGroupDirectoryAdapter) IsGroupMember(ctx context.Context, groupID, userID string) (bool, error) {
+	_, err := a.repo.GetGroupMember(ctx, groupID, userID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (a *sessionGroupDirectoryAdapter) IsDeviceRevoked(ctx context.Context, deviceID string, nodePubKey, devicePubKey []byte) (bool, error) {
+	if deviceID != "" {
+		if rev, err := a.repo.IsDeviceRevoked(ctx, deviceID); err != nil {
+			return false, err
+		} else if rev {
+			return true, nil
+		}
+	}
+	if len(nodePubKey) > 0 {
+		if rev, err := a.repo.IsDevicePubKeyRevoked(ctx, nodePubKey); err != nil {
+			return false, err
+		} else if rev {
+			return true, nil
+		}
+	}
+	if len(devicePubKey) > 0 {
+		if rev, err := a.repo.IsDevicePubKeyRevoked(ctx, devicePubKey); err != nil {
+			return false, err
+		} else if rev {
+			return true, nil
+		}
+	}
+	return false, nil
 }

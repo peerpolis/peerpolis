@@ -804,3 +804,117 @@ func VerifyBloomFilterSummary(nodePub ed25519.PublicKey, summary *pbv1.BloomFilt
 	}
 	return nil
 }
+
+// SignSessionEnvelope populates sender identity fields from cert and signs env deterministically
+// with devicePriv (after zeroing env.Signature).
+func SignSessionEnvelope(
+	devicePriv ed25519.PrivateKey,
+	cert *pbv1.DeviceCertificate,
+	env *pbv1.SessionEnvelope,
+) error {
+	if len(devicePriv) != ed25519.PrivateKeySize {
+		return errors.New("sign session envelope: invalid ed25519 device private key length")
+	}
+	if cert == nil || len(cert.UserPubKey) != ed25519.PublicKeySize {
+		return errors.New("sign session envelope: valid device certificate is required")
+	}
+	if env == nil {
+		return errors.New("sign session envelope: nil session envelope")
+	}
+	if env.GroupId == "" {
+		return errors.New("sign session envelope: empty group_id")
+	}
+	if env.SessionId == "" {
+		return errors.New("sign session envelope: empty session_id")
+	}
+	if env.Kind == pbv1.SessionFrameKind_SESSION_FRAME_KIND_UNSPECIFIED {
+		return errors.New("sign session envelope: unspecified frame kind")
+	}
+
+	userID, err := DeriveUserID(ed25519.PublicKey(cert.UserPubKey))
+	if err != nil {
+		return fmt.Errorf("sign session envelope: %w", err)
+	}
+	devID, err := EffectiveDeviceID(cert)
+	if err != nil {
+		return fmt.Errorf("sign session envelope: %w", err)
+	}
+	devPub := devicePriv.Public().(ed25519.PublicKey)
+	if !bytes.Equal(EffectiveDevicePubKey(cert), devPub) {
+		return errors.New("sign session envelope: device private key does not match certificate")
+	}
+
+	env.SenderUserId = userID
+	env.SenderDeviceId = devID
+	env.SenderUserPubKey = append([]byte(nil), cert.UserPubKey...)
+	env.SenderDeviceCert = proto.Clone(cert).(*pbv1.DeviceCertificate)
+	env.Signature = nil
+
+	canonical, err := MarshalDeterministic(env)
+	if err != nil {
+		return fmt.Errorf("sign session envelope: %w", err)
+	}
+	env.Signature = ed25519.Sign(devicePriv, canonical)
+	return nil
+}
+
+// VerifySessionEnvelope validates structural fields, root-signed DeviceCertificate binding,
+// UserID/DeviceID consistency, and the Ed25519 device signature over deterministic canonical bytes.
+func VerifySessionEnvelope(env *pbv1.SessionEnvelope, now time.Time) error {
+	if env == nil {
+		return errors.New("verify session envelope: nil session envelope")
+	}
+	if env.GroupId == "" {
+		return errors.New("verify session envelope: empty group_id")
+	}
+	if env.SessionId == "" {
+		return errors.New("verify session envelope: empty session_id")
+	}
+	if env.Kind == pbv1.SessionFrameKind_SESSION_FRAME_KIND_UNSPECIFIED {
+		return errors.New("verify session envelope: unspecified frame kind")
+	}
+	if env.SenderPeerId == "" {
+		return errors.New("verify session envelope: empty sender_peer_id")
+	}
+	if env.SenderDeviceCert == nil {
+		return errors.New("verify session envelope: missing sender_device_cert")
+	}
+	if err := VerifyDeviceCertificate(env.SenderDeviceCert, now); err != nil {
+		return fmt.Errorf("verify session envelope: invalid sender_device_cert: %w", err)
+	}
+	if len(env.SenderUserPubKey) != ed25519.PublicKeySize || !bytes.Equal(env.SenderUserPubKey, env.SenderDeviceCert.UserPubKey) {
+		return errors.New("verify session envelope: sender_user_pub_key does not match certificate")
+	}
+	derivedUserID, err := DeriveUserID(ed25519.PublicKey(env.SenderUserPubKey))
+	if err != nil {
+		return fmt.Errorf("verify session envelope: %w", err)
+	}
+	if env.SenderUserId != derivedUserID {
+		return fmt.Errorf("verify session envelope: sender_user_id %q does not match certificate %q", env.SenderUserId, derivedUserID)
+	}
+	derivedDevID, err := EffectiveDeviceID(env.SenderDeviceCert)
+	if err != nil {
+		return fmt.Errorf("verify session envelope: %w", err)
+	}
+	if env.SenderDeviceId != derivedDevID {
+		return fmt.Errorf("verify session envelope: sender_device_id %q does not match certificate %q", env.SenderDeviceId, derivedDevID)
+	}
+	if len(env.Signature) != ed25519.SignatureSize {
+		return errors.New("verify session envelope: invalid signature length")
+	}
+
+	cloned, ok := proto.Clone(env).(*pbv1.SessionEnvelope)
+	if !ok {
+		return errors.New("verify session envelope: unexpected clone type")
+	}
+	cloned.Signature = nil
+	canonical, err := MarshalDeterministic(cloned)
+	if err != nil {
+		return fmt.Errorf("verify session envelope: %w", err)
+	}
+	devPub := EffectiveDevicePubKey(env.SenderDeviceCert)
+	if !ed25519.Verify(devPub, canonical, env.Signature) {
+		return errors.New("verify session envelope: invalid signature")
+	}
+	return nil
+}

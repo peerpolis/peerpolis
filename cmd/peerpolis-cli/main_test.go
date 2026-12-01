@@ -211,3 +211,111 @@ func TestCLIMilestone8DiagGCAuditBandwidth(t *testing.T) {
 		t.Fatalf("expected LastGcAt and LastAuditAt > 0 in diag JSON: %+v", &diagResp)
 	}
 }
+
+func TestCLIMilestone9SessionAndStremio(t *testing.T) {
+	// Node with Stremio disabled by default.
+	nDisabled := startCLITestNode(t, "cli-m9-disabled")
+
+	var out bytes.Buffer
+	if err := run([]string{"--addr", nDisabled.GRPCAddr(), "stremio", "url"}, &out); err != nil {
+		t.Fatalf("stremio url (disabled): %v", err)
+	}
+	if !strings.Contains(out.String(), "stremio_bridge=disabled") {
+		t.Fatalf("expected disabled stremio message, got: %s", out.String())
+	}
+
+	// Node with Stremio enabled.
+	ctx := context.Background()
+	nEnabled, err := node.New(ctx, node.Config{
+		DataDir:                t.TempDir(),
+		GRPCAddr:               "127.0.0.1:0",
+		HTTPStreamAddr:         "127.0.0.1:0",
+		P2PAddrs:               []string{"/ip4/127.0.0.1/tcp/0"},
+		PrivateDirectAddr:      "127.0.0.1:0",
+		PublicListenAddr:       "127.0.0.1:0",
+		DeviceName:             "cli-m9-enabled",
+		Passphrase:             "cli-test-passphrase",
+		DisableMDNS:            true,
+		DisableDHT:             true,
+		DisableNAT:             true,
+		DisablePublicBTNetwork: true,
+		EnableStremioBridge:    true,
+		StremioToken:           "cli-test-stremio-token-123456",
+		Logger:                 slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatalf("node.New enabled: %v", err)
+	}
+	if err := nEnabled.Start(ctx); err != nil {
+		_ = nEnabled.Stop(ctx)
+		t.Fatalf("node.Start enabled: %v", err)
+	}
+	t.Cleanup(func() {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = nEnabled.Stop(shutCtx)
+	})
+
+	out.Reset()
+	if err := run([]string{"--addr", nEnabled.GRPCAddr(), "stremio", "url"}, &out); err != nil {
+		t.Fatalf("stremio url (enabled): %v", err)
+	}
+	if !strings.Contains(out.String(), "/stremio/cli-test-stremio-token-123456/manifest.json") {
+		t.Fatalf("unexpected stremio manifest URL: %s", out.String())
+	}
+
+	// Create a group, join session, send commands, inspect status, and leave via CLI.
+	out.Reset()
+	if err := run([]string{"--addr", nEnabled.GRPCAddr(), "--json", "group", "create", "--name", "cli-party"}, &out); err != nil {
+		t.Fatalf("group create: %v", err)
+	}
+	var grp pbv1.GroupSummary
+	if err := json.Unmarshal(out.Bytes(), &grp); err != nil {
+		t.Fatalf("unmarshal group summary: %v", err)
+	}
+	gid := grp.GetGroupId()
+
+	out.Reset()
+	if err := run([]string{"--addr", nEnabled.GRPCAddr(), "session", "join", "--group", gid, "--name", "DJ"}, &out); err != nil {
+		t.Fatalf("session join: %v", err)
+	}
+	if !strings.Contains(out.String(), "group="+gid) {
+		t.Fatalf("unexpected session join output: %s", out.String())
+	}
+
+	out.Reset()
+	if err := run([]string{"--addr", nEnabled.GRPCAddr(), "session", "cmd", "--group", gid, "--type", "set-track", "--title", "Blue in Green", "--artist", "Miles Davis", "--duration-ms", "327000"}, &out); err != nil {
+		t.Fatalf("session cmd set-track: %v", err)
+	}
+	if !strings.Contains(out.String(), `track="Blue in Green"`) {
+		t.Fatalf("unexpected set-track output: %s", out.String())
+	}
+
+	out.Reset()
+	if err := run([]string{"--addr", nEnabled.GRPCAddr(), "session", "cmd", "--group", gid, "--type", "play"}, &out); err != nil {
+		t.Fatalf("session cmd play: %v", err)
+	}
+	if !strings.Contains(out.String(), "playing=true") {
+		t.Fatalf("unexpected play output: %s", out.String())
+	}
+
+	out.Reset()
+	if err := run([]string{"--addr", nEnabled.GRPCAddr(), "--json", "session", "status", "--group", gid}, &out); err != nil {
+		t.Fatalf("session status: %v", err)
+	}
+	var sessResp pbv1.GetGroupSessionResponse
+	if err := json.Unmarshal(out.Bytes(), &sessResp); err != nil {
+		t.Fatalf("unmarshal session status JSON: %v", err)
+	}
+	if !sessResp.GetActive() || !sessResp.GetState().GetIsPlaying() || sessResp.GetState().GetVersion() != 2 {
+		t.Fatalf("unexpected session status JSON: %+v", &sessResp)
+	}
+
+	out.Reset()
+	if err := run([]string{"--addr", nEnabled.GRPCAddr(), "session", "leave", "--group", gid}, &out); err != nil {
+		t.Fatalf("session leave: %v", err)
+	}
+	if !strings.Contains(out.String(), "left=true") {
+		t.Fatalf("unexpected session leave output: %s", out.String())
+	}
+}

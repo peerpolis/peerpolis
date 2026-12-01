@@ -32,7 +32,14 @@ func GenerateGroupSecret() ([]byte, error) {
 }
 
 func groupEnvelopeAAD(groupID string, keyEpoch uint64) []byte {
-	const prefix = "peerpolis:envelope:v1:"
+	return domainEnvelopeAAD("peerpolis:envelope:v1:", groupID, keyEpoch)
+}
+
+func sessionEnvelopeAAD(groupID string, keyEpoch uint64) []byte {
+	return domainEnvelopeAAD("peerpolis:session:v1:", groupID, keyEpoch)
+}
+
+func domainEnvelopeAAD(prefix, groupID string, keyEpoch uint64) []byte {
 	aad := make([]byte, 0, len(prefix)+len(groupID)+1+8)
 	aad = append(aad, prefix...)
 	aad = append(aad, groupID...)
@@ -49,24 +56,46 @@ func SealGroupEnvelope(
 	groupSecret []byte,
 	plaintext []byte,
 ) (*pbv1.EncryptedGroupEnvelope, error) {
+	return sealDomainEnvelope("seal group envelope", groupEnvelopeAAD(groupID, keyEpoch), groupID, keyEpoch, groupSecret, plaintext)
+}
+
+// SealSessionEnvelope encrypts a serialized SessionEnvelope into an EncryptedGroupEnvelope using
+// XChaCha20-Poly1305 with a session-specific AAD domain separator so control-plane and session
+// ciphertexts cannot be replayed across topics.
+func SealSessionEnvelope(
+	groupID string,
+	keyEpoch uint64,
+	groupSecret []byte,
+	plaintext []byte,
+) (*pbv1.EncryptedGroupEnvelope, error) {
+	return sealDomainEnvelope("seal session envelope", sessionEnvelopeAAD(groupID, keyEpoch), groupID, keyEpoch, groupSecret, plaintext)
+}
+
+func sealDomainEnvelope(
+	op string,
+	aad []byte,
+	groupID string,
+	keyEpoch uint64,
+	groupSecret []byte,
+	plaintext []byte,
+) (*pbv1.EncryptedGroupEnvelope, error) {
 	if groupID == "" {
-		return nil, errors.New("seal group envelope: empty group_id")
+		return nil, fmt.Errorf("%s: empty group_id", op)
 	}
 	if len(groupSecret) != GroupSecretSize {
-		return nil, fmt.Errorf("seal group envelope: invalid group secret length %d", len(groupSecret))
+		return nil, fmt.Errorf("%s: invalid group secret length %d", op, len(groupSecret))
 	}
 
 	aead, err := chacha20poly1305.NewX(groupSecret)
 	if err != nil {
-		return nil, fmt.Errorf("seal group envelope: init cipher: %w", err)
+		return nil, fmt.Errorf("%s: init cipher: %w", op, err)
 	}
 
 	nonce := make([]byte, XChaChaNonceSize)
 	if _, err := rand.Read(nonce); err != nil {
-		return nil, fmt.Errorf("seal group envelope: generate nonce: %w", err)
+		return nil, fmt.Errorf("%s: generate nonce: %w", op, err)
 	}
 
-	aad := groupEnvelopeAAD(groupID, keyEpoch)
 	ciphertext := aead.Seal(nil, nonce, plaintext, aad)
 
 	return &pbv1.EncryptedGroupEnvelope{
@@ -82,25 +111,41 @@ func OpenGroupEnvelope(env *pbv1.EncryptedGroupEnvelope, groupSecret []byte) ([]
 	if env == nil {
 		return nil, errors.New("open group envelope: nil envelope")
 	}
+	return openDomainEnvelope("open group envelope", groupEnvelopeAAD(env.GroupId, env.KeyEpoch), env, groupSecret)
+}
+
+// OpenSessionEnvelope decrypts and authenticates an EncryptedGroupEnvelope sealed by SealSessionEnvelope.
+func OpenSessionEnvelope(env *pbv1.EncryptedGroupEnvelope, groupSecret []byte) ([]byte, error) {
+	if env == nil {
+		return nil, errors.New("open session envelope: nil envelope")
+	}
+	return openDomainEnvelope("open session envelope", sessionEnvelopeAAD(env.GroupId, env.KeyEpoch), env, groupSecret)
+}
+
+func openDomainEnvelope(
+	op string,
+	aad []byte,
+	env *pbv1.EncryptedGroupEnvelope,
+	groupSecret []byte,
+) ([]byte, error) {
 	if env.GroupId == "" {
-		return nil, errors.New("open group envelope: empty group_id")
+		return nil, fmt.Errorf("%s: empty group_id", op)
 	}
 	if len(groupSecret) != GroupSecretSize {
-		return nil, fmt.Errorf("open group envelope: invalid group secret length %d", len(groupSecret))
+		return nil, fmt.Errorf("%s: invalid group secret length %d", op, len(groupSecret))
 	}
 	if len(env.Nonce) != XChaChaNonceSize {
-		return nil, fmt.Errorf("open group envelope: invalid nonce length %d", len(env.Nonce))
+		return nil, fmt.Errorf("%s: invalid nonce length %d", op, len(env.Nonce))
 	}
 
 	aead, err := chacha20poly1305.NewX(groupSecret)
 	if err != nil {
-		return nil, fmt.Errorf("open group envelope: init cipher: %w", err)
+		return nil, fmt.Errorf("%s: init cipher: %w", op, err)
 	}
 
-	aad := groupEnvelopeAAD(env.GroupId, env.KeyEpoch)
 	plaintext, err := aead.Open(nil, env.Nonce, env.Ciphertext, aad)
 	if err != nil {
-		return nil, fmt.Errorf("open group envelope: authentication failed: %w", err)
+		return nil, fmt.Errorf("%s: authentication failed: %w", op, err)
 	}
 	return plaintext, nil
 }

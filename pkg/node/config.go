@@ -66,6 +66,12 @@ type Config struct {
 	GCGracePeriod     time.Duration
 	DisableGCGrace    bool
 
+	// Ephemeral Group Sessions & Opt-In Loopback Stremio Addon Bridge (Milestone 9).
+	EnableStremioBridge      bool
+	StremioToken             string
+	SessionHeartbeatInterval time.Duration
+	SessionParticipantTTL    time.Duration
+
 	// Logger overrides the structured slog.Logger (defaults to text logger on os.Stdout).
 	Logger *slog.Logger
 }
