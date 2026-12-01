@@ -10,14 +10,17 @@ import (
 	"sync"
 	"time"
 
+	dht "github.com/libp2p/go-libp2p-kad-dht"
 	"github.com/peerpolis/peerpolis/internal/api"
 	"github.com/peerpolis/peerpolis/internal/config"
 	"github.com/peerpolis/peerpolis/internal/contract"
 	"github.com/peerpolis/peerpolis/internal/control"
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
 	"github.com/peerpolis/peerpolis/internal/data"
+	"github.com/peerpolis/peerpolis/internal/diag"
 	"github.com/peerpolis/peerpolis/internal/identity"
 	"github.com/peerpolis/peerpolis/internal/indexer"
+	ppnet "github.com/peerpolis/peerpolis/internal/network"
 	"github.com/peerpolis/peerpolis/internal/search"
 	"github.com/peerpolis/peerpolis/internal/storage"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
@@ -32,23 +35,30 @@ type Node struct {
 	cfg    config.Config
 	logger *slog.Logger
 
-	identity       *ppcrypto.Identity
-	db             *storage.DB
-	repo           *storage.Repository
-	host           *control.Host
-	groupMgr       *control.GroupManager
-	identityMgr    *identity.Manager
-	authTransport  *data.AuthTransport
-	dedupStore     *data.DedupStore
-	swarmEngine    *data.SwarmEngine
-	searchIdx      *search.LocalFTSIndex
-	ultrapeer      *search.UltrapeerRouter
-	channelMgr     *control.ChannelManager
-	contractEngine *contract.Engine
-	mountWatcher   *indexer.Watcher
-	httpStreamSrv  *api.HTTPStreamServer
-	grpcSrv        *api.GRPCServer
+	identity         *ppcrypto.Identity
+	db               *storage.DB
+	repo             *storage.Repository
+	bandwidthGov     *ppnet.BandwidthGovernor
+	host             *control.Host
+	groupMgr         *control.GroupManager
+	identityMgr      *identity.Manager
+	authTransport    *data.AuthTransport
+	dedupStore       *data.DedupStore
+	swarmEngine      *data.SwarmEngine
+	searchIdx        *search.LocalFTSIndex
+	ultrapeer        *search.UltrapeerRouter
+	channelMgr       *control.ChannelManager
+	contractEngine   *contract.Engine
+	storageGC        *storage.StorageGC
+	integrityAuditor *storage.IntegrityAuditor
+	diagCollector    *diag.Collector
+	metricsSrv       *diag.MetricsServer
+	mountWatcher     *indexer.Watcher
+	httpStreamSrv    *api.HTTPStreamServer
+	grpcSrv          *api.GRPCServer
 
+	headlessSeedbox         bool
+	boundMetricsAddr        string
 	ultrapeerBootstrapAddrs []string
 
 	mu        sync.Mutex
@@ -126,6 +136,26 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		}
 	}
 
+	headlessSeedbox := cfg.HeadlessSeedbox || fileCfg.Seedbox.Headless
+	relayAddrs := mergeTrimmedAddrs(fileCfg.Network.RelayAddrs, cfg.RelayAddrs)
+	bootstrapPeers := mergeTrimmedAddrs(fileCfg.Network.BootstrapPeers, cfg.BootstrapPeers)
+	metricsAddr := strings.TrimSpace(fileCfg.Network.MetricsAddr)
+	if trimmed := strings.TrimSpace(cfg.MetricsAddr); trimmed != "" {
+		metricsAddr = trimmed
+	}
+
+	// Headless seedbox profile disables desktop-centric defaults (LAN mDNS, CORS origins)
+	// and tunes storage/DHT defaults for 24/7 server/NAS/VPS operation.
+	enableMDNS := !cfg.DisableMDNS
+	dhtMode := dht.ModeAuto
+	if headlessSeedbox {
+		enableMDNS = false
+		fileCfg.Listen.AllowedCORSOrigins = nil
+		if !cfg.DisableDHT {
+			dhtMode = dht.ModeServer
+		}
+	}
+
 	passphrase := resolvePassphrase(cfg.Passphrase)
 	deviceName := resolveDeviceName(cfg.DeviceName)
 
@@ -139,6 +169,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		cfg:                     fileCfg,
 		logger:                  logger,
 		identity:                id,
+		headlessSeedbox:         headlessSeedbox,
 		ultrapeerBootstrapAddrs: bootstrapUltrapeers,
 	}
 
@@ -158,12 +189,28 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	n.db = db
 	n.repo = storage.NewRepository(db)
 
+	initialBWPolicy := loadInitialBandwidthPolicy(ctx, n.repo, fileCfg.Bandwidth)
+	bandwidthGov, err := ppnet.NewBandwidthGovernor(ppnet.BandwidthGovernorConfig{
+		InitialPolicy: initialBWPolicy,
+		Logger:        logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init bandwidth governor: %w", err)
+	}
+	n.bandwidthGov = bandwidthGov
+
 	host, err := control.NewHost(ctx, id, control.HostConfig{
-		ListenAddrs: fileCfg.Listen.P2PAddrs,
-		EnableMDNS:  !cfg.DisableMDNS,
-		EnableDHT:   !cfg.DisableDHT,
-		EnableNAT:   !cfg.DisableNAT,
-		Logger:      logger,
+		ListenAddrs:       fileCfg.Listen.P2PAddrs,
+		EnableMDNS:        enableMDNS,
+		EnableDHT:         !cfg.DisableDHT,
+		DHTMode:           dhtMode,
+		EnableNAT:         !cfg.DisableNAT,
+		RelayAddrs:        relayAddrs,
+		ForceReachability: cfg.ForceReachability,
+		BootstrapPeers:    bootstrapPeers,
+		BandwidthGovernor: bandwidthGov,
+		ConnectionGater:   cfg.ConnectionGater,
+		Logger:            logger,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start libp2p host: %w", err)
@@ -225,6 +272,8 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		EnablePublicPEX:      fileCfg.DataPlane.EnablePublicPEX,
 		DisablePublicUTP:     cfg.DisablePublicBTNetwork,
 		DisablePublicIPv6:    cfg.DisablePublicBTNetwork,
+		UploadRateLimiter:    bandwidthGov.TorrentUploadLimiter(),
+		DownloadRateLimiter:  bandwidthGov.TorrentDownloadLimiter(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start swarm engine: %w", err)
@@ -279,14 +328,105 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		&contractControlAdapter{gm: groupMgr},
 		&contractSwarmAdapter{engine: swarmEngine},
 		contract.EngineConfig{
-			GroupPoolDir: paths.GroupPoolDir,
-			Logger:       logger,
+			GroupPoolDir:       paths.GroupPoolDir,
+			HeadlessSeedbox:    headlessSeedbox,
+			MaxConcurrentPulls: fileCfg.Seedbox.ProactiveSeedConcurrency,
+			Logger:             logger,
 		},
 	)
 	if err != nil {
 		return nil, fmt.Errorf("init contract engine: %w", err)
 	}
 	n.contractEngine = contractEngine
+
+	streamCacheTTL := time.Duration(fileCfg.Storage.StreamCacheTTLSeconds) * time.Second
+	if streamCacheTTL <= 0 {
+		streamCacheTTL = time.Duration(config.DefaultStreamCacheTTLSeconds) * time.Second
+	}
+	gcInterval := cfg.GCInterval
+	if gcInterval <= 0 {
+		if fileCfg.Seedbox.GCIntervalSeconds > 0 {
+			gcInterval = time.Duration(fileCfg.Seedbox.GCIntervalSeconds) * time.Second
+		} else if headlessSeedbox {
+			gcInterval = storage.DefaultSeedboxGCInterval
+		} else {
+			gcInterval = storage.DefaultGCInterval
+		}
+	}
+	storageGC, err := storage.NewStorageGC(n.repo, storage.GCConfig{
+		GroupPoolDir:        paths.GroupPoolDir,
+		StreamCacheDir:      paths.StreamCacheDir,
+		StreamCacheMaxAge:   streamCacheTTL,
+		StreamCacheMaxBytes: fileCfg.Storage.StreamCacheMaxBytes,
+		GracePeriod:         cfg.GCGracePeriod,
+		DisableGracePeriod:  cfg.DisableGCGrace,
+		Interval:            gcInterval,
+		Cleaner:             swarmEngine,
+		Tracker:             &activeStorageTrackerAdapter{engine: swarmEngine},
+		Logger:              logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init storage gc: %w", err)
+	}
+	n.storageGC = storageGC
+
+	auditInterval := cfg.AuditInterval
+	if auditInterval <= 0 {
+		if fileCfg.Seedbox.AuditIntervalSeconds > 0 {
+			auditInterval = time.Duration(fileCfg.Seedbox.AuditIntervalSeconds) * time.Second
+		} else if headlessSeedbox {
+			auditInterval = storage.DefaultSeedboxIntegrityAuditInterval
+		} else {
+			auditInterval = storage.DefaultIntegrityAuditInterval
+		}
+	}
+	integrityAuditor, err := storage.NewIntegrityAuditor(n.repo, storage.IntegrityAuditConfig{
+		GroupPoolDir:   paths.GroupPoolDir,
+		StreamCacheDir: paths.StreamCacheDir,
+		ManifestsDir:   paths.ManifestsDir,
+		Interval:       auditInterval,
+		RepairBridge: &swarmRepairBridgeAdapter{
+			repo:         n.repo,
+			gm:           groupMgr,
+			engine:       swarmEngine,
+			groupPoolDir: paths.GroupPoolDir,
+		},
+		Logger: logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init integrity auditor: %w", err)
+	}
+	n.integrityAuditor = integrityAuditor
+
+	diagCollector := diag.NewCollector(diag.CollectorConfig{
+		Network:         host,
+		Search:          ultrapeer,
+		Data:            &dataTelemetryAdapter{engine: swarmEngine},
+		Bandwidth:       bandwidthGov,
+		Storage:         &storageTelemetryAdapter{gc: storageGC, repo: n.repo},
+		HeadlessSeedbox: headlessSeedbox,
+		MetricsAddrFunc: n.MetricsAddr,
+	})
+	n.diagCollector = diagCollector
+
+	if metricsAddr != "" {
+		metricsSrv, err := diag.NewMetricsServer(diag.MetricsConfig{
+			ListenAddr: metricsAddr,
+			Renderer: func(rctx context.Context) (string, error) {
+				snap, serr := diagCollector.Snapshot(rctx)
+				if serr != nil {
+					return "", serr
+				}
+				return diag.RenderNodeMetrics(snap), nil
+			},
+			Logger: logger,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("start loopback metrics server: %w", err)
+		}
+		n.metricsSrv = metricsSrv
+		n.boundMetricsAddr = metricsSrv.Addr()
+	}
 
 	groupMgr.SetEventHook(contractEngine.HandleGroupEvent)
 	authTransport.SetPeerAdmissionFunc(func(pctx context.Context, groupID string, remotePeerID string) (bool, error) {
@@ -375,6 +515,9 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	grpcSrv.AttachUltrapeer(ultrapeer)
 	grpcSrv.AttachContractEngine(contractEngine)
 	grpcSrv.AttachIdentityManager(identityMgr)
+	grpcSrv.AttachBandwidthGovernor(bandwidthGov)
+	grpcSrv.AttachStorageHygiene(storageGC, integrityAuditor)
+	grpcSrv.AttachDiagnostics(diagCollector)
 	grpcSrv.SetHTTPStreamBaseURL(httpStreamSrv.BaseURL())
 	grpcSrv.SetPrivateBTAddr(authTransport.DirectAddr())
 	n.grpcSrv = grpcSrv
@@ -445,6 +588,26 @@ func (n *Node) Start(ctx context.Context) error {
 	eg.Go(func() error {
 		return n.httpStreamSrv.Serve(gctx)
 	})
+	if n.bandwidthGov != nil {
+		eg.Go(func() error {
+			return n.bandwidthGov.Run(gctx)
+		})
+	}
+	if n.storageGC != nil {
+		eg.Go(func() error {
+			return n.storageGC.Run(gctx)
+		})
+	}
+	if n.integrityAuditor != nil {
+		eg.Go(func() error {
+			return n.integrityAuditor.Run(gctx)
+		})
+	}
+	if n.metricsSrv != nil {
+		eg.Go(func() error {
+			return n.metricsSrv.Serve(gctx)
+		})
+	}
 	eg.Go(func() error {
 		ttl := time.Duration(n.cfg.Storage.StreamCacheTTLSeconds) * time.Second
 		if ttl <= 0 {
@@ -477,6 +640,8 @@ func (n *Node) Start(ctx context.Context) error {
 		"peer_id", n.host.PeerID().String(),
 		"grpc_addr", n.grpcSrv.ListenURI(),
 		"http_stream_url", n.httpStreamSrv.BaseURL(),
+		"metrics_addr", n.MetricsAddr(),
+		"headless_seedbox", n.headlessSeedbox,
 		"p2p_addrs", n.host.FullAddrs(),
 		"private_bt_addr", n.authTransport.DirectAddr(),
 		"public_bt_addr", n.swarmEngine.PublicListenAddr(),
@@ -556,6 +721,12 @@ func (n *Node) closeResources(ctx context.Context) error {
 	if n.grpcSrv != nil {
 		n.grpcSrv.Stop()
 		n.grpcSrv = nil
+	}
+	if n.metricsSrv != nil {
+		if err := n.metricsSrv.Shutdown(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			errs = append(errs, fmt.Errorf("shutdown metrics server: %w", err))
+		}
+		n.metricsSrv = nil
 	}
 	if n.httpStreamSrv != nil {
 		if err := n.httpStreamSrv.Shutdown(ctx); err != nil && !errors.Is(err, context.Canceled) {
@@ -639,6 +810,68 @@ func (n *Node) StreamBaseURL() string {
 		return ""
 	}
 	return n.httpStreamSrv.BaseURL()
+}
+
+// MetricsAddr returns the bound loopback Prometheus /metrics TCP address, or empty if disabled.
+func (n *Node) MetricsAddr() string {
+	return n.boundMetricsAddr
+}
+
+// MetricsURL returns the full loopback Prometheus /metrics URL, or empty if disabled.
+func (n *Node) MetricsURL() string {
+	if n.boundMetricsAddr == "" {
+		return ""
+	}
+	return "http://" + n.boundMetricsAddr + "/metrics"
+}
+
+// HeadlessSeedbox reports whether this node is running with the headless seedbox profile enabled.
+func (n *Node) HeadlessSeedbox() bool {
+	return n.headlessSeedbox
+}
+
+func mergeTrimmedAddrs(base, extra []string) []string {
+	seen := make(map[string]struct{}, len(base)+len(extra))
+	var out []string
+	for _, list := range [][]string{base, extra} {
+		for _, a := range list {
+			trimmed := strings.TrimSpace(a)
+			if trimmed == "" {
+				continue
+			}
+			if _, dup := seen[trimmed]; dup {
+				continue
+			}
+			seen[trimmed] = struct{}{}
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func loadInitialBandwidthPolicy(ctx context.Context, repo *storage.Repository, cfg config.BandwidthConfig) *pbv1.BandwidthPolicy {
+	if repo != nil {
+		if saved, err := repo.GetBandwidthPolicy(ctx); err == nil && saved != nil {
+			return saved
+		}
+	}
+	schedules := make([]*pbv1.BandwidthWindow, 0, len(cfg.Schedules))
+	for _, w := range cfg.Schedules {
+		schedules = append(schedules, &pbv1.BandwidthWindow{
+			DaysOfWeek:  append([]uint32(nil), w.DaysOfWeek...),
+			StartMinute: w.StartMinute,
+			EndMinute:   w.EndMinute,
+			UseUtc:      w.UseUTC,
+			UploadBps:   w.UploadBps,
+			DownloadBps: w.DownloadBps,
+			Label:       w.Label,
+		})
+	}
+	return &pbv1.BandwidthPolicy{
+		UploadBps:   cfg.MaxUploadBytesPerSec,
+		DownloadBps: cfg.MaxDownloadBytesPerSec,
+		Schedules:   schedules,
+	}
 }
 
 // UserID returns the node's canonical master UserID.

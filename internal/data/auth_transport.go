@@ -295,6 +295,10 @@ func (t *AuthTransport) Dial(ctx context.Context, addr string) (net.Conn, error)
 		} else if pid != t.libp2pHost.ID() {
 			s, err := t.libp2pHost.NewStream(ctx, pid, BTProtocolID)
 			if err != nil {
+				// Fall back to Circuit Relay v2 limited connection when peers are behind symmetric NAT.
+				s, err = t.libp2pHost.NewStream(network.WithAllowLimitedConn(ctx, "peerpolis-bt"), pid, BTProtocolID)
+			}
+			if err != nil {
 				lastErr = fmt.Errorf("open %s to %s: %w", BTProtocolID, pid.String(), err)
 			} else {
 				conn := newStreamConn(s, t.localAdr, route.virtualAddr)

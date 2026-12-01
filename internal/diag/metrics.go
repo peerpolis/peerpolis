@@ -1,0 +1,357 @@
+package diag
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	ppnet "github.com/peerpolis/peerpolis/internal/network"
+	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
+)
+
+const (
+	defaultMetricsShutdownTimeout = 5 * time.Second
+	prometheusContentType         = "text/plain; version=0.0.4; charset=utf-8"
+)
+
+// MetricsRenderer produces Prometheus text exposition payload lines for GET /metrics.
+type MetricsRenderer func(ctx context.Context) (string, error)
+
+// MetricsConfig configures the optional loopback-only Prometheus /metrics HTTP server.
+type MetricsConfig struct {
+	ListenAddr      string
+	Renderer        MetricsRenderer
+	ShutdownTimeout time.Duration
+	Logger          *slog.Logger
+}
+
+// MetricsServer exposes a pure-Go (CGO_ENABLED=0) Prometheus text exposition endpoint
+// strictly bound to loopback (127.0.0.1, ::1, or localhost).
+type MetricsServer struct {
+	renderer        MetricsRenderer
+	server          *http.Server
+	listener        net.Listener
+	shutdownTimeout time.Duration
+	logger          *slog.Logger
+}
+
+// ValidateLoopbackAddr strictly enforces loopback-only binding for /metrics
+// (127.0.0.1, ::1, or localhost only; rejects wildcard and non-loopback addresses).
+func ValidateLoopbackAddr(addr string) error {
+	trimmed := strings.TrimSpace(addr)
+	if trimmed == "" {
+		return errors.New("empty metrics listen address")
+	}
+	host, _, err := net.SplitHostPort(trimmed)
+	if err != nil {
+		return fmt.Errorf("invalid metrics listen address %q: %w", addr, err)
+	}
+	if host == "" {
+		return fmt.Errorf("non-loopback wildcard metrics address %q is forbidden (must bind to 127.0.0.1, ::1, or localhost)", addr)
+	}
+	if strings.EqualFold(host, "localhost") {
+		return nil
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("non-loopback metrics address %q is forbidden (must bind to 127.0.0.1, ::1, or localhost)", addr)
+	}
+	return nil
+}
+
+// NewMetricsServer validates loopback binding, binds the TCP listener, and initializes /metrics and /healthz.
+func NewMetricsServer(cfg MetricsConfig) (*MetricsServer, error) {
+	if cfg.Renderer == nil {
+		return nil, errors.New("new metrics server: renderer is required")
+	}
+	if err := ValidateLoopbackAddr(cfg.ListenAddr); err != nil {
+		return nil, fmt.Errorf("new metrics server: %w", err)
+	}
+
+	lis, err := net.Listen("tcp", strings.TrimSpace(cfg.ListenAddr))
+	if err != nil {
+		return nil, fmt.Errorf("listen metrics %q: %w", cfg.ListenAddr, err)
+	}
+
+	shutdownTimeout := cfg.ShutdownTimeout
+	if shutdownTimeout <= 0 {
+		shutdownTimeout = defaultMetricsShutdownTimeout
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	s := &MetricsServer{
+		renderer:        cfg.Renderer,
+		listener:        lis,
+		shutdownTimeout: shutdownTimeout,
+		logger:          logger,
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/metrics", s.handleMetrics)
+	mux.HandleFunc("/healthz", s.handleHealthz)
+
+	s.server = &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	return s, nil
+}
+
+// Addr returns the bound loopback TCP address (e.g. 127.0.0.1:41234).
+func (s *MetricsServer) Addr() string {
+	if s == nil || s.listener == nil {
+		return ""
+	}
+	return s.listener.Addr().String()
+}
+
+// URL returns the full loopback metrics URL (e.g. http://127.0.0.1:41234/metrics).
+func (s *MetricsServer) URL() string {
+	if a := s.Addr(); a != "" {
+		return "http://" + a + "/metrics"
+	}
+	return ""
+}
+
+// Serve serves HTTP requests until ctx is canceled, then shuts down gracefully.
+func (s *MetricsServer) Serve(ctx context.Context) error {
+	s.server.BaseContext = func(net.Listener) context.Context {
+		return ctx
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		if err := s.server.Serve(s.listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case <-ctx.Done():
+		shutCtx, cancel := context.WithTimeout(context.Background(), s.shutdownTimeout)
+		defer cancel()
+		return s.Shutdown(shutCtx)
+	case err := <-errCh:
+		return err
+	}
+}
+
+// Shutdown gracefully drains active HTTP scrapes within ctx, falling back to Close on timeout.
+func (s *MetricsServer) Shutdown(ctx context.Context) error {
+	if s == nil || s.server == nil {
+		return nil
+	}
+	err := s.server.Shutdown(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		_ = s.server.Close()
+		return nil
+	}
+	return err
+}
+
+func (s *MetricsServer) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	body, err := s.renderer(r.Context())
+	if err != nil {
+		s.logger.Warn("render prometheus metrics failed", "err", err)
+		http.Error(w, "failed to render metrics", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", prometheusContentType)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		_, _ = w.Write([]byte(body))
+	}
+}
+
+func (s *MetricsServer) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		_, _ = w.Write([]byte("ok\n"))
+	}
+}
+
+// RenderNodeMetrics renders a DiagnosticsSnapshot in Prometheus text exposition format 0.0.4.
+func RenderNodeMetrics(snap *DiagnosticsSnapshot) string {
+	if snap == nil {
+		snap = &DiagnosticsSnapshot{}
+	}
+	var b strings.Builder
+
+	reachStates := []struct {
+		label string
+		val   pbv1.NATReachability
+	}{
+		{"unknown", pbv1.NATReachability_NAT_REACHABILITY_UNKNOWN},
+		{"public", pbv1.NATReachability_NAT_REACHABILITY_PUBLIC},
+		{"private", pbv1.NATReachability_NAT_REACHABILITY_PRIVATE},
+		{"relayed", pbv1.NATReachability_NAT_REACHABILITY_RELAYED},
+	}
+	b.WriteString("# HELP peerpolis_nat_reachability Current NAT reachability state (1 for active state).\n")
+	b.WriteString("# TYPE peerpolis_nat_reachability gauge\n")
+	for _, st := range reachStates {
+		v := 0
+		if snap.NATReachability == st.val {
+			v = 1
+		}
+		fmt.Fprintf(&b, "peerpolis_nat_reachability{state=%q} %d\n", st.label, v)
+	}
+
+	b.WriteString("# HELP peerpolis_active_relays Number of active Circuit Relay v2 addresses.\n")
+	b.WriteString("# TYPE peerpolis_active_relays gauge\n")
+	fmt.Fprintf(&b, "peerpolis_active_relays %d\n", len(snap.ActiveRelayAddrs))
+
+	b.WriteString("# HELP peerpolis_dcutr_upgrades_total Total successful DCUtR direct connection upgrades.\n")
+	b.WriteString("# TYPE peerpolis_dcutr_upgrades_total counter\n")
+	fmt.Fprintf(&b, "peerpolis_dcutr_upgrades_total %d\n", snap.DCUtRUpgradesTotal)
+
+	b.WriteString("# HELP peerpolis_dht_routing_table_size Current Kademlia DHT routing table peer count.\n")
+	b.WriteString("# TYPE peerpolis_dht_routing_table_size gauge\n")
+	fmt.Fprintf(&b, "peerpolis_dht_routing_table_size %d\n", snap.DHTRoutingTableSize)
+
+	b.WriteString("# HELP peerpolis_dht_avg_lookup_ms Rolling average Kademlia DHT lookup latency in milliseconds.\n")
+	b.WriteString("# TYPE peerpolis_dht_avg_lookup_ms gauge\n")
+	fmt.Fprintf(&b, "peerpolis_dht_avg_lookup_ms %.6g\n", snap.DHTAvgLookupMS)
+
+	b.WriteString("# HELP peerpolis_ultrapeer_hit_rate Federated Ultrapeer search hit rate in [0, 1].\n")
+	b.WriteString("# TYPE peerpolis_ultrapeer_hit_rate gauge\n")
+	fmt.Fprintf(&b, "peerpolis_ultrapeer_hit_rate %.6g\n", snap.UltrapeerHitRate)
+
+	var effUp, effDown uint64
+	if snap.BandwidthPolicy != nil {
+		effUp = snap.BandwidthPolicy.EffectiveUploadBps
+		effDown = snap.BandwidthPolicy.EffectiveDownloadBps
+	}
+	b.WriteString("# HELP peerpolis_bandwidth_cap_upload_bps Active upload bandwidth cap in bytes/sec (0 = unlimited).\n")
+	b.WriteString("# TYPE peerpolis_bandwidth_cap_upload_bps gauge\n")
+	fmt.Fprintf(&b, "peerpolis_bandwidth_cap_upload_bps %d\n", effUp)
+
+	b.WriteString("# HELP peerpolis_bandwidth_cap_download_bps Active download bandwidth cap in bytes/sec (0 = unlimited).\n")
+	b.WriteString("# TYPE peerpolis_bandwidth_cap_download_bps gauge\n")
+	fmt.Fprintf(&b, "peerpolis_bandwidth_cap_download_bps %d\n", effDown)
+
+	b.WriteString("# HELP peerpolis_storage_stream_cache_bytes Current disk usage of storage/stream_cache/ in bytes.\n")
+	b.WriteString("# TYPE peerpolis_storage_stream_cache_bytes gauge\n")
+	fmt.Fprintf(&b, "peerpolis_storage_stream_cache_bytes %d\n", snap.StreamCacheBytes)
+
+	b.WriteString("# HELP peerpolis_storage_group_pool_bytes Current disk usage of storage/group_pool/ in bytes.\n")
+	b.WriteString("# TYPE peerpolis_storage_group_pool_bytes gauge\n")
+	fmt.Fprintf(&b, "peerpolis_storage_group_pool_bytes %d\n", snap.GroupPoolBytes)
+
+	b.WriteString("# HELP peerpolis_storage_gc_last_timestamp_seconds Unix timestamp of last storage GC run.\n")
+	b.WriteString("# TYPE peerpolis_storage_gc_last_timestamp_seconds gauge\n")
+	fmt.Fprintf(&b, "peerpolis_storage_gc_last_timestamp_seconds %d\n", snap.LastGCAt)
+
+	b.WriteString("# HELP peerpolis_storage_gc_last_reclaimed_bytes Bytes reclaimed during the last storage GC run.\n")
+	b.WriteString("# TYPE peerpolis_storage_gc_last_reclaimed_bytes gauge\n")
+	fmt.Fprintf(&b, "peerpolis_storage_gc_last_reclaimed_bytes %d\n", snap.LastGCReclaimedBytes)
+
+	b.WriteString("# HELP peerpolis_storage_audit_last_timestamp_seconds Unix timestamp of last integrity audit run.\n")
+	b.WriteString("# TYPE peerpolis_storage_audit_last_timestamp_seconds gauge\n")
+	fmt.Fprintf(&b, "peerpolis_storage_audit_last_timestamp_seconds %d\n", snap.LastAuditAt)
+
+	b.WriteString("# HELP peerpolis_storage_audit_last_corrupted_chunks Corrupted chunks detected in the last integrity audit.\n")
+	b.WriteString("# TYPE peerpolis_storage_audit_last_corrupted_chunks gauge\n")
+	fmt.Fprintf(&b, "peerpolis_storage_audit_last_corrupted_chunks %d\n", snap.LastAuditCorruptedChunks)
+
+	b.WriteString("# HELP peerpolis_storage_audit_last_repaired_chunks Corrupted chunks self-healed in the last integrity audit.\n")
+	b.WriteString("# TYPE peerpolis_storage_audit_last_repaired_chunks gauge\n")
+	fmt.Fprintf(&b, "peerpolis_storage_audit_last_repaired_chunks %d\n", snap.LastAuditRepairedChunks)
+
+	var privSwarms, pubSwarms int
+	var totalUpBytes, totalDownBytes uint64
+	for _, sw := range snap.ActiveSwarms {
+		if sw.GetClientPlane() == "private" {
+			privSwarms++
+		} else {
+			pubSwarms++
+		}
+		totalUpBytes += sw.GetBytesUploaded()
+		totalDownBytes += sw.GetBytesDownloaded()
+	}
+
+	b.WriteString("# HELP peerpolis_active_swarms Active BitTorrent v2 swarms grouped by data plane.\n")
+	b.WriteString("# TYPE peerpolis_active_swarms gauge\n")
+	fmt.Fprintf(&b, "peerpolis_active_swarms{plane=\"private\"} %d\n", privSwarms)
+	fmt.Fprintf(&b, "peerpolis_active_swarms{plane=\"public\"} %d\n", pubSwarms)
+
+	b.WriteString("# HELP peerpolis_swarm_upload_bytes_total Cumulative data bytes uploaded across active swarms.\n")
+	b.WriteString("# TYPE peerpolis_swarm_upload_bytes_total counter\n")
+	fmt.Fprintf(&b, "peerpolis_swarm_upload_bytes_total %d\n", totalUpBytes)
+
+	b.WriteString("# HELP peerpolis_swarm_download_bytes_total Cumulative data bytes downloaded across active swarms.\n")
+	b.WriteString("# TYPE peerpolis_swarm_download_bytes_total counter\n")
+	fmt.Fprintf(&b, "peerpolis_swarm_download_bytes_total %d\n", totalDownBytes)
+
+	seedboxVal := 0
+	if snap.HeadlessSeedbox {
+		seedboxVal = 1
+	}
+	b.WriteString("# HELP peerpolis_headless_seedbox Whether the node is running in headless seedbox mode.\n")
+	b.WriteString("# TYPE peerpolis_headless_seedbox gauge\n")
+	fmt.Fprintf(&b, "peerpolis_headless_seedbox %d\n", seedboxVal)
+
+	return b.String()
+}
+
+// RenderRelayMetrics renders RelayServerStats in Prometheus text exposition format 0.0.4.
+func RenderRelayMetrics(st ppnet.RelayServerStats) string {
+	var b strings.Builder
+
+	b.WriteString("# HELP peerpolis_relay_connected_peers Number of peers currently connected to peerpolis-relay.\n")
+	b.WriteString("# TYPE peerpolis_relay_connected_peers gauge\n")
+	fmt.Fprintf(&b, "peerpolis_relay_connected_peers %d\n", st.ConnectedPeers)
+
+	b.WriteString("# HELP peerpolis_relay_dht_routing_table_size Kademlia DHT routing table size on peerpolis-relay.\n")
+	b.WriteString("# TYPE peerpolis_relay_dht_routing_table_size gauge\n")
+	fmt.Fprintf(&b, "peerpolis_relay_dht_routing_table_size %d\n", st.DHTRoutingTableSize)
+
+	b.WriteString("# HELP peerpolis_relay_reservations_active Current active Circuit Relay v2 reservations.\n")
+	b.WriteString("# TYPE peerpolis_relay_reservations_active gauge\n")
+	fmt.Fprintf(&b, "peerpolis_relay_reservations_active %d\n", st.ActiveReservations)
+
+	b.WriteString("# HELP peerpolis_relay_reservations_total Total Circuit Relay v2 reservations granted.\n")
+	b.WriteString("# TYPE peerpolis_relay_reservations_total counter\n")
+	fmt.Fprintf(&b, "peerpolis_relay_reservations_total %d\n", st.TotalReservations)
+
+	b.WriteString("# HELP peerpolis_relay_reservations_rejected_total Total Circuit Relay v2 reservations rejected.\n")
+	b.WriteString("# TYPE peerpolis_relay_reservations_rejected_total counter\n")
+	fmt.Fprintf(&b, "peerpolis_relay_reservations_rejected_total %d\n", st.RejectedReservations)
+
+	b.WriteString("# HELP peerpolis_relay_circuits_active Current active relayed circuits.\n")
+	b.WriteString("# TYPE peerpolis_relay_circuits_active gauge\n")
+	fmt.Fprintf(&b, "peerpolis_relay_circuits_active %d\n", st.ActiveCircuits)
+
+	b.WriteString("# HELP peerpolis_relay_circuits_total Total relayed circuits opened.\n")
+	b.WriteString("# TYPE peerpolis_relay_circuits_total counter\n")
+	fmt.Fprintf(&b, "peerpolis_relay_circuits_total %d\n", st.TotalCircuits)
+
+	b.WriteString("# HELP peerpolis_relay_circuits_rejected_total Total relayed circuit requests rejected.\n")
+	b.WriteString("# TYPE peerpolis_relay_circuits_rejected_total counter\n")
+	fmt.Fprintf(&b, "peerpolis_relay_circuits_rejected_total %d\n", st.RejectedCircuits)
+
+	b.WriteString("# HELP peerpolis_relay_bytes_transferred_total Total bytes relayed across circuits.\n")
+	b.WriteString("# TYPE peerpolis_relay_bytes_transferred_total counter\n")
+	fmt.Fprintf(&b, "peerpolis_relay_bytes_transferred_total %d\n", st.BytesRelayedTotal)
+
+	return b.String()
+}

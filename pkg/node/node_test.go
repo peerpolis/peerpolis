@@ -229,6 +229,9 @@ func findLeakedNodeGoroutines() []string {
 			strings.Contains(st, "github.com/peerpolis/peerpolis/internal/identity") ||
 			strings.Contains(st, "github.com/peerpolis/peerpolis/internal/search") ||
 			strings.Contains(st, "github.com/peerpolis/peerpolis/internal/indexer") ||
+			strings.Contains(st, "github.com/peerpolis/peerpolis/internal/network") ||
+			strings.Contains(st, "github.com/peerpolis/peerpolis/internal/diag") ||
+			strings.Contains(st, "github.com/peerpolis/peerpolis/internal/storage") ||
 			strings.Contains(st, "github.com/peerpolis/peerpolis/internal/api") {
 			leaked = append(leaked, st)
 		}

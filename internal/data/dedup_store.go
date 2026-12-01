@@ -160,6 +160,89 @@ func (s *DedupStore) RefCount(piecesRoot []byte) int {
 	return len(s.refs[rootHex])
 }
 
+// IsBlobActive reports whether rootHex is actively referenced by a pool lease holder, open in an
+// active torrent, or registered as a read-only ShareMount (used by StorageGC to avoid races).
+func (s *DedupStore) IsBlobActive(rootHex string) bool {
+	if s == nil || rootHex == "" {
+		return false
+	}
+	norm := strings.ToLower(strings.TrimSpace(rootHex))
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if _, isMount := s.roMounts[norm]; isMount {
+		return true
+	}
+	if len(s.refs[norm]) > 0 {
+		return true
+	}
+	if blob, ok := s.blobs[norm]; ok {
+		blob.mu.RLock()
+		open := blob.openTorrents > 0
+		blob.mu.RUnlock()
+		return open
+	}
+	return false
+}
+
+// ActiveRootHexes returns a snapshot of all lowercase 64-char pieces_root hex keys that are
+// currently active in DedupStore (referenced, open, or backed by a read-only ShareMount).
+func (s *DedupStore) ActiveRootHexes() []string {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	seen := make(map[string]struct{}, len(s.refs)+len(s.roMounts))
+	for k := range s.roMounts {
+		seen[k] = struct{}{}
+	}
+	for k, holders := range s.refs {
+		if len(holders) > 0 {
+			seen[k] = struct{}{}
+		}
+	}
+	for k, blob := range s.blobs {
+		blob.mu.RLock()
+		open := blob.openTorrents > 0
+		blob.mu.RUnlock()
+		if open {
+			seen[k] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for k := range seen {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// InvalidatePiecesRoot clears the in-memory completedBlocks bitset for piecesRoot (never touching
+// read-only ShareMounts) so anacrolix/torrent re-verifies pieces from disk and re-fetches any
+// corrupted chunks during IntegrityAuditor self-heal.
+func (s *DedupStore) InvalidatePiecesRoot(piecesRoot []byte) bool {
+	if s == nil || len(piecesRoot) != sha256.Size {
+		return false
+	}
+	rootHex := hex.EncodeToString(piecesRoot)
+	s.mu.RLock()
+	if _, isMount := s.roMounts[rootHex]; isMount {
+		s.mu.RUnlock()
+		return false
+	}
+	blob, ok := s.blobs[rootHex]
+	s.mu.RUnlock()
+	if !ok {
+		return false
+	}
+
+	blob.mu.Lock()
+	clear(blob.completedBlocks)
+	blob.mu.Unlock()
+	return true
+}
+
 // CompleteFilePath returns the on-disk path for piecesRoot if all 16 KiB blocks are verified
 // complete in DedupStore (or registered as a read-only ShareMount) and the file on disk matches expectedSize.
 func (s *DedupStore) CompleteFilePath(piecesRoot []byte, expectedSize int64) (string, bool) {

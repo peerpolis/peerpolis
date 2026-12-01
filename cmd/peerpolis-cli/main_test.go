@@ -121,3 +121,93 @@ func TestCLIMilestone7DeviceAndIdentityCommands(t *testing.T) {
 		t.Fatalf("unexpected identity recover output: %s", out.String())
 	}
 }
+
+func TestCLIMilestone8DiagGCAuditBandwidth(t *testing.T) {
+	n := startCLITestNode(t, "cli-m8")
+
+	// 1. bandwidth get (default unlimited)
+	var out bytes.Buffer
+	if err := run([]string{"--addr", n.GRPCAddr(), "--json", "bandwidth", "get"}, &out); err != nil {
+		t.Fatalf("bandwidth get: %v", err)
+	}
+	var pol pbv1.BandwidthPolicy
+	if err := json.Unmarshal(out.Bytes(), &pol); err != nil {
+		t.Fatalf("decode bandwidth get JSON: %v", err)
+	}
+	if pol.GetUploadBps() != 0 || pol.GetDownloadBps() != 0 {
+		t.Fatalf("expected default unlimited bandwidth policy, got %+v", &pol)
+	}
+
+	// 2. bandwidth set below reciprocity floor fails cleanly
+	out.Reset()
+	if err := run([]string{"--addr", n.GRPCAddr(), "bandwidth", "set", "--upload-bps", "1024"}, &out); err == nil {
+		t.Fatal("expected error for below-floor upload cap via CLI")
+	}
+
+	// 3. bandwidth set valid global caps + schedule JSON
+	out.Reset()
+	schedJSON := `[{"days_of_week":[1,2,3,4,5],"start_minute":540,"end_minute":1020,"use_utc":true,"upload_bps":65536,"download_bps":131072,"label":"workday"}]`
+	if err := run([]string{
+		"--addr", n.GRPCAddr(),
+		"bandwidth", "set",
+		"--upload-bps", "131072",
+		"--download-bps", "262144",
+		"--schedule", schedJSON,
+	}, &out); err != nil {
+		t.Fatalf("bandwidth set: %v", err)
+	}
+	if !strings.Contains(out.String(), "global_upload_bps=131072") || !strings.Contains(out.String(), "workday") {
+		t.Fatalf("unexpected bandwidth set output:\n%s", out.String())
+	}
+
+	// 4. gc run --dry-run and live gc run
+	out.Reset()
+	if err := run([]string{"--addr", n.GRPCAddr(), "gc", "run", "--dry-run"}, &out); err != nil {
+		t.Fatalf("gc run --dry-run: %v", err)
+	}
+	if !strings.Contains(out.String(), "dry_run=true") {
+		t.Fatalf("unexpected gc dry-run output: %s", out.String())
+	}
+
+	out.Reset()
+	if err := run([]string{"--addr", n.GRPCAddr(), "--json", "gc", "run"}, &out); err != nil {
+		t.Fatalf("gc run: %v", err)
+	}
+	var gcResp pbv1.RunStorageGCResponse
+	if err := json.Unmarshal(out.Bytes(), &gcResp); err != nil {
+		t.Fatalf("decode gc run JSON: %v", err)
+	}
+	if gcResp.GetCompletedAt() <= 0 {
+		t.Fatalf("expected CompletedAt > 0 from gc run, got %+v", &gcResp)
+	}
+
+	// 5. audit run
+	out.Reset()
+	if err := run([]string{"--addr", n.GRPCAddr(), "audit", "run", "--no-repair"}, &out); err != nil {
+		t.Fatalf("audit run: %v", err)
+	}
+	if !strings.Contains(out.String(), "corrupted_chunks=0") {
+		t.Fatalf("unexpected audit run output: %s", out.String())
+	}
+
+	// 6. diag (both text and JSON)
+	out.Reset()
+	if err := run([]string{"--addr", n.GRPCAddr(), "diag"}, &out); err != nil {
+		t.Fatalf("diag text: %v", err)
+	}
+	if !strings.Contains(out.String(), "nat_reachability=") || !strings.Contains(out.String(), "global_upload_bps=131072") {
+		t.Fatalf("unexpected diag text output:\n%s", out.String())
+	}
+
+	out.Reset()
+	if err := run([]string{"--addr", n.GRPCAddr(), "--json", "diag"}, &out); err != nil {
+		t.Fatalf("diag json: %v", err)
+	}
+	var diagResp pbv1.GetDiagnosticsResponse
+	if err := json.Unmarshal(out.Bytes(), &diagResp); err != nil {
+		t.Fatalf("decode diag JSON: %v", err)
+	}
+	if diagResp.GetLastGcAt() <= 0 || diagResp.GetLastAuditAt() <= 0 {
+		t.Fatalf("expected LastGcAt and LastAuditAt > 0 in diag JSON: %+v", &diagResp)
+	}
+}

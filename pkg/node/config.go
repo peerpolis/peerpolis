@@ -4,6 +4,10 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"time"
+
+	"github.com/libp2p/go-libp2p/core/connmgr"
+	ppnet "github.com/peerpolis/peerpolis/internal/network"
 )
 
 const defaultDevPassphrase = "peerpolis-local-dev-passphrase"
@@ -49,6 +53,18 @@ type Config struct {
 	UltrapeerBootstrapAddrs []string
 	LargeGroupPeerThreshold int
 	QueryTTL                uint32
+
+	// Production NAT Traversal, Headless Seedbox, Storage Hygiene & Diagnostics (Milestone 8).
+	HeadlessSeedbox   bool
+	RelayAddrs        []string
+	BootstrapPeers    []string
+	MetricsAddr       string // Optional loopback-only Prometheus /metrics endpoint (empty = disabled)
+	ForceReachability ppnet.ReachabilityMode
+	ConnectionGater   connmgr.ConnectionGater
+	GCInterval        time.Duration
+	AuditInterval     time.Duration
+	GCGracePeriod     time.Duration
+	DisableGCGrace    bool
 
 	// Logger overrides the structured slog.Logger (defaults to text logger on os.Stdout).
 	Logger *slog.Logger

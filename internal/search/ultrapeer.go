@@ -399,10 +399,14 @@ type UltrapeerRouter struct {
 	generations map[string]uint64                      // groupID -> local Bloom generation
 	closed      bool
 
-	processedQueries  atomic.Uint64
-	droppedDuplicates atomic.Uint64
-	droppedZeroTTL    atomic.Uint64
-	rejectedManifests atomic.Uint64
+	processedQueries         atomic.Uint64
+	droppedDuplicates        atomic.Uint64
+	droppedZeroTTL           atomic.Uint64
+	rejectedManifests        atomic.Uint64
+	federatedQueriesTotal    atomic.Uint64
+	federatedQueriesWithHits atomic.Uint64
+	bloomProbesTotal         atomic.Uint64
+	bloomProbesMatched       atomic.Uint64
 }
 
 var _ FederatedSearcher = (*UltrapeerRouter)(nil)
@@ -586,6 +590,21 @@ func (r *UltrapeerRouter) DroppedZeroTTL() uint64 { return r.droppedZeroTTL.Load
 
 // RejectedManifests returns the count of tampered, unsigned, or policy-invalid manifests discarded.
 func (r *UltrapeerRouter) RejectedManifests() uint64 { return r.rejectedManifests.Load() }
+
+// HitRate returns the ratio of federated Ultrapeer queries (or Bloom probes when acting purely as a router)
+// that returned at least one verified hit, in [0.0, 1.0]. Returns 0.0 if no queries have been observed.
+func (r *UltrapeerRouter) HitRate() float64 {
+	if r == nil {
+		return 0
+	}
+	if total := r.federatedQueriesTotal.Load(); total > 0 {
+		return float64(r.federatedQueriesWithHits.Load()) / float64(total)
+	}
+	if probes := r.bloomProbesTotal.Load(); probes > 0 {
+		return float64(r.bloomProbesMatched.Load()) / float64(probes)
+	}
+	return 0
+}
 
 // RegisteredLeafCount returns the number of active leaf Bloom filters registered for groupID.
 func (r *UltrapeerRouter) RegisteredLeafCount(groupID string) int {
@@ -814,6 +833,8 @@ func (r *UltrapeerRouter) SearchGroup(ctx context.Context, group *storage.GroupR
 		return nil, nil
 	}
 
+	r.federatedQueriesTotal.Add(1)
+
 	queryCtx, cancel := context.WithTimeout(ctx, r.queryTimeout)
 	defer cancel()
 
@@ -870,6 +891,9 @@ func (r *UltrapeerRouter) SearchGroup(ctx context.Context, group *storage.GroupR
 			}
 			hits = append(hits, manifestToSearchHits(group, m, tokens, q.MimeTypePrefix, sourcePeer)...)
 		}
+	}
+	if len(hits) > 0 {
+		r.federatedQueriesWithHits.Add(1)
 	}
 	return hits, nil
 }
@@ -1290,7 +1314,9 @@ func (r *UltrapeerRouter) matchingLeaves(groupID string, tokens []string, exclud
 		if r.leafSummaryTTL > 0 && now.Sub(entry.receivedAt) > r.leafSummaryTTL {
 			continue
 		}
+		r.bloomProbesTotal.Add(1)
 		if entry.filter.ContainsAll(tokens) {
+			r.bloomProbesMatched.Add(1)
 			matched = append(matched, pid)
 		}
 	}

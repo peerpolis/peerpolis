@@ -65,6 +65,11 @@ const (
 	DaemonService_RecoverFromMnemonic_FullMethodName        = "/peerpolis.v1.DaemonService/RecoverFromMnemonic"
 	DaemonService_CreateSocialRecoveryShares_FullMethodName = "/peerpolis.v1.DaemonService/CreateSocialRecoveryShares"
 	DaemonService_RecoverFromSocialShares_FullMethodName    = "/peerpolis.v1.DaemonService/RecoverFromSocialShares"
+	DaemonService_GetBandwidthPolicy_FullMethodName         = "/peerpolis.v1.DaemonService/GetBandwidthPolicy"
+	DaemonService_SetBandwidthPolicy_FullMethodName         = "/peerpolis.v1.DaemonService/SetBandwidthPolicy"
+	DaemonService_GetDiagnostics_FullMethodName             = "/peerpolis.v1.DaemonService/GetDiagnostics"
+	DaemonService_RunStorageGC_FullMethodName               = "/peerpolis.v1.DaemonService/RunStorageGC"
+	DaemonService_RunIntegrityAudit_FullMethodName          = "/peerpolis.v1.DaemonService/RunIntegrityAudit"
 )
 
 // DaemonServiceClient is the client API for DaemonService service.
@@ -128,6 +133,12 @@ type DaemonServiceClient interface {
 	RecoverFromMnemonic(ctx context.Context, in *RecoverFromMnemonicRequest, opts ...grpc.CallOption) (*RecoverFromMnemonicResponse, error)
 	CreateSocialRecoveryShares(ctx context.Context, in *CreateSocialRecoverySharesRequest, opts ...grpc.CallOption) (*CreateSocialRecoverySharesResponse, error)
 	RecoverFromSocialShares(ctx context.Context, in *RecoverFromSocialSharesRequest, opts ...grpc.CallOption) (*RecoverFromSocialSharesResponse, error)
+	// Milestone 8: Production NAT Traversal, Bandwidth Governance, Storage Hygiene & Diagnostics
+	GetBandwidthPolicy(ctx context.Context, in *GetBandwidthPolicyRequest, opts ...grpc.CallOption) (*GetBandwidthPolicyResponse, error)
+	SetBandwidthPolicy(ctx context.Context, in *SetBandwidthPolicyRequest, opts ...grpc.CallOption) (*SetBandwidthPolicyResponse, error)
+	GetDiagnostics(ctx context.Context, in *GetDiagnosticsRequest, opts ...grpc.CallOption) (*GetDiagnosticsResponse, error)
+	RunStorageGC(ctx context.Context, in *RunStorageGCRequest, opts ...grpc.CallOption) (*RunStorageGCResponse, error)
+	RunIntegrityAudit(ctx context.Context, in *RunIntegrityAuditRequest, opts ...grpc.CallOption) (*RunIntegrityAuditResponse, error)
 }
 
 type daemonServiceClient struct {
@@ -607,6 +618,56 @@ func (c *daemonServiceClient) RecoverFromSocialShares(ctx context.Context, in *R
 	return out, nil
 }
 
+func (c *daemonServiceClient) GetBandwidthPolicy(ctx context.Context, in *GetBandwidthPolicyRequest, opts ...grpc.CallOption) (*GetBandwidthPolicyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetBandwidthPolicyResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetBandwidthPolicy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) SetBandwidthPolicy(ctx context.Context, in *SetBandwidthPolicyRequest, opts ...grpc.CallOption) (*SetBandwidthPolicyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetBandwidthPolicyResponse)
+	err := c.cc.Invoke(ctx, DaemonService_SetBandwidthPolicy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetDiagnostics(ctx context.Context, in *GetDiagnosticsRequest, opts ...grpc.CallOption) (*GetDiagnosticsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetDiagnosticsResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetDiagnostics_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) RunStorageGC(ctx context.Context, in *RunStorageGCRequest, opts ...grpc.CallOption) (*RunStorageGCResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RunStorageGCResponse)
+	err := c.cc.Invoke(ctx, DaemonService_RunStorageGC_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) RunIntegrityAudit(ctx context.Context, in *RunIntegrityAuditRequest, opts ...grpc.CallOption) (*RunIntegrityAuditResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RunIntegrityAuditResponse)
+	err := c.cc.Invoke(ctx, DaemonService_RunIntegrityAudit_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DaemonServiceServer is the server API for DaemonService service.
 // All implementations must embed UnimplementedDaemonServiceServer
 // for forward compatibility.
@@ -668,6 +729,12 @@ type DaemonServiceServer interface {
 	RecoverFromMnemonic(context.Context, *RecoverFromMnemonicRequest) (*RecoverFromMnemonicResponse, error)
 	CreateSocialRecoveryShares(context.Context, *CreateSocialRecoverySharesRequest) (*CreateSocialRecoverySharesResponse, error)
 	RecoverFromSocialShares(context.Context, *RecoverFromSocialSharesRequest) (*RecoverFromSocialSharesResponse, error)
+	// Milestone 8: Production NAT Traversal, Bandwidth Governance, Storage Hygiene & Diagnostics
+	GetBandwidthPolicy(context.Context, *GetBandwidthPolicyRequest) (*GetBandwidthPolicyResponse, error)
+	SetBandwidthPolicy(context.Context, *SetBandwidthPolicyRequest) (*SetBandwidthPolicyResponse, error)
+	GetDiagnostics(context.Context, *GetDiagnosticsRequest) (*GetDiagnosticsResponse, error)
+	RunStorageGC(context.Context, *RunStorageGCRequest) (*RunStorageGCResponse, error)
+	RunIntegrityAudit(context.Context, *RunIntegrityAuditRequest) (*RunIntegrityAuditResponse, error)
 	mustEmbedUnimplementedDaemonServiceServer()
 }
 
@@ -815,6 +882,21 @@ func (UnimplementedDaemonServiceServer) CreateSocialRecoveryShares(context.Conte
 }
 func (UnimplementedDaemonServiceServer) RecoverFromSocialShares(context.Context, *RecoverFromSocialSharesRequest) (*RecoverFromSocialSharesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RecoverFromSocialShares not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetBandwidthPolicy(context.Context, *GetBandwidthPolicyRequest) (*GetBandwidthPolicyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetBandwidthPolicy not implemented")
+}
+func (UnimplementedDaemonServiceServer) SetBandwidthPolicy(context.Context, *SetBandwidthPolicyRequest) (*SetBandwidthPolicyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetBandwidthPolicy not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetDiagnostics(context.Context, *GetDiagnosticsRequest) (*GetDiagnosticsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetDiagnostics not implemented")
+}
+func (UnimplementedDaemonServiceServer) RunStorageGC(context.Context, *RunStorageGCRequest) (*RunStorageGCResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RunStorageGC not implemented")
+}
+func (UnimplementedDaemonServiceServer) RunIntegrityAudit(context.Context, *RunIntegrityAuditRequest) (*RunIntegrityAuditResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RunIntegrityAudit not implemented")
 }
 func (UnimplementedDaemonServiceServer) mustEmbedUnimplementedDaemonServiceServer() {}
 func (UnimplementedDaemonServiceServer) testEmbeddedByValue()                       {}
@@ -1658,6 +1740,96 @@ func _DaemonService_RecoverFromSocialShares_Handler(srv interface{}, ctx context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_GetBandwidthPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetBandwidthPolicyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetBandwidthPolicy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetBandwidthPolicy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetBandwidthPolicy(ctx, req.(*GetBandwidthPolicyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_SetBandwidthPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetBandwidthPolicyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).SetBandwidthPolicy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_SetBandwidthPolicy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).SetBandwidthPolicy(ctx, req.(*SetBandwidthPolicyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetDiagnostics_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetDiagnosticsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetDiagnostics(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetDiagnostics_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetDiagnostics(ctx, req.(*GetDiagnosticsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_RunStorageGC_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RunStorageGCRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).RunStorageGC(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_RunStorageGC_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).RunStorageGC(ctx, req.(*RunStorageGCRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_RunIntegrityAudit_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RunIntegrityAuditRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).RunIntegrityAudit(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_RunIntegrityAudit_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).RunIntegrityAudit(ctx, req.(*RunIntegrityAuditRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DaemonService_ServiceDesc is the grpc.ServiceDesc for DaemonService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1844,6 +2016,26 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RecoverFromSocialShares",
 			Handler:    _DaemonService_RecoverFromSocialShares_Handler,
+		},
+		{
+			MethodName: "GetBandwidthPolicy",
+			Handler:    _DaemonService_GetBandwidthPolicy_Handler,
+		},
+		{
+			MethodName: "SetBandwidthPolicy",
+			Handler:    _DaemonService_SetBandwidthPolicy_Handler,
+		},
+		{
+			MethodName: "GetDiagnostics",
+			Handler:    _DaemonService_GetDiagnostics_Handler,
+		},
+		{
+			MethodName: "RunStorageGC",
+			Handler:    _DaemonService_RunStorageGC_Handler,
+		},
+		{
+			MethodName: "RunIntegrityAudit",
+			Handler:    _DaemonService_RunIntegrityAudit_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

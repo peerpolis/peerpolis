@@ -2,12 +2,18 @@ package node
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/hex"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/peerpolis/peerpolis/internal/contract"
 	"github.com/peerpolis/peerpolis/internal/control"
+	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
 	"github.com/peerpolis/peerpolis/internal/data"
+	"github.com/peerpolis/peerpolis/internal/diag"
+	"github.com/peerpolis/peerpolis/internal/storage"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 )
 
@@ -199,4 +205,161 @@ func (b *identityControlBridge) UserPeerIDs(userID string) []string {
 
 func (b *identityControlBridge) RefreshLocalIdentity(ctx context.Context) error {
 	return b.gm.RefreshLocalIdentity(ctx)
+}
+
+// Milestone 8 adapters bridging storage.StorageGC, storage.IntegrityAuditor, and diag.Collector
+// to internal/data, internal/control, and internal/storage without circular package imports.
+
+type activeStorageTrackerAdapter struct {
+	engine *data.SwarmEngine
+}
+
+func (a *activeStorageTrackerAdapter) ActiveStorageSnapshot() storage.ActiveStorageSnapshot {
+	if a.engine == nil {
+		return storage.ActiveStorageSnapshot{}
+	}
+	streamDirs, poolDirs, dedupRoots := a.engine.ActiveStorageSnapshot()
+	return storage.ActiveStorageSnapshot{
+		ActiveStreamDirs: streamDirs,
+		ActivePoolDirs:   poolDirs,
+		ActiveDedupRoots: dedupRoots,
+	}
+}
+
+func (a *activeStorageTrackerAdapter) IsDedupBlobActive(piecesRootHex string) bool {
+	if a.engine == nil || a.engine.DedupStore() == nil {
+		return false
+	}
+	return a.engine.DedupStore().IsBlobActive(piecesRootHex)
+}
+
+type swarmRepairBridgeAdapter struct {
+	repo         *storage.Repository
+	gm           *control.GroupManager
+	engine       *data.SwarmEngine
+	groupPoolDir string
+}
+
+func (a *swarmRepairBridgeAdapter) RepairPoolFile(ctx context.Context, groupID string, infoHashV2 []byte, piecesRoot []byte) error {
+	manifest, err := a.repo.GetManifestByInfoHash(ctx, groupID, infoHashV2)
+	if err != nil {
+		return err
+	}
+
+	destDir := filepath.Join(a.groupPoolDir, "proactive", groupID, hex.EncodeToString(infoHashV2))
+	if leases, lerr := a.repo.GetStorageLeasesByInfoHash(ctx, groupID, infoHashV2); lerr == nil && len(leases) > 0 {
+		l := leases[0]
+		switch {
+		case l.LeaseType == storage.LeaseTypeSelfBackup:
+			destDir = filepath.Join(a.groupPoolDir, "self", groupID, hex.EncodeToString(infoHashV2))
+		case manifest.SwarmVisibility != pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED:
+			destDir = filepath.Join(a.groupPoolDir, "public", groupID, hex.EncodeToString(infoHashV2))
+		case l.LeaseType == storage.LeaseTypeRedundancyHeal:
+			destDir = filepath.Join(a.groupPoolDir, "heal", groupID, hex.EncodeToString(infoHashV2))
+		}
+	}
+
+	// Collect healthy group seeders (observed PrivatePEX seeders + manifest owner + active group peers).
+	var peers []data.PeerEndpoint
+	seen := make(map[string]struct{})
+	if a.gm != nil {
+		for _, obs := range a.gm.ObservedSeeders(groupID, infoHashV2, 2*time.Hour) {
+			if obs.PeerID == "" {
+				continue
+			}
+			if _, dup := seen[obs.PeerID]; dup {
+				continue
+			}
+			seen[obs.PeerID] = struct{}{}
+			peers = append(peers, data.PeerEndpoint{
+				Libp2pPeerID: obs.PeerID,
+				DirectAddrs:  obs.DirectAddrs,
+				IsSeeder:     true,
+			})
+		}
+		if len(manifest.OwnerUserKey) == ed25519.PublicKeySize {
+			if pubUID, derr := ppcrypto.DeriveUserID(ed25519.PublicKey(manifest.OwnerUserKey)); derr == nil {
+				for _, pid := range a.gm.UserPeerIDs(pubUID) {
+					if _, dup := seen[pid]; dup {
+						continue
+					}
+					seen[pid] = struct{}{}
+					peers = append(peers, data.PeerEndpoint{
+						Libp2pPeerID: pid,
+						IsSeeder:     true,
+					})
+				}
+			}
+		}
+		if activePeers, aerr := a.gm.ActiveGroupPeers(ctx, groupID); aerr == nil {
+			for _, pid := range activePeers {
+				if pid == "" {
+					continue
+				}
+				if _, dup := seen[pid]; dup {
+					continue
+				}
+				seen[pid] = struct{}{}
+				peers = append(peers, data.PeerEndpoint{
+					Libp2pPeerID: pid,
+					IsSeeder:     true,
+				})
+			}
+		}
+	}
+
+	return a.engine.RepairPoolSwarm(ctx, groupID, manifest, piecesRoot, destDir, peers)
+}
+
+func (a *swarmRepairBridgeAdapter) HandleCorruptedStreamCache(ctx context.Context, groupID string, infoHashV2 []byte, localPath string) (bool, error) {
+	return a.engine.HandleCorruptedStreamCache(ctx, groupID, infoHashV2, localPath)
+}
+
+type dataTelemetryAdapter struct {
+	engine *data.SwarmEngine
+}
+
+func (a *dataTelemetryAdapter) SwarmTelemetrySnapshots() []diag.SwarmTelemetryEntry {
+	if a.engine == nil {
+		return nil
+	}
+	raw := a.engine.SwarmTelemetrySnapshots()
+	out := make([]diag.SwarmTelemetryEntry, 0, len(raw))
+	for _, s := range raw {
+		out = append(out, diag.SwarmTelemetryEntry{
+			GroupID:          s.GroupID,
+			InfoHashV2Hex:    s.InfoHashV2Hex,
+			Visibility:       s.Visibility,
+			ClientPlane:      s.ClientPlane,
+			ActivePeers:      uint32(max(s.ActivePeers, 0)),
+			ConnectedSeeders: uint32(max(s.ConnectedSeeders, 0)),
+			UploadRateBps:    s.UploadRateBps,
+			DownloadRateBps:  s.DownloadRateBps,
+			BytesUploaded:    uint64(max(s.BytesUploaded, 0)),
+			BytesDownloaded:  uint64(max(s.BytesDownloaded, 0)),
+			TotalBytes:       uint64(max(s.TotalBytes, 0)),
+			CompletedBytes:   uint64(max(s.CompletedBytes, 0)),
+			Complete:         s.Complete,
+		})
+	}
+	return out
+}
+
+type storageTelemetryAdapter struct {
+	gc   *storage.StorageGC
+	repo *storage.Repository
+}
+
+func (a *storageTelemetryAdapter) DiskUsage() (uint64, uint64) {
+	if a.gc == nil {
+		return 0, 0
+	}
+	return a.gc.DiskUsage()
+}
+
+func (a *storageTelemetryAdapter) GetStorageHygieneState(ctx context.Context) (storage.StorageHygieneState, error) {
+	if a.repo == nil {
+		return storage.StorageHygieneState{}, nil
+	}
+	return a.repo.GetStorageHygieneState(ctx)
 }

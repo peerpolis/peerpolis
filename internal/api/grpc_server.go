@@ -16,8 +16,10 @@ import (
 	"github.com/peerpolis/peerpolis/internal/contract"
 	"github.com/peerpolis/peerpolis/internal/control"
 	"github.com/peerpolis/peerpolis/internal/data"
+	"github.com/peerpolis/peerpolis/internal/diag"
 	"github.com/peerpolis/peerpolis/internal/identity"
 	"github.com/peerpolis/peerpolis/internal/indexer"
+	ppnet "github.com/peerpolis/peerpolis/internal/network"
 	"github.com/peerpolis/peerpolis/internal/search"
 	"github.com/peerpolis/peerpolis/internal/storage"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
@@ -27,7 +29,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const daemonVersion = "0.7.0-m7"
+const daemonVersion = "0.8.0-m8"
 
 // GRPCServer exposes the local DaemonService Control API over Unix Domain Socket or loopback TCP.
 type GRPCServer struct {
@@ -43,6 +45,10 @@ type GRPCServer struct {
 	channels          *control.ChannelManager
 	contracts         *contract.Engine
 	identityMgr       *identity.Manager
+	bandwidthGov      *ppnet.BandwidthGovernor
+	storageGC         *storage.StorageGC
+	integrityAuditor  *storage.IntegrityAuditor
+	diagCollector     *diag.Collector
 	httpStreamBaseURL string
 	privateBTAddr     string
 	startedAt         time.Time
@@ -79,6 +85,22 @@ func (s *GRPCServer) AttachContractEngine(eng *contract.Engine) {
 // AttachIdentityManager wires the Milestone 7 multi-device pairing, revocation, and recovery manager.
 func (s *GRPCServer) AttachIdentityManager(mgr *identity.Manager) {
 	s.identityMgr = mgr
+}
+
+// AttachBandwidthGovernor wires the Milestone 8 BandwidthGovernor into GetBandwidthPolicy/SetBandwidthPolicy.
+func (s *GRPCServer) AttachBandwidthGovernor(gov *ppnet.BandwidthGovernor) {
+	s.bandwidthGov = gov
+}
+
+// AttachStorageHygiene wires the Milestone 8 StorageGC and IntegrityAuditor services.
+func (s *GRPCServer) AttachStorageHygiene(gc *storage.StorageGC, auditor *storage.IntegrityAuditor) {
+	s.storageGC = gc
+	s.integrityAuditor = auditor
+}
+
+// AttachDiagnostics wires the Milestone 8 diagnostics Collector into GetDiagnostics.
+func (s *GRPCServer) AttachDiagnostics(collector *diag.Collector) {
+	s.diagCollector = collector
 }
 
 // SetHTTPStreamBaseURL configures the local HTTP streaming base URL (e.g. http://127.0.0.1:17420)
@@ -1451,5 +1473,80 @@ func (s *GRPCServer) RecoverFromSocialShares(ctx context.Context, req *pbv1.Reco
 		DeviceId:          devID,
 		DeviceCertificate: cert,
 		SharesUsed:        used,
+	}, nil
+}
+
+// Milestone 8: Production NAT Traversal, Bandwidth Governance, Storage Hygiene & Diagnostics RPC handlers
+
+func (s *GRPCServer) GetBandwidthPolicy(_ context.Context, _ *pbv1.GetBandwidthPolicyRequest) (*pbv1.GetBandwidthPolicyResponse, error) {
+	if s.bandwidthGov == nil {
+		return nil, status.Error(codes.FailedPrecondition, "bandwidth governor is not initialized")
+	}
+	return &pbv1.GetBandwidthPolicyResponse{
+		Policy: s.bandwidthGov.Policy(),
+	}, nil
+}
+
+func (s *GRPCServer) SetBandwidthPolicy(ctx context.Context, req *pbv1.SetBandwidthPolicyRequest) (*pbv1.SetBandwidthPolicyResponse, error) {
+	if s.bandwidthGov == nil {
+		return nil, status.Error(codes.FailedPrecondition, "bandwidth governor is not initialized")
+	}
+	policy, err := s.bandwidthGov.SetPolicy(req.GetPolicy())
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "set bandwidth policy: %v", err)
+	}
+	if s.repo != nil {
+		if perr := s.repo.UpsertBandwidthPolicy(ctx, policy); perr != nil {
+			return nil, status.Errorf(codes.Internal, "persist bandwidth policy: %v", perr)
+		}
+	}
+	return &pbv1.SetBandwidthPolicyResponse{
+		Policy: policy,
+	}, nil
+}
+
+func (s *GRPCServer) GetDiagnostics(ctx context.Context, _ *pbv1.GetDiagnosticsRequest) (*pbv1.GetDiagnosticsResponse, error) {
+	if s.diagCollector == nil {
+		return nil, status.Error(codes.FailedPrecondition, "diagnostics collector is not initialized")
+	}
+	snap, err := s.diagCollector.Snapshot(ctx)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get diagnostics: %v", err)
+	}
+	return snap.ToProto(), nil
+}
+
+func (s *GRPCServer) RunStorageGC(ctx context.Context, req *pbv1.RunStorageGCRequest) (*pbv1.RunStorageGCResponse, error) {
+	if s.storageGC == nil {
+		return nil, status.Error(codes.FailedPrecondition, "storage gc is not initialized")
+	}
+	res, err := s.storageGC.RunOnce(ctx, req.GetDryRun())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "run storage gc: %v", err)
+	}
+	return &pbv1.RunStorageGCResponse{
+		CompletedAt:      res.CompletedAt,
+		ReclaimedBytes:   res.ReclaimedBytes,
+		ReclaimedFiles:   res.ReclaimedFiles,
+		StreamCacheBytes: res.StreamCacheBytes,
+		GroupPoolBytes:   res.GroupPoolBytes,
+	}, nil
+}
+
+func (s *GRPCServer) RunIntegrityAudit(ctx context.Context, req *pbv1.RunIntegrityAuditRequest) (*pbv1.RunIntegrityAuditResponse, error) {
+	if s.integrityAuditor == nil {
+		return nil, status.Error(codes.FailedPrecondition, "integrity auditor is not initialized")
+	}
+	res, err := s.integrityAuditor.RunOnce(ctx, req.GetGroupId(), !req.GetSkipRepair())
+	if err != nil && res == nil {
+		return nil, status.Errorf(codes.Internal, "run integrity audit: %v", err)
+	}
+	return &pbv1.RunIntegrityAuditResponse{
+		CompletedAt:        res.CompletedAt,
+		FilesChecked:       res.FilesChecked,
+		ChunksChecked:      res.ChunksChecked,
+		CorruptedChunks:    res.CorruptedChunks,
+		RepairedChunks:     res.RepairedChunks,
+		UnrepairableChunks: res.UnrepairableChunks,
 	}, nil
 }

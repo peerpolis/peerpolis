@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/libp2p/go-libp2p"
 	dht "github.com/libp2p/go-libp2p-kad-dht"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
+	"github.com/libp2p/go-libp2p/core/connmgr"
 	libp2pcrypto "github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/host"
+	libp2pmetrics "github.com/libp2p/go-libp2p/core/metrics"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/protocol"
@@ -24,6 +27,7 @@ import (
 	"github.com/libp2p/go-libp2p/p2p/transport/tcp"
 	ma "github.com/multiformats/go-multiaddr"
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
+	ppnet "github.com/peerpolis/peerpolis/internal/network"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 )
 
@@ -38,16 +42,20 @@ const (
 
 // HostConfig configures the Control Plane go-libp2p host.
 type HostConfig struct {
-	ListenAddrs    []string
-	EnableMDNS     bool
-	EnableDHT      bool
-	DHTMode        dht.ModeOpt
-	EnableNAT      bool
-	BootstrapPeers []string
-	Logger         *slog.Logger
+	ListenAddrs       []string
+	EnableMDNS        bool
+	EnableDHT         bool
+	DHTMode           dht.ModeOpt
+	EnableNAT         bool
+	RelayAddrs        []string
+	ForceReachability ppnet.ReachabilityMode
+	BootstrapPeers    []string
+	BandwidthGovernor *ppnet.BandwidthGovernor
+	ConnectionGater   connmgr.ConnectionGater
+	Logger            *slog.Logger
 }
 
-// Host encapsulates the single go-libp2p host, Kademlia DHT, mDNS, and GossipSub instance per daemon.
+// Host encapsulates the single go-libp2p host, Kademlia DHT, mDNS, NAT/Relay manager, and GossipSub instance per daemon.
 type Host struct {
 	identity    *ppcrypto.Identity
 	raw         host.Host
@@ -55,10 +63,15 @@ type Host struct {
 	routingDisc *routing.RoutingDiscovery
 	pubsub      *pubsub.PubSub
 	mdnsSvc     mdns.Service
+	natMgr      *ppnet.NATRelayManager
+	bwCounter   *libp2pmetrics.BandwidthCounter
 	logger      *slog.Logger
 
 	ctx    context.Context
 	cancel context.CancelFunc
+
+	dhtLookupCount      atomic.Uint64
+	dhtLookupTotalNanos atomic.Uint64
 
 	mu              sync.RWMutex
 	onPeerConnected func(peer.ID)
@@ -90,20 +103,39 @@ func NewHost(ctx context.Context, id *ppcrypto.Identity, cfg HostConfig) (*Host,
 		}
 	}
 
+	bwCounter := libp2pmetrics.NewBandwidthCounter()
+
 	opts := []libp2p.Option{
 		libp2p.Identity(privKey),
 		libp2p.ListenAddrStrings(listenAddrs...),
-		libp2p.Transport(libp2pquic.NewTransport),
-		libp2p.Transport(tcp.NewTCPTransport),
 		libp2p.Security(noise.ID, noise.New),
 		libp2p.Muxer(yamux.ID, yamux.DefaultTransport),
+		libp2p.BandwidthReporter(bwCounter),
 	}
-	if cfg.EnableNAT {
+	if cfg.BandwidthGovernor != nil {
 		opts = append(opts,
-			libp2p.EnableNATService(),
-			libp2p.EnableHolePunching(),
-			libp2p.EnableRelay(),
+			libp2p.Transport(cfg.BandwidthGovernor.WrapQUICTransport),
+			libp2p.Transport(cfg.BandwidthGovernor.WrapTCPTransport),
 		)
+	} else {
+		opts = append(opts,
+			libp2p.Transport(libp2pquic.NewTransport),
+			libp2p.Transport(tcp.NewTCPTransport),
+		)
+	}
+	if cfg.ConnectionGater != nil {
+		opts = append(opts, libp2p.ConnectionGater(cfg.ConnectionGater))
+	}
+
+	natCfg := ppnet.NATConfig{
+		EnableNAT:         cfg.EnableNAT,
+		RelayAddrs:        cfg.RelayAddrs,
+		ForceReachability: cfg.ForceReachability,
+		Logger:            logger,
+	}
+	natOpts, hpTracker, staticRelays := ppnet.BuildLibp2pNATOptions(natCfg)
+	if len(natOpts) > 0 {
+		opts = append(opts, natOpts...)
 	}
 
 	rawHost, err := libp2p.New(opts...)
@@ -111,22 +143,36 @@ func NewHost(ctx context.Context, id *ppcrypto.Identity, cfg HostConfig) (*Host,
 		return nil, fmt.Errorf("new host: create libp2p host: %w", err)
 	}
 
+	var natMgr *ppnet.NATRelayManager
+	if cfg.EnableNAT || len(staticRelays) > 0 || cfg.ForceReachability != ppnet.ReachabilityAuto {
+		natMgr, err = ppnet.NewNATRelayManager(rawHost, hpTracker, staticRelays, natCfg)
+		if err != nil {
+			_ = rawHost.Close()
+			return nil, fmt.Errorf("new host: init nat relay manager: %w", err)
+		}
+	}
+
 	hostCtx, cancel := context.WithCancel(context.Background())
 
 	ps, err := pubsub.NewGossipSub(hostCtx, rawHost, pubsub.WithFloodPublish(true))
 	if err != nil {
 		cancel()
+		if natMgr != nil {
+			_ = natMgr.Close()
+		}
 		_ = rawHost.Close()
 		return nil, fmt.Errorf("new host: init gossipsub: %w", err)
 	}
 
 	h := &Host{
-		identity: id,
-		raw:      rawHost,
-		pubsub:   ps,
-		logger:   logger,
-		ctx:      hostCtx,
-		cancel:   cancel,
+		identity:  id,
+		raw:       rawHost,
+		pubsub:    ps,
+		natMgr:    natMgr,
+		bwCounter: bwCounter,
+		logger:    logger,
+		ctx:       hostCtx,
+		cancel:    cancel,
 	}
 
 	rawHost.Network().Notify(&network.NotifyBundle{
@@ -268,7 +314,10 @@ func (h *Host) AdvertiseRendezvous(ctx context.Context, rendezvousHex string) er
 	if h.routingDisc == nil {
 		return nil
 	}
-	if _, err := h.routingDisc.Advertise(ctx, rendezvousHex); err != nil {
+	started := time.Now()
+	_, err := h.routingDisc.Advertise(ctx, rendezvousHex)
+	h.recordDHTLookup(time.Since(started))
+	if err != nil {
 		return fmt.Errorf("dht advertise %s: %w", rendezvousHex, err)
 	}
 	return nil
@@ -279,8 +328,10 @@ func (h *Host) FindRendezvousPeers(ctx context.Context, rendezvousHex string) ([
 	if h.routingDisc == nil {
 		return nil, nil
 	}
+	started := time.Now()
 	ch, err := h.routingDisc.FindPeers(ctx, rendezvousHex)
 	if err != nil {
+		h.recordDHTLookup(time.Since(started))
 		return nil, fmt.Errorf("dht find peers %s: %w", rendezvousHex, err)
 	}
 	var out []peer.AddrInfo
@@ -290,10 +341,64 @@ func (h *Host) FindRendezvousPeers(ctx context.Context, rendezvousHex string) ([
 		}
 		out = append(out, pi)
 	}
+	h.recordDHTLookup(time.Since(started))
 	return out, nil
 }
 
-// Close shuts down mDNS, DHT, and the libp2p host cleanly.
+func (h *Host) recordDHTLookup(d time.Duration) {
+	if d < 0 {
+		d = 0
+	}
+	h.dhtLookupCount.Add(1)
+	h.dhtLookupTotalNanos.Add(uint64(d.Nanoseconds()))
+}
+
+// DHTRoutingTableSize returns the number of peers currently in the Kademlia DHT routing table.
+func (h *Host) DHTRoutingTableSize() int {
+	if h == nil || h.kadDHT == nil {
+		return 0
+	}
+	return h.kadDHT.RoutingTable().Size()
+}
+
+// DHTAvgLookupMS returns the rolling mean Kademlia DHT lookup latency in milliseconds.
+func (h *Host) DHTAvgLookupMS() float64 {
+	if h == nil {
+		return 0
+	}
+	count := h.dhtLookupCount.Load()
+	if count == 0 {
+		return 0
+	}
+	totalNanos := h.dhtLookupTotalNanos.Load()
+	return float64(totalNanos) / float64(count) / float64(time.Millisecond)
+}
+
+// NATTelemetry returns live NAT reachability, active relay circuit multiaddrs, and DCUtR upgrade counts.
+func (h *Host) NATTelemetry() ppnet.NATTelemetry {
+	if h == nil || h.natMgr == nil {
+		return ppnet.NATTelemetry{Reachability: pbv1.NATReachability_NAT_REACHABILITY_UNKNOWN}
+	}
+	return h.natMgr.Snapshot()
+}
+
+// NATRelayManager returns the underlying NATRelayManager, if enabled.
+func (h *Host) NATRelayManager() *ppnet.NATRelayManager {
+	if h == nil {
+		return nil
+	}
+	return h.natMgr
+}
+
+// BandwidthStats returns cumulative and rolling libp2p transport byte counters.
+func (h *Host) BandwidthStats() libp2pmetrics.Stats {
+	if h == nil || h.bwCounter == nil {
+		return libp2pmetrics.Stats{}
+	}
+	return h.bwCounter.GetBandwidthTotals()
+}
+
+// Close shuts down mDNS, NAT/Relay tracking, DHT, and the libp2p host cleanly.
 func (h *Host) Close() error {
 	h.mu.Lock()
 	if h.closed {
@@ -310,6 +415,11 @@ func (h *Host) Close() error {
 	if h.mdnsSvc != nil {
 		if err := h.mdnsSvc.Close(); err != nil {
 			errs = append(errs, fmt.Errorf("close mdns: %w", err))
+		}
+	}
+	if h.natMgr != nil {
+		if err := h.natMgr.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close nat relay manager: %w", err))
 		}
 	}
 	if h.kadDHT != nil {

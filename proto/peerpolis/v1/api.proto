@@ -70,6 +70,13 @@ service DaemonService {
   rpc RecoverFromMnemonic(RecoverFromMnemonicRequest) returns (RecoverFromMnemonicResponse);
   rpc CreateSocialRecoveryShares(CreateSocialRecoverySharesRequest) returns (CreateSocialRecoverySharesResponse);
   rpc RecoverFromSocialShares(RecoverFromSocialSharesRequest) returns (RecoverFromSocialSharesResponse);
+
+  // Milestone 8: Production NAT Traversal, Bandwidth Governance, Storage Hygiene & Diagnostics
+  rpc GetBandwidthPolicy(GetBandwidthPolicyRequest) returns (GetBandwidthPolicyResponse);
+  rpc SetBandwidthPolicy(SetBandwidthPolicyRequest) returns (SetBandwidthPolicyResponse);
+  rpc GetDiagnostics(GetDiagnosticsRequest) returns (GetDiagnosticsResponse);
+  rpc RunStorageGC(RunStorageGCRequest) returns (RunStorageGCResponse);
+  rpc RunIntegrityAudit(RunIntegrityAuditRequest) returns (RunIntegrityAuditResponse);
 }
 
 message PingRequest {}
@@ -717,4 +724,111 @@ message RecoverFromSocialSharesResponse {
   string device_id = 2;
   DeviceCertificate device_certificate = 3;
   uint32 shares_used = 4;
+}
+
+// Milestone 8: Production NAT Traversal, Bandwidth Governance, Storage Hygiene & Diagnostics
+
+message BandwidthWindow {
+  repeated uint32 days_of_week = 1; // 0=Sunday .. 6=Saturday; empty = every day
+  uint32 start_minute = 2;          // 0..1439 inclusive
+  uint32 end_minute = 3;            // 0..1439 exclusive (start > end wraps overnight, e.g. 23:00-06:00)
+  bool use_utc = 4;                 // false = local wall-clock time; true = UTC
+  uint64 upload_bps = 5;            // 0 = unlimited; non-zero must be >= 16384 (16 KiB/s reciprocity floor)
+  uint64 download_bps = 6;          // 0 = unlimited
+  string label = 7;                 // Optional human label (e.g. "work-hours", "overnight")
+}
+
+message BandwidthPolicy {
+  uint64 upload_bps = 1;                  // Global fallback upload cap (0 = unlimited; non-zero >= 16384)
+  uint64 download_bps = 2;                // Global fallback download cap (0 = unlimited)
+  repeated BandwidthWindow schedules = 3; // Ordered schedule windows overriding global caps
+  uint64 effective_upload_bps = 4;        // Read-only computed active upload cap
+  uint64 effective_download_bps = 5;      // Read-only computed active download cap
+  string active_window_label = 6;         // Read-only active window label or "global"
+  int64 updated_at = 7;                   // Unix timestamp (seconds)
+}
+
+message GetBandwidthPolicyRequest {}
+
+message GetBandwidthPolicyResponse {
+  BandwidthPolicy policy = 1;
+}
+
+message SetBandwidthPolicyRequest {
+  BandwidthPolicy policy = 1;
+}
+
+message SetBandwidthPolicyResponse {
+  BandwidthPolicy policy = 1;
+}
+
+enum NATReachability {
+  NAT_REACHABILITY_UNKNOWN = 0;
+  NAT_REACHABILITY_PUBLIC = 1;
+  NAT_REACHABILITY_PRIVATE = 2;
+  NAT_REACHABILITY_RELAYED = 3;
+}
+
+message SwarmBottleneckSummary {
+  string group_id = 1;
+  string info_hash_v2_hex = 2;
+  SwarmVisibility swarm_visibility = 3;
+  string client_plane = 4; // "private" or "public"
+  uint32 active_peers = 5;
+  uint32 connected_seeders = 6;
+  uint64 upload_rate_bps = 7;
+  uint64 download_rate_bps = 8;
+  uint64 bytes_uploaded = 9;
+  uint64 bytes_downloaded = 10;
+  uint64 total_bytes = 11;
+  uint64 completed_bytes = 12;
+  string bottleneck = 13; // "healthy", "no_seeders", "no_peers", "upload_throttled", "download_throttled", "stalled"
+}
+
+message GetDiagnosticsRequest {}
+
+message GetDiagnosticsResponse {
+  NATReachability nat_reachability = 1;
+  repeated string active_relay_addrs = 2;
+  uint64 dcutr_upgrades_total = 3;
+  uint32 dht_routing_table_size = 4;
+  double dht_avg_lookup_ms = 5;
+  double ultrapeer_hit_rate = 6;
+  uint64 stream_cache_bytes = 7;
+  uint64 group_pool_bytes = 8;
+  int64 last_gc_at = 9;
+  uint64 last_gc_reclaimed_bytes = 10;
+  int64 last_audit_at = 11;
+  uint64 last_audit_corrupted_chunks = 12;
+  uint64 last_audit_repaired_chunks = 13;
+  repeated SwarmBottleneckSummary active_swarms = 14;
+  BandwidthPolicy bandwidth_policy = 15;
+  bool headless_seedbox = 16;
+  string metrics_addr = 17;
+}
+
+message RunStorageGCRequest {
+  bool dry_run = 1;
+}
+
+message RunStorageGCResponse {
+  int64 completed_at = 1;
+  uint64 reclaimed_bytes = 2;
+  uint32 reclaimed_files = 3;
+  uint64 stream_cache_bytes = 4;
+  uint64 group_pool_bytes = 5;
+}
+
+message RunIntegrityAuditRequest {
+  string group_id = 1;   // Optional group filter; empty audits all groups
+  bool skip_repair = 2;  // false (default) = detect and auto-repair corrupted chunks
+}
+
+message RunIntegrityAuditResponse {
+  int64 completed_at = 1;
+  uint64 files_checked = 2;
+  uint64 chunks_checked = 3;
+  uint64 corrupted_chunks = 4;
+  uint64 repaired_chunks = 5;
+  uint64 unrepairable_chunks = 6;
 }

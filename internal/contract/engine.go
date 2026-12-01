@@ -31,6 +31,12 @@ import (
 const (
 	// DefaultReconcileInterval is the canonical 60-second ContractEngine loop cadence (SPEC.md Section 4.4).
 	DefaultReconcileInterval = 60 * time.Second
+	// DefaultSeedboxReconcileInterval is the faster reconciliation cadence used in HeadlessSeedbox mode.
+	DefaultSeedboxReconcileInterval = 30 * time.Second
+	// DefaultMaxConcurrentPulls bounds concurrent proactive/channel auto-seed pulls on desktop nodes.
+	DefaultMaxConcurrentPulls = 4
+	// DefaultSeedboxMaxConcurrentPulls raises proactive/channel auto-seed concurrency on headless seedboxes.
+	DefaultSeedboxMaxConcurrentPulls = 16
 	// DefaultPEXSeedTTL bounds how long a PrivatePEX seeder announcement is considered fresh.
 	DefaultPEXSeedTTL = 15 * time.Minute
 	// AuditRevocationEventType is the signed GroupEvent type broadcast when a peer exceeds max_missed_audits.
@@ -117,14 +123,16 @@ type ContractStatusSnapshot struct {
 	Standings         []PeerStanding
 }
 
-// EngineConfig configures ContractEngine lifecycle intervals, audit deadlines, and test hooks.
+// EngineConfig configures ContractEngine lifecycle intervals, audit deadlines, seedbox concurrency, and test hooks.
 type EngineConfig struct {
-	GroupPoolDir      string
-	ReconcileInterval time.Duration
-	AuditTimeout      time.Duration
-	PEXSeedTTL        time.Duration
-	Clock             func() time.Time
-	Logger            *slog.Logger
+	GroupPoolDir       string
+	ReconcileInterval  time.Duration
+	AuditTimeout       time.Duration
+	PEXSeedTTL         time.Duration
+	HeadlessSeedbox    bool
+	MaxConcurrentPulls int
+	Clock              func() time.Time
+	Logger             *slog.Logger
 }
 
 type auditRevocationPayload struct {
@@ -151,6 +159,8 @@ type Engine struct {
 	poolDir           string
 	reconcileInterval time.Duration
 	pexSeedTTL        time.Duration
+	headlessSeedbox   bool
+	pullSem           chan struct{}
 	clock             func() time.Time
 	logger            *slog.Logger
 
@@ -192,7 +202,19 @@ func NewEngine(
 	}
 	reconcileInterval := cfg.ReconcileInterval
 	if reconcileInterval <= 0 {
-		reconcileInterval = DefaultReconcileInterval
+		if cfg.HeadlessSeedbox {
+			reconcileInterval = DefaultSeedboxReconcileInterval
+		} else {
+			reconcileInterval = DefaultReconcileInterval
+		}
+	}
+	maxPulls := cfg.MaxConcurrentPulls
+	if maxPulls <= 0 {
+		if cfg.HeadlessSeedbox {
+			maxPulls = DefaultSeedboxMaxConcurrentPulls
+		} else {
+			maxPulls = DefaultMaxConcurrentPulls
+		}
 	}
 	pexTTL := cfg.PEXSeedTTL
 	if pexTTL <= 0 {
@@ -214,6 +236,8 @@ func NewEngine(
 		poolDir:                filepath.Clean(cfg.GroupPoolDir),
 		reconcileInterval:      reconcileInterval,
 		pexSeedTTL:             pexTTL,
+		headlessSeedbox:        cfg.HeadlessSeedbox,
+		pullSem:                make(chan struct{}, maxPulls),
 		clock:                  clock,
 		logger:                 logger,
 		ctx:                    engCtx,
@@ -676,6 +700,21 @@ func (e *Engine) startPoolSeed(
 		}
 	}()
 
+	// Acquire concurrency slot for proactive/channel auto-seed downloads without blocking cancellation.
+	select {
+	case e.pullSem <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-e.ctx.Done():
+		return nil
+	}
+	releaseSemOnErr := true
+	defer func() {
+		if releaseSemOnErr {
+			<-e.pullSem
+		}
+	}()
+
 	// Enforce visibility invariant before touching Data Plane.
 	vis, err := ResolveSwarmVisibility(group.Tier, activeContract, manifest.SwarmVisibility)
 	if err != nil {
@@ -739,9 +778,11 @@ func (e *Engine) startPoolSeed(
 
 	// Wait for completion asynchronously so WaitComplete triggers seeder PrivatePEX announcement.
 	cleanupInFlight = false
+	releaseSemOnErr = false
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
+		defer func() { <-e.pullSem }()
 		defer func() {
 			e.mu.Lock()
 			delete(e.inFlightPulls, key)

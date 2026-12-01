@@ -129,6 +129,34 @@ type Config struct {
 	Bandwidth BandwidthConfig `toml:"bandwidth"`
 	DataPlane DataPlaneConfig `toml:"data_plane"`
 	Search    SearchConfig    `toml:"search"`
+	Network   NetworkConfig   `toml:"network"`
+	Seedbox   SeedboxConfig   `toml:"seedbox"`
+}
+
+// NetworkConfig configures NAT traversal relays, DHT bootstrap peers, and optional loopback metrics.
+type NetworkConfig struct {
+	RelayAddrs     []string `toml:"relay_addrs"`
+	BootstrapPeers []string `toml:"bootstrap_peers"`
+	MetricsAddr    string   `toml:"metrics_addr"`
+}
+
+// SeedboxConfig configures 24/7 headless seedbox defaults and background storage hygiene cadences.
+type SeedboxConfig struct {
+	Headless                 bool   `toml:"headless"`
+	ProactiveSeedConcurrency int    `toml:"proactive_seed_concurrency"`
+	GCIntervalSeconds        uint64 `toml:"gc_interval_seconds"`
+	AuditIntervalSeconds     uint64 `toml:"audit_interval_seconds"`
+}
+
+// BandwidthWindowConfig defines a TOML-serializable scheduled bandwidth window.
+type BandwidthWindowConfig struct {
+	DaysOfWeek  []uint32 `toml:"days_of_week"`
+	StartMinute uint32   `toml:"start_minute"`
+	EndMinute   uint32   `toml:"end_minute"`
+	UseUTC      bool     `toml:"use_utc"`
+	UploadBps   uint64   `toml:"upload_bps"`
+	DownloadBps uint64   `toml:"download_bps"`
+	Label       string   `toml:"label"`
 }
 
 // SearchConfig configures federated Ultrapeer search routing for Public and large groups.
@@ -164,10 +192,11 @@ type StorageConfig struct {
 	PerGroupPoolCaps      map[string]uint64 `toml:"per_group_pool_caps"`
 }
 
-// BandwidthConfig configures optional upload/download rate limits (0 = unlimited).
+// BandwidthConfig configures optional upload/download rate limits (0 = unlimited) and schedule windows.
 type BandwidthConfig struct {
-	MaxUploadBytesPerSec   uint64 `toml:"max_upload_bytes_per_sec"`
-	MaxDownloadBytesPerSec uint64 `toml:"max_download_bytes_per_sec"`
+	MaxUploadBytesPerSec   uint64                  `toml:"max_upload_bytes_per_sec"`
+	MaxDownloadBytesPerSec uint64                  `toml:"max_download_bytes_per_sec"`
+	Schedules              []BandwidthWindowConfig `toml:"schedules"`
 }
 
 // DefaultConfig returns sensible baseline daemon defaults.

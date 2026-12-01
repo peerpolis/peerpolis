@@ -1,0 +1,51 @@
+[Unit]
+Description=PeerPolis Circuit Relay v2, AutoNAT & Kademlia DHT Bootstrap Node
+Documentation=https://github.com/peerpolis/peerpolis
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=peerpolis-relay
+Group=peerpolis-relay
+StateDirectory=peerpolis-relay
+EnvironmentFile=-/etc/peerpolis/relay.env
+ExecStart=/usr/local/bin/peerpolis-relay \
+  --data-dir=/var/lib/peerpolis-relay \
+  --listen-addrs=/ip4/0.0.0.0/udp/4001/quic-v1,/ip4/0.0.0.0/tcp/4001 \
+  --max-reservations=128 \
+  --max-circuits=16 \
+  --circuit-data-bytes=2097152 \
+  --metrics-addr=127.0.0.1:17423
+Restart=always
+RestartSec=5s
+TimeoutStopSec=15s
+KillSignal=SIGTERM
+LimitNOFILE=65536
+
+# Security hardening for internet-facing relay nodes
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6
+ReadWritePaths=/var/lib/peerpolis-relay
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

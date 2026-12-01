@@ -35,6 +35,11 @@ func run(args []string) error {
 		disableNAT        bool
 		isUltrapeer       bool
 		ultrapeerPeersCSV string
+		headless          bool
+		seedbox           bool
+		relayAddrsCSV     string
+		bootstrapPeersCSV string
+		metricsAddr       string
 	)
 	fs.StringVar(&dataDir, "data-dir", "", "Override XDG data directory")
 	fs.StringVar(&grpcAddr, "grpc-addr", "", "Override local gRPC listen address (e.g. unix:///path/to/sock or 127.0.0.1:17421)")
@@ -47,6 +52,11 @@ func run(args []string) error {
 	fs.BoolVar(&disableNAT, "disable-nat", false, "Disable AutoNAT/Relay/HolePunching")
 	fs.BoolVar(&isUltrapeer, "ultrapeer", false, "Act as a federated search Ultrapeer for Public and large groups")
 	fs.StringVar(&ultrapeerPeersCSV, "ultrapeer-peers", "", "Comma-separated Ultrapeer /p2p/<PeerID> multiaddrs")
+	fs.BoolVar(&headless, "headless", false, "Run in headless seedbox profile (24/7 server/NAS/VPS mode)")
+	fs.BoolVar(&seedbox, "seedbox", false, "Alias for --headless (24/7 headless seedbox profile)")
+	fs.StringVar(&relayAddrsCSV, "relay-addrs", "", "Comma-separated static Circuit Relay v2 /p2p/<PeerID> multiaddrs")
+	fs.StringVar(&bootstrapPeersCSV, "bootstrap-peers", "", "Comma-separated Kademlia DHT bootstrap /p2p/<PeerID> multiaddrs")
+	fs.StringVar(&metricsAddr, "metrics-addr", "", "Optional loopback-only Prometheus /metrics listen address (e.g. 127.0.0.1:17422)")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -69,6 +79,10 @@ func run(args []string) error {
 		DisableNAT:              disableNAT,
 		IsUltrapeer:             isUltrapeer,
 		UltrapeerBootstrapAddrs: splitCSV(ultrapeerPeersCSV),
+		HeadlessSeedbox:         headless || seedbox,
+		RelayAddrs:              splitCSV(relayAddrsCSV),
+		BootstrapPeers:          splitCSV(bootstrapPeersCSV),
+		MetricsAddr:             metricsAddr,
 		Logger:                  logger,
 	})
 	if err != nil {

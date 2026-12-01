@@ -1,0 +1,52 @@
+[Unit]
+Description=PeerPolis Headless 24/7 Seedbox Daemon
+Documentation=https://github.com/peerpolis/peerpolis
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=peerpolis
+Group=peerpolis
+StateDirectory=peerpolis
+RuntimeDirectory=peerpolis
+ConfigurationDirectory=peerpolis
+EnvironmentFile=-/etc/peerpolis/seedbox.env
+ExecStart=/usr/local/bin/peerpolisd \
+  --headless \
+  --seedbox \
+  --data-dir=/var/lib/peerpolis \
+  --grpc-addr=unix:///run/peerpolis/peerpolis.sock \
+  --metrics-addr=127.0.0.1:17422
+Restart=always
+RestartSec=5s
+TimeoutStopSec=20s
+KillSignal=SIGTERM
+LimitNOFILE=65536
+
+# Security hardening for headless NAS / Raspberry Pi / VPS deployment
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/peerpolis /run/peerpolis
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

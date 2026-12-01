@@ -23,6 +23,7 @@ import (
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
 	"github.com/peerpolis/peerpolis/internal/indexer"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
+	"golang.org/x/time/rate"
 )
 
 // GroupContext provides the group metadata and active contract needed by SwarmEngine
@@ -103,6 +104,24 @@ type SwarmEngineConfig struct {
 	EnablePublicPEX      bool
 	DisablePublicUTP     bool
 	DisablePublicIPv6    bool
+
+	// Dynamic token-bucket rate limiters managed by BandwidthGovernor (non-nil allows live updates
+	// without recreating SwarmEngine or dropping active swarms).
+	UploadRateLimiter   *rate.Limiter
+	DownloadRateLimiter *rate.Limiter
+}
+
+// SwarmThroughputSnapshot extends SwarmStats with computed instantaneous upload/download rates.
+type SwarmThroughputSnapshot struct {
+	SwarmStats
+	UploadRateBps   uint64
+	DownloadRateBps uint64
+}
+
+type swarmRateSample struct {
+	at         time.Time
+	uploaded   int64
+	downloaded int64
 }
 
 type activeSwarm struct {
@@ -155,6 +174,9 @@ type SwarmEngine struct {
 	externalInspects  map[metainfo.Hash]*externalInspect // key: short infohash
 	externalInfoCache map[metainfo.Hash]cachedExternalInfo
 	closed            bool
+
+	rateMu      sync.Mutex
+	rateSamples map[string]swarmRateSample
 }
 
 // NewSwarmEngine initializes both physically separated anacrolix/torrent clients using
@@ -219,6 +241,12 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 	privCfg.DisableAcceptRateLimiting = true
 	privCfg.Seed = true
 	privCfg.NoUpload = false
+	if cfg.UploadRateLimiter != nil {
+		privCfg.UploadRateLimiter = cfg.UploadRateLimiter
+	}
+	if cfg.DownloadRateLimiter != nil {
+		privCfg.DownloadRateLimiter = cfg.DownloadRateLimiter
+	}
 	privCfg.HeaderObfuscationPolicy = torrent.HeaderObfuscationPolicy{
 		Preferred:        false,
 		RequirePreferred: false,
@@ -252,6 +280,12 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 	pubCfg.DisableAcceptRateLimiting = true
 	pubCfg.Seed = true
 	pubCfg.NoUpload = false // NON-NEGOTIABLE: Public Reciprocity Principle
+	if cfg.UploadRateLimiter != nil {
+		pubCfg.UploadRateLimiter = cfg.UploadRateLimiter
+	}
+	if cfg.DownloadRateLimiter != nil {
+		pubCfg.DownloadRateLimiter = cfg.DownloadRateLimiter
+	}
 	pubCfg.Slogger = slog.New(slog.DiscardHandler)
 
 	publicClient, err := torrent.NewClient(pubCfg)
@@ -280,6 +314,7 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		externalAliases:   make(map[string]string),
 		externalInspects:  make(map[metainfo.Hash]*externalInspect),
 		externalInfoCache: make(map[metainfo.Hash]cachedExternalInfo),
+		rateSamples:       make(map[string]swarmRateSample),
 	}, nil
 }
 
@@ -304,6 +339,284 @@ func (e *SwarmEngine) ListActiveSwarms() []SwarmStats {
 		out = append(out, as.stats())
 	}
 	return out
+}
+
+// SwarmTelemetrySnapshots returns live swarm telemetry enriched with instantaneous upload/download
+// byte rates (B/s) computed since the previous sample.
+func (e *SwarmEngine) SwarmTelemetrySnapshots() []SwarmThroughputSnapshot {
+	swarms := e.ListActiveSwarms()
+	now := e.clock()
+
+	e.rateMu.Lock()
+	defer e.rateMu.Unlock()
+
+	liveKeys := make(map[string]struct{}, len(swarms))
+	out := make([]SwarmThroughputSnapshot, 0, len(swarms))
+	for _, st := range swarms {
+		key := st.GroupID + "|" + st.InfoHashV2Hex
+		liveKeys[key] = struct{}{}
+
+		var upRate, downRate uint64
+		if prev, ok := e.rateSamples[key]; ok {
+			elapsed := now.Sub(prev.at).Seconds()
+			if elapsed > 0.05 {
+				if deltaUp := st.BytesUploaded - prev.uploaded; deltaUp > 0 {
+					upRate = uint64(float64(deltaUp) / elapsed)
+				}
+				if deltaDown := st.BytesDownloaded - prev.downloaded; deltaDown > 0 {
+					downRate = uint64(float64(deltaDown) / elapsed)
+				}
+			}
+		}
+		e.rateSamples[key] = swarmRateSample{
+			at:         now,
+			uploaded:   st.BytesUploaded,
+			downloaded: st.BytesDownloaded,
+		}
+		out = append(out, SwarmThroughputSnapshot{
+			SwarmStats:      st,
+			UploadRateBps:   upRate,
+			DownloadRateBps: downRate,
+		})
+	}
+	for k := range e.rateSamples {
+		if _, ok := liveKeys[k]; !ok {
+			delete(e.rateSamples, k)
+		}
+	}
+	return out
+}
+
+// ActiveStorageSnapshot returns currently active stream_cache dirs, pool dirs, and DedupStore
+// pieces_root hexes so StorageGC skips every in-use path without racing SwarmEngine.
+func (e *SwarmEngine) ActiveStorageSnapshot() (activeStreamDirs, activePoolDirs, activeDedupRoots []string) {
+	e.mu.RLock()
+	for _, as := range e.swarms {
+		if as.streamCacheDir != "" {
+			activeStreamDirs = append(activeStreamDirs, as.streamCacheDir)
+		}
+		if as.poolDestDir != "" {
+			activePoolDirs = append(activePoolDirs, as.poolDestDir)
+		}
+	}
+	for _, es := range e.externalSwarms {
+		if es.streamCacheDir != "" {
+			activeStreamDirs = append(activeStreamDirs, es.streamCacheDir)
+		}
+	}
+	e.mu.RUnlock()
+
+	if e.dedupStore != nil {
+		activeDedupRoots = e.dedupStore.ActiveRootHexes()
+	}
+	return activeStreamDirs, activePoolDirs, activeDedupRoots
+}
+
+// RepairPoolSwarm marks corrupted pieces dirty (preserving intact pieces on disk), restarts the
+// pool swarm cleanly to clear any stale mutually-complete peer connection state, re-verifies all
+// pieces against BEP 52 Merkle hashes, injects healthy group peers, and waits for re-fetch completion.
+// Never mutates user-owned ShareMount swarms.
+func (e *SwarmEngine) RepairPoolSwarm(
+	ctx context.Context,
+	groupID string,
+	manifest *pbv1.ContentManifest,
+	piecesRoot []byte,
+	poolDestDir string,
+	peers []PeerEndpoint,
+) error {
+	if groupID == "" || manifest == nil || len(manifest.InfoHashV2) != sha256.Size {
+		return errors.New("repair pool swarm: group_id and valid manifest are required")
+	}
+
+	key := swarmKey(groupID, manifest.InfoHashV2)
+	e.mu.RLock()
+	existing, hasExisting := e.swarms[key]
+	isMount := hasExisting && existing.isMount
+	existingPoolDir := ""
+	if hasExisting {
+		existingPoolDir = existing.poolDestDir
+	}
+	e.mu.RUnlock()
+	if isMount {
+		return errors.New("repair pool swarm: refusing to modify read-only ShareMount swarm")
+	}
+	if poolDestDir == "" {
+		poolDestDir = existingPoolDir
+	}
+	if poolDestDir == "" {
+		return errors.New("repair pool swarm: pool dest dir is required")
+	}
+
+	// Drop the existing swarm handle WITHOUT deleting disk data so intact pieces remain reusable
+	// while clearing any DropMutuallyCompletePeers state and stale in-memory completion caches.
+	if hasExisting {
+		if err := e.DropSwarm(ctx, groupID, manifest.InfoHashV2, false); err != nil {
+			return fmt.Errorf("repair pool swarm: drop stale swarm: %w", err)
+		}
+	}
+
+	// Clear DedupStore completedBlocks bitset for the corrupted pieces_root so anacrolix/torrent
+	// re-hashes from disk and re-fetches only corrupted blocks/pieces from healthy group peers.
+	if e.dedupStore != nil && len(piecesRoot) == sha256.Size {
+		e.dedupStore.InvalidatePiecesRoot(piecesRoot)
+	}
+
+	handle, err := e.EnsurePoolSwarm(ctx, groupID, manifest, poolDestDir)
+	if err != nil {
+		return fmt.Errorf("repair pool swarm: rejoin pool swarm: %w", err)
+	}
+
+	e.mu.RLock()
+	as := e.swarms[key]
+	pubFn := e.publishPEX
+	e.mu.RUnlock()
+	if as == nil || as.torrent == nil {
+		return errors.New("repair pool swarm: rejoined swarm missing active torrent")
+	}
+
+	// Inject healthy peers immediately so metadata (if not cached) and BEP 52 piece layers can be fetched.
+	for _, ep := range peers {
+		_ = e.AddGroupPeer(ctx, groupID, manifest.InfoHashV2, ep)
+	}
+	if pubFn != nil {
+		_ = pubFn(ctx, groupID, manifest.InfoHashV2, e.directAddrsForVisibility(as.visibility), false)
+	}
+
+	select {
+	case <-as.torrent.GotInfo():
+	case <-as.torrent.Closed():
+		return errors.New("repair pool swarm: torrent closed before metadata arrived")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+
+	// Request all pieces and re-inject peers so BEP 52 piece-layer hashes arrive from healthy seeders
+	// before calling VerifyDataContext (cached v2 metainfo saved from magnet fetches omits piece layers).
+	as.torrent.DownloadAll()
+	go watchV2PieceLayerHashes(as.torrent)
+	for _, ep := range peers {
+		_ = e.AddGroupPeer(ctx, groupID, manifest.InfoHashV2, ep)
+	}
+	if pubFn != nil {
+		_ = pubFn(ctx, groupID, manifest.InfoHashV2, e.directAddrsForVisibility(as.visibility), false)
+	}
+
+	if err := waitForPieceLayerHashes(ctx, as.torrent); err != nil {
+		return fmt.Errorf("repair pool swarm: wait piece layer hashes: %w", err)
+	}
+
+	// Force piece re-verification directly from disk so corrupted pieces are marked incomplete
+	// while intact pieces remain cached without re-downloading.
+	if err := as.torrent.VerifyDataContext(ctx); err != nil {
+		return fmt.Errorf("repair pool swarm: verify data: %w", err)
+	}
+
+	// Pulse priority of any incomplete pieces and re-inject healthy peers to wake request pipelines.
+	as.torrent.DownloadAll()
+	for i := 0; i < as.torrent.NumPieces(); i++ {
+		ps := as.torrent.PieceState(i)
+		if !ps.Complete {
+			p := as.torrent.Piece(i)
+			p.SetPriority(torrent.PiecePriorityNone)
+			p.SetPriority(torrent.PiecePriorityNormal)
+		}
+	}
+	for _, ep := range peers {
+		_ = e.AddGroupPeer(ctx, groupID, manifest.InfoHashV2, ep)
+	}
+	if pubFn != nil {
+		_ = pubFn(ctx, groupID, manifest.InfoHashV2, e.directAddrsForVisibility(as.visibility), false)
+	}
+
+	return handle.WaitComplete(ctx)
+}
+
+func waitForPieceLayerHashes(ctx context.Context, t *torrent.Torrent) error {
+	if t == nil {
+		return errors.New("nil torrent")
+	}
+	allKnown := func() bool {
+		n := t.NumPieces()
+		for i := 0; i < n; i++ {
+			if t.PieceState(i).MissingPieceLayerHash {
+				return false
+			}
+		}
+		return true
+	}
+	if allKnown() {
+		return nil
+	}
+	ticker := time.NewTicker(15 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-t.Closed():
+			return errors.New("torrent closed while awaiting BEP 52 piece layers")
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			if allKnown() {
+				return nil
+			}
+		}
+	}
+}
+
+// HandleCorruptedStreamCache repairs an active stream_cache swarm in-place or evicts an idle
+// corrupted cache entry so subsequent OpenStream calls fetch verified bytes cleanly.
+func (e *SwarmEngine) HandleCorruptedStreamCache(
+	ctx context.Context,
+	groupID string,
+	infoHashV2 []byte,
+	localPath string,
+) (bool, error) {
+	if groupID == "" || len(infoHashV2) != sha256.Size {
+		return false, errors.New("handle corrupted stream cache: invalid arguments")
+	}
+	key := swarmKey(groupID, infoHashV2)
+
+	e.mu.RLock()
+	as, ok := e.swarms[key]
+	readers := 0
+	isCache := false
+	cacheDir := ""
+	if ok {
+		readers = as.streamReaders
+		isCache = as.isStreamCache
+		cacheDir = as.streamCacheDir
+	}
+	e.mu.RUnlock()
+
+	if ok && isCache && readers > 0 && as.torrent != nil {
+		if err := waitForPieceLayerHashes(ctx, as.torrent); err != nil {
+			return false, err
+		}
+		if err := as.torrent.VerifyDataContext(ctx); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+
+	if ok && isCache {
+		if err := e.DropSwarm(ctx, groupID, infoHashV2, false); err != nil {
+			return false, err
+		}
+		if cacheDir != "" {
+			if err := os.RemoveAll(cacheDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return false, err
+			}
+		}
+		return true, nil
+	}
+
+	if localPath != "" {
+		if err := os.Remove(localPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 // DedupStore returns the privateClient cross-swarm deduplication store, if configured.

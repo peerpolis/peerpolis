@@ -150,6 +150,18 @@ func run(args []string, out io.Writer) error {
 	case "pool":
 		return runPoolCommand(ctx, client, rest[1:], asJSON, out)
 
+	case "diag":
+		return runDiagCommand(ctx, client, rest[1:], asJSON, out)
+
+	case "gc":
+		return runGCCommand(ctx, client, rest[1:], asJSON, out)
+
+	case "audit":
+		return runAuditCommand(ctx, client, rest[1:], asJSON, out)
+
+	case "bandwidth":
+		return runBandwidthCommand(ctx, client, rest[1:], asJSON, out)
+
 	default:
 		printUsage(out)
 		return fmt.Errorf("unknown command %q", rest[0])
@@ -1682,12 +1694,261 @@ func runIdentityCommand(ctx context.Context, client pbv1.DaemonServiceClient, ar
 	}
 }
 
+func runDiagCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	fs := flag.NewFlagSet("diag", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	resp, err := client.GetDiagnostics(ctx, &pbv1.GetDiagnosticsRequest{})
+	if err != nil {
+		return fmt.Errorf("diag: %w", err)
+	}
+	if asJSON {
+		return writeJSON(out, resp)
+	}
+	if _, err := fmt.Fprintf(out, "nat_reachability=%s active_relays=%d dcutr_upgrades=%d headless_seedbox=%t metrics_addr=%s\n",
+		resp.GetNatReachability().String(), len(resp.GetActiveRelayAddrs()), resp.GetDcutrUpgradesTotal(),
+		resp.GetHeadlessSeedbox(), resp.GetMetricsAddr()); err != nil {
+		return err
+	}
+	for _, ra := range resp.GetActiveRelayAddrs() {
+		if _, err := fmt.Fprintf(out, "relay_addr=%s\n", ra); err != nil {
+			return err
+		}
+	}
+	if _, err := fmt.Fprintf(out, "dht_routing_table_size=%d dht_avg_lookup_ms=%.2f ultrapeer_hit_rate=%.4f\n",
+		resp.GetDhtRoutingTableSize(), resp.GetDhtAvgLookupMs(), resp.GetUltrapeerHitRate()); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(out, "storage stream_cache_bytes=%d group_pool_bytes=%d last_gc_at=%d last_gc_reclaimed_bytes=%d\n",
+		resp.GetStreamCacheBytes(), resp.GetGroupPoolBytes(), resp.GetLastGcAt(), resp.GetLastGcReclaimedBytes()); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(out, "audit last_audit_at=%d corrupted_chunks=%d repaired_chunks=%d\n",
+		resp.GetLastAuditAt(), resp.GetLastAuditCorruptedChunks(), resp.GetLastAuditRepairedChunks()); err != nil {
+		return err
+	}
+	if pol := resp.GetBandwidthPolicy(); pol != nil {
+		if _, err := fmt.Fprintf(out, "bandwidth window=%s effective_upload_bps=%d effective_download_bps=%d global_upload_bps=%d global_download_bps=%d schedules=%d\n",
+			pol.GetActiveWindowLabel(), pol.GetEffectiveUploadBps(), pol.GetEffectiveDownloadBps(),
+			pol.GetUploadBps(), pol.GetDownloadBps(), len(pol.GetSchedules())); err != nil {
+			return err
+		}
+	}
+	for _, sw := range resp.GetActiveSwarms() {
+		if _, err := fmt.Fprintf(out, "swarm\t%s\tgroup=%s\tplane=%s\tvis=%s\tpeers=%d\tseeders=%d\tup_bps=%d\tdown_bps=%d\tcompleted=%d/%d\tbottleneck=%s\n",
+			sw.GetInfoHashV2Hex(), sw.GetGroupId(), sw.GetClientPlane(), sw.GetSwarmVisibility().String(),
+			sw.GetActivePeers(), sw.GetConnectedSeeders(), sw.GetUploadRateBps(), sw.GetDownloadRateBps(),
+			sw.GetCompletedBytes(), sw.GetTotalBytes(), sw.GetBottleneck()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func runGCCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	if len(args) == 0 || args[0] != "run" {
+		return errors.New("usage: peerpolis-cli gc run [--dry-run]")
+	}
+	fs := flag.NewFlagSet("gc run", flag.ContinueOnError)
+	var dryRun bool
+	fs.BoolVar(&dryRun, "dry-run", false, "Report reclaimable orphans without deleting files")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	resp, err := client.RunStorageGC(ctx, &pbv1.RunStorageGCRequest{DryRun: dryRun})
+	if err != nil {
+		return fmt.Errorf("gc run: %w", err)
+	}
+	if asJSON {
+		return writeJSON(out, resp)
+	}
+	_, err = fmt.Fprintf(out, "gc completed_at=%d dry_run=%t reclaimed_bytes=%d reclaimed_files=%d stream_cache_bytes=%d group_pool_bytes=%d\n",
+		resp.GetCompletedAt(), dryRun, resp.GetReclaimedBytes(), resp.GetReclaimedFiles(),
+		resp.GetStreamCacheBytes(), resp.GetGroupPoolBytes())
+	return err
+}
+
+func runAuditCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	if len(args) == 0 || args[0] != "run" {
+		return errors.New("usage: peerpolis-cli audit run [--group <group_id>] [--no-repair]")
+	}
+	fs := flag.NewFlagSet("audit run", flag.ContinueOnError)
+	var (
+		groupID  string
+		noRepair bool
+	)
+	fs.StringVar(&groupID, "group", "", "Optional group ID filter")
+	fs.BoolVar(&noRepair, "no-repair", false, "Detect corrupted chunks without triggering self-heal repair")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	resp, err := client.RunIntegrityAudit(ctx, &pbv1.RunIntegrityAuditRequest{
+		GroupId:    groupID,
+		SkipRepair: noRepair,
+	})
+	if err != nil {
+		return fmt.Errorf("audit run: %w", err)
+	}
+	if asJSON {
+		return writeJSON(out, resp)
+	}
+	_, err = fmt.Fprintf(out, "audit completed_at=%d files_checked=%d chunks_checked=%d corrupted_chunks=%d repaired_chunks=%d unrepairable_chunks=%d\n",
+		resp.GetCompletedAt(), resp.GetFilesChecked(), resp.GetChunksChecked(),
+		resp.GetCorruptedChunks(), resp.GetRepairedChunks(), resp.GetUnrepairableChunks())
+	return err
+}
+
+type cliBandwidthWindowJSON struct {
+	DaysOfWeek  []uint32 `json:"days_of_week"`
+	StartMinute uint32   `json:"start_minute"`
+	EndMinute   uint32   `json:"end_minute"`
+	UseUTC      bool     `json:"use_utc"`
+	UploadBps   uint64   `json:"upload_bps"`
+	DownloadBps uint64   `json:"download_bps"`
+	Label       string   `json:"label"`
+}
+
+func parseScheduleJSON(raw string) ([]*pbv1.BandwidthWindow, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	var items []cliBandwidthWindowJSON
+	if strings.HasPrefix(trimmed, "[") {
+		if err := json.Unmarshal([]byte(trimmed), &items); err != nil {
+			return nil, fmt.Errorf("parse --schedule JSON array: %w", err)
+		}
+	} else {
+		var single cliBandwidthWindowJSON
+		if err := json.Unmarshal([]byte(trimmed), &single); err != nil {
+			return nil, fmt.Errorf("parse --schedule JSON object: %w", err)
+		}
+		items = []cliBandwidthWindowJSON{single}
+	}
+	out := make([]*pbv1.BandwidthWindow, 0, len(items))
+	for _, w := range items {
+		out = append(out, &pbv1.BandwidthWindow{
+			DaysOfWeek:  w.DaysOfWeek,
+			StartMinute: w.StartMinute,
+			EndMinute:   w.EndMinute,
+			UseUtc:      w.UseUTC,
+			UploadBps:   w.UploadBps,
+			DownloadBps: w.DownloadBps,
+			Label:       w.Label,
+		})
+	}
+	return out, nil
+}
+
+func runBandwidthCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("usage: peerpolis-cli bandwidth <get|set> [flags]")
+	}
+	switch args[0] {
+	case "get":
+		resp, err := client.GetBandwidthPolicy(ctx, &pbv1.GetBandwidthPolicyRequest{})
+		if err != nil {
+			return fmt.Errorf("bandwidth get: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp.GetPolicy())
+		}
+		return printBandwidthPolicy(out, resp.GetPolicy())
+
+	case "set":
+		fs := flag.NewFlagSet("bandwidth set", flag.ContinueOnError)
+		var (
+			uploadBps    uint64
+			downloadBps  uint64
+			scheduleJSON string
+		)
+		fs.Uint64Var(&uploadBps, "upload-bps", 0, "Global upload cap in bytes/sec (0 = unlimited; non-zero >= 16384)")
+		fs.Uint64Var(&downloadBps, "download-bps", 0, "Global download cap in bytes/sec (0 = unlimited)")
+		fs.StringVar(&scheduleJSON, "schedule", "", "JSON object or array of BandwidthWindow schedules")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+
+		// Preserve unspecified fields from current policy so callers can update upload, download, or schedule independently.
+		setFlags := make(map[string]bool)
+		fs.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
+
+		curPolicy := &pbv1.BandwidthPolicy{}
+		if curResp, err := client.GetBandwidthPolicy(ctx, &pbv1.GetBandwidthPolicyRequest{}); err == nil && curResp.GetPolicy() != nil {
+			curPolicy = curResp.GetPolicy()
+		}
+
+		next := &pbv1.BandwidthPolicy{
+			UploadBps:   curPolicy.GetUploadBps(),
+			DownloadBps: curPolicy.GetDownloadBps(),
+			Schedules:   curPolicy.GetSchedules(),
+		}
+		if setFlags["upload-bps"] {
+			next.UploadBps = uploadBps
+		}
+		if setFlags["download-bps"] {
+			next.DownloadBps = downloadBps
+		}
+		if setFlags["schedule"] {
+			windows, err := parseScheduleJSON(scheduleJSON)
+			if err != nil {
+				return err
+			}
+			next.Schedules = windows
+		}
+
+		resp, err := client.SetBandwidthPolicy(ctx, &pbv1.SetBandwidthPolicyRequest{Policy: next})
+		if err != nil {
+			return fmt.Errorf("bandwidth set: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp.GetPolicy())
+		}
+		return printBandwidthPolicy(out, resp.GetPolicy())
+
+	default:
+		return fmt.Errorf("unknown bandwidth subcommand %q (expected get or set)", args[0])
+	}
+}
+
+func printBandwidthPolicy(out io.Writer, pol *pbv1.BandwidthPolicy) error {
+	if pol == nil {
+		_, err := fmt.Fprintln(out, "global_upload_bps=0 global_download_bps=0 effective_upload_bps=0 effective_download_bps=0 window=global schedules=0")
+		return err
+	}
+	if _, err := fmt.Fprintf(out, "global_upload_bps=%d global_download_bps=%d effective_upload_bps=%d effective_download_bps=%d window=%s schedules=%d\n",
+		pol.GetUploadBps(), pol.GetDownloadBps(), pol.GetEffectiveUploadBps(), pol.GetEffectiveDownloadBps(),
+		pol.GetActiveWindowLabel(), len(pol.GetSchedules())); err != nil {
+		return err
+	}
+	for i, w := range pol.GetSchedules() {
+		tz := "local"
+		if w.GetUseUtc() {
+			tz = "utc"
+		}
+		if _, err := fmt.Fprintf(out, "schedule[%d]\tlabel=%s\tdays=%v\twindow=%02d:%02d-%02d:%02d(%s)\tupload_bps=%d\tdownload_bps=%d\n",
+			i, w.GetLabel(), w.GetDaysOfWeek(),
+			w.GetStartMinute()/60, w.GetStartMinute()%60,
+			w.GetEndMinute()/60, w.GetEndMinute()%60,
+			tz, w.GetUploadBps(), w.GetDownloadBps()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func printUsage(out io.Writer) {
 	_, _ = fmt.Fprintln(out, `Usage: peerpolis-cli [--addr ADDR] [--json] <command> [args]
 
 Commands:
   ping
   status
+  diag
+  gc run [--dry-run]
+  audit run [--group <group_id>] [--no-repair]
+  bandwidth get
+  bandwidth set [--upload-bps N] [--download-bps N] [--schedule JSON]
   identity [export-mnemonic | recover --mnemonic "<24 words>" | social-split --threshold M --peers <uids> | social-recover --shares <files> | --peers <addrs> --owner <uid>]
   device pair [--ttl 5m] [--name <label>] [--qr] [--wait]
   device join <pairing_uri> [--name <label>] [--wait]
