@@ -824,6 +824,42 @@ Development is structured into seven incremental milestones. Each milestone prod
 ### Milestone 6B (External Repo `peerpolis-music`): Qt6/QML Reference Client
 * Developed in the sibling repository `peerpolis-music`, consuming `proto/peerpolis/v1/api.proto` and the local HTTP Range streaming proxy without coupling GUI toolchains into the core Go repository.
 
+### Milestone 7 (Core Repo): Multi-Device Identity, Pairing (QR/SAS) & Key Recovery
+* **Goal:** Allow a single user to securely link multiple devices to the same `UserID`, revoke lost devices, and recover their root identity without manually copying encrypted key files.
+* **Packages:** `internal/identity/` (`pairing.go`, `recovery.go`, `revocation.go`), `proto/peerpolis/v1/api.proto`, `internal/api/`, `cmd/peerpolis-cli/`.
+* **Deliverables:**
+  * **Device Pairing Protocol (QR + SAS):** Short-lived ephemeral pairing channel over libp2p exchanging an encrypted `DeviceKey` bundle authorized by a 6-digit / word-list Short Authentication String (SAS) confirmation and QR payload export (`CreatePairingSession`, `JoinPairingSession`, `ConfirmPairingSAS`).
+  * **Device Revocation:** Signed `DeviceRevocationEvent` broadcast across all joined groups and Tier 0 (`GROUP_TIER_SELF`), invalidating compromised device keys and triggering automatic group key rotation.
+  * **BIP-39 Mnemonic & Social Recovery:** Pure-Go (`CGO_ENABLED=0`) deterministic BIP-39 24-word mnemonic backup/restore for the `Ed25519` root identity, plus optional M-of-N **Shamir's Secret Sharing** splitting the encrypted recovery secret across trusted Tier 1 (Dyadic) peers.
+  * **CLI Support:** `peerpolis-cli device pair|confirm|list|revoke` and `peerpolis-cli identity export-mnemonic|recover|social-split|social-recover`.
+  * **Verification:** Hermetic multi-node tests verifying Device A → Device B QR/SAS pairing (including MITM SAS mismatch rejection), device revocation blocking further writes, BIP-39 round-trip key derivation, and 2-of-3 Shamir social recovery under `CGO_ENABLED=0` and `-race`.
+
+### Milestone 8 (Core Repo): Production NAT Traversal, Headless Seedbox, Storage Hygiene & Diagnostics
+* **Goal:** Harden `peerpolisd` for 24/7 operation behind real consumer NAT/CGNAT, headless servers/NAS devices, and long-running storage pools.
+* **Packages:** `internal/network/` (`relay.go`, `bandwidth.go`), `internal/storage/` (`gc.go`, `audit.go`), `internal/diag/`, `cmd/peerpolis-relay/`, `packaging/systemd/`.
+* **Deliverables:**
+  * **NAT Traversal & Dedicated Relay Binary:** Full `go-libp2p` **Circuit Relay v2**, AutoNAT v2, and **DCUtR** hole punching, plus a lightweight `cmd/peerpolis-relay` binary/mode acting as a bootstrap and reservation-capped relay node for private groups traversing symmetric NAT/CGNAT.
+  * **Bandwidth Governance & Schedules:** Configurable global and time-windowed upload/download rate limits (e.g., relaxed caps overnight, throttled during work hours) applied across libp2p and `SwarmEngine` (never permitting zero-upload leech-only mode on public/hybrid swarms), exposed via `SetBandwidthPolicy` / `GetBandwidthPolicy` RPCs.
+  * **Headless Seedbox Mode & `systemd`:** `--headless` / `--seedbox` configuration profile optimized for 24/7 Raspberry Pi, NAS, or VPS nodes proactively seeding Tier 0 and subscribed groups/channels, shipped with `peerpolisd.service` (`systemd --user` and system unit templates).
+  * **Storage GC, Integrity Audit & Observability:** Background garbage collector reclaiming orphan blocks in `stream_cache/` and `group_pool/`, periodic Merkle/piece integrity audit repairing corrupted chunks from group peers, optional loopback Prometheus `/metrics` endpoint, and `GetDiagnostics` RPC + `peerpolis-cli diag` (DHT latency, Ultrapeer hit rate, NAT reachability, swarm bottlenecks).
+  * **Verification:** Hermetic 3-node Relay + DCUtR test (Peer A and Peer B reachable only via `peerpolis-relay`), bandwidth scheduler limit test, orphan-block GC + disk corruption self-heal test, and `/metrics` + `diag` verification under `CGO_ENABLED=0` and `-race`.
+
+### Milestone 9 (Core Repo): Ephemeral Group Sessions, Stremio Addon Bridge & Terminal Monitor
+* **Goal:** Extend the protocol with real-time synchronized group sessions and validate multi-application ecosystem reuse beyond `peerpolis-music`.
+* **Packages:** `internal/session/` (`party.go`), `internal/api/stremio_bridge.go`, `cmd/peerpolis-tui/`, `proto/peerpolis/v1/api.proto`.
+* **Deliverables:**
+  * **Ephemeral Group Sessions (Listening Parties):** Signed, ephemeral GossipSub topic (`/peerpolis/session/<group_id>`) with CRDT/LWW room state (`host_peer_id`, active track/manifest, play/pause state, reference timestamp + playback position for drift correction, collaborative queue, and participant presence), exposed via `JoinGroupSession`, `SendSessionCommand`, and `WatchGroupSession` gRPC streaming RPCs.
+  * **Local Stremio Addon HTTP Bridge:** Opt-in loopback HTTP route (`http://127.0.0.1:<port>/stremio/manifest.json` and `/stremio/stream/{type}/{id}.json`) exposing joined private groups' FTS5 video/audio catalogs directly as a Stremio-compatible addon resolving to `peerpolisd`'s local HTTP Range proxy (zero external exposure, authenticated by local token).
+  * **Headless Terminal Monitor (`cmd/peerpolis-tui`):** Pure-Go interactive TUI (Bubble Tea) connecting over gRPC (local Unix socket or SSH-forwarded loopback) to inspect live swarms, contracts, collective pool quotas, bandwidth graphs, and `diag` telemetry on headless seedboxes.
+  * **Verification:** 3-node Listening Party state convergence & host-handoff test, Stremio addon HTTP `manifest.json` + stream resolution test returning valid Range URLs, and headless TUI model/view unit tests under `CGO_ENABLED=0` and `-race`.
+
+### Milestone 10 (Core Repo): Chaos Network Testbed, CI/CD & Multi-Platform Distribution
+* **Goal:** Automate multi-platform releases and continuously validate protocol resilience under hostile network conditions.
+* **Packages:** `testbed/` (Docker Compose + `tc netem` chaos harness), `.github/workflows/`, `packaging/arch/` (`PKGBUILD`).
+* **Deliverables:**
+  * **Automated Network Chaos Testbed:** Containerized multi-node harness simulating packet loss, high latency, symmetric NAT, abrupt peer disconnects, and relay failover while asserting group catalog convergence, proactive pool healing, and streaming continuity.
+  * **CI/CD & Reproducible Releases:** GitHub Actions pipelines running `CGO_ENABLED=0`, `-race`, `go vet`, and publishing signed cross-compiled archives (`linux/amd64`, `linux/arm64`, `windows/amd64`, `darwin/arm64`) for `peerpolisd`, `peerpolis-cli`, `peerpolis-relay`, and `peerpolis-tui`, plus an AUR `PKGBUILD` template.
+  * **Verification:** Passing CI workflow matrices and reproducible local execution of the chaos testbed suite with deterministic pass/fail exit codes.
 ---
 
 ## 9. Immediate Engineering Conventions for Contributors
