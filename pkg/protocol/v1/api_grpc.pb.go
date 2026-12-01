@@ -19,40 +19,42 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	DaemonService_Ping_FullMethodName                   = "/peerpolis.v1.DaemonService/Ping"
-	DaemonService_GetIdentity_FullMethodName            = "/peerpolis.v1.DaemonService/GetIdentity"
-	DaemonService_CreateGroup_FullMethodName            = "/peerpolis.v1.DaemonService/CreateGroup"
-	DaemonService_CreateInvite_FullMethodName           = "/peerpolis.v1.DaemonService/CreateInvite"
-	DaemonService_JoinGroup_FullMethodName              = "/peerpolis.v1.DaemonService/JoinGroup"
-	DaemonService_ListGroups_FullMethodName             = "/peerpolis.v1.DaemonService/ListGroups"
-	DaemonService_ListGroupEvents_FullMethodName        = "/peerpolis.v1.DaemonService/ListGroupEvents"
-	DaemonService_PublishGroupEvent_FullMethodName      = "/peerpolis.v1.DaemonService/PublishGroupEvent"
-	DaemonService_AddShare_FullMethodName               = "/peerpolis.v1.DaemonService/AddShare"
-	DaemonService_ListShares_FullMethodName             = "/peerpolis.v1.DaemonService/ListShares"
-	DaemonService_DownloadContent_FullMethodName        = "/peerpolis.v1.DaemonService/DownloadContent"
-	DaemonService_GetSwarmStatus_FullMethodName         = "/peerpolis.v1.DaemonService/GetSwarmStatus"
-	DaemonService_Search_FullMethodName                 = "/peerpolis.v1.DaemonService/Search"
-	DaemonService_CreateChannel_FullMethodName          = "/peerpolis.v1.DaemonService/CreateChannel"
-	DaemonService_ListChannels_FullMethodName           = "/peerpolis.v1.DaemonService/ListChannels"
-	DaemonService_PublishChannelRelease_FullMethodName  = "/peerpolis.v1.DaemonService/PublishChannelRelease"
-	DaemonService_ListChannelReleases_FullMethodName    = "/peerpolis.v1.DaemonService/ListChannelReleases"
-	DaemonService_SetChannelSubscription_FullMethodName = "/peerpolis.v1.DaemonService/SetChannelSubscription"
-	DaemonService_SetGroupPoolCap_FullMethodName        = "/peerpolis.v1.DaemonService/SetGroupPoolCap"
-	DaemonService_GetContractStatus_FullMethodName      = "/peerpolis.v1.DaemonService/GetContractStatus"
-	DaemonService_ListPoolLeases_FullMethodName         = "/peerpolis.v1.DaemonService/ListPoolLeases"
-	DaemonService_TriggerPoolAudit_FullMethodName       = "/peerpolis.v1.DaemonService/TriggerPoolAudit"
-	DaemonService_GetNodeStatus_FullMethodName          = "/peerpolis.v1.DaemonService/GetNodeStatus"
-	DaemonService_GetGroup_FullMethodName               = "/peerpolis.v1.DaemonService/GetGroup"
-	DaemonService_ListGroupMembers_FullMethodName       = "/peerpolis.v1.DaemonService/ListGroupMembers"
-	DaemonService_RotateGroupKey_FullMethodName         = "/peerpolis.v1.DaemonService/RotateGroupKey"
-	DaemonService_UpdateGroupPoolCap_FullMethodName     = "/peerpolis.v1.DaemonService/UpdateGroupPoolCap"
-	DaemonService_AddShareMount_FullMethodName          = "/peerpolis.v1.DaemonService/AddShareMount"
-	DaemonService_ListShareMounts_FullMethodName        = "/peerpolis.v1.DaemonService/ListShareMounts"
-	DaemonService_RemoveShareMount_FullMethodName       = "/peerpolis.v1.DaemonService/RemoveShareMount"
-	DaemonService_ListStorageLeases_FullMethodName      = "/peerpolis.v1.DaemonService/ListStorageLeases"
-	DaemonService_GetSwarmHealth_FullMethodName         = "/peerpolis.v1.DaemonService/GetSwarmHealth"
-	DaemonService_GetPeerAccounting_FullMethodName      = "/peerpolis.v1.DaemonService/GetPeerAccounting"
-	DaemonService_WatchEvents_FullMethodName            = "/peerpolis.v1.DaemonService/WatchEvents"
+	DaemonService_Ping_FullMethodName                     = "/peerpolis.v1.DaemonService/Ping"
+	DaemonService_GetIdentity_FullMethodName              = "/peerpolis.v1.DaemonService/GetIdentity"
+	DaemonService_CreateGroup_FullMethodName              = "/peerpolis.v1.DaemonService/CreateGroup"
+	DaemonService_CreateInvite_FullMethodName             = "/peerpolis.v1.DaemonService/CreateInvite"
+	DaemonService_JoinGroup_FullMethodName                = "/peerpolis.v1.DaemonService/JoinGroup"
+	DaemonService_ListGroups_FullMethodName               = "/peerpolis.v1.DaemonService/ListGroups"
+	DaemonService_ListGroupEvents_FullMethodName          = "/peerpolis.v1.DaemonService/ListGroupEvents"
+	DaemonService_PublishGroupEvent_FullMethodName        = "/peerpolis.v1.DaemonService/PublishGroupEvent"
+	DaemonService_AddShare_FullMethodName                 = "/peerpolis.v1.DaemonService/AddShare"
+	DaemonService_ListShares_FullMethodName               = "/peerpolis.v1.DaemonService/ListShares"
+	DaemonService_DownloadContent_FullMethodName          = "/peerpolis.v1.DaemonService/DownloadContent"
+	DaemonService_GetSwarmStatus_FullMethodName           = "/peerpolis.v1.DaemonService/GetSwarmStatus"
+	DaemonService_Search_FullMethodName                   = "/peerpolis.v1.DaemonService/Search"
+	DaemonService_CreateChannel_FullMethodName            = "/peerpolis.v1.DaemonService/CreateChannel"
+	DaemonService_ListChannels_FullMethodName             = "/peerpolis.v1.DaemonService/ListChannels"
+	DaemonService_PublishChannelRelease_FullMethodName    = "/peerpolis.v1.DaemonService/PublishChannelRelease"
+	DaemonService_ListChannelReleases_FullMethodName      = "/peerpolis.v1.DaemonService/ListChannelReleases"
+	DaemonService_SetChannelSubscription_FullMethodName   = "/peerpolis.v1.DaemonService/SetChannelSubscription"
+	DaemonService_SetGroupPoolCap_FullMethodName          = "/peerpolis.v1.DaemonService/SetGroupPoolCap"
+	DaemonService_GetContractStatus_FullMethodName        = "/peerpolis.v1.DaemonService/GetContractStatus"
+	DaemonService_ListPoolLeases_FullMethodName           = "/peerpolis.v1.DaemonService/ListPoolLeases"
+	DaemonService_TriggerPoolAudit_FullMethodName         = "/peerpolis.v1.DaemonService/TriggerPoolAudit"
+	DaemonService_GetNodeStatus_FullMethodName            = "/peerpolis.v1.DaemonService/GetNodeStatus"
+	DaemonService_GetGroup_FullMethodName                 = "/peerpolis.v1.DaemonService/GetGroup"
+	DaemonService_ListGroupMembers_FullMethodName         = "/peerpolis.v1.DaemonService/ListGroupMembers"
+	DaemonService_RotateGroupKey_FullMethodName           = "/peerpolis.v1.DaemonService/RotateGroupKey"
+	DaemonService_UpdateGroupPoolCap_FullMethodName       = "/peerpolis.v1.DaemonService/UpdateGroupPoolCap"
+	DaemonService_AddShareMount_FullMethodName            = "/peerpolis.v1.DaemonService/AddShareMount"
+	DaemonService_ListShareMounts_FullMethodName          = "/peerpolis.v1.DaemonService/ListShareMounts"
+	DaemonService_RemoveShareMount_FullMethodName         = "/peerpolis.v1.DaemonService/RemoveShareMount"
+	DaemonService_ListStorageLeases_FullMethodName        = "/peerpolis.v1.DaemonService/ListStorageLeases"
+	DaemonService_GetSwarmHealth_FullMethodName           = "/peerpolis.v1.DaemonService/GetSwarmHealth"
+	DaemonService_GetPeerAccounting_FullMethodName        = "/peerpolis.v1.DaemonService/GetPeerAccounting"
+	DaemonService_WatchEvents_FullMethodName              = "/peerpolis.v1.DaemonService/WatchEvents"
+	DaemonService_InspectExternalTorrent_FullMethodName   = "/peerpolis.v1.DaemonService/InspectExternalTorrent"
+	DaemonService_OpenExternalPublicStream_FullMethodName = "/peerpolis.v1.DaemonService/OpenExternalPublicStream"
 )
 
 // DaemonServiceClient is the client API for DaemonService service.
@@ -102,6 +104,9 @@ type DaemonServiceClient interface {
 	GetSwarmHealth(ctx context.Context, in *GetSwarmStatusRequest, opts ...grpc.CallOption) (*GetSwarmStatusResponse, error)
 	GetPeerAccounting(ctx context.Context, in *GetPeerAccountingRequest, opts ...grpc.CallOption) (*GetPeerAccountingResponse, error)
 	WatchEvents(ctx context.Context, in *WatchEventsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchEvent], error)
+	// External Public Swarms (Tier 4 resolvers — strictly publicClient, NoUpload=false)
+	InspectExternalTorrent(ctx context.Context, in *InspectExternalTorrentRequest, opts ...grpc.CallOption) (*InspectExternalTorrentResponse, error)
+	OpenExternalPublicStream(ctx context.Context, in *OpenExternalPublicStreamRequest, opts ...grpc.CallOption) (*OpenExternalPublicStreamResponse, error)
 }
 
 type daemonServiceClient struct {
@@ -461,6 +466,26 @@ func (c *daemonServiceClient) WatchEvents(ctx context.Context, in *WatchEventsRe
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type DaemonService_WatchEventsClient = grpc.ServerStreamingClient[WatchEvent]
 
+func (c *daemonServiceClient) InspectExternalTorrent(ctx context.Context, in *InspectExternalTorrentRequest, opts ...grpc.CallOption) (*InspectExternalTorrentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(InspectExternalTorrentResponse)
+	err := c.cc.Invoke(ctx, DaemonService_InspectExternalTorrent_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) OpenExternalPublicStream(ctx context.Context, in *OpenExternalPublicStreamRequest, opts ...grpc.CallOption) (*OpenExternalPublicStreamResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OpenExternalPublicStreamResponse)
+	err := c.cc.Invoke(ctx, DaemonService_OpenExternalPublicStream_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DaemonServiceServer is the server API for DaemonService service.
 // All implementations must embed UnimplementedDaemonServiceServer
 // for forward compatibility.
@@ -508,6 +533,9 @@ type DaemonServiceServer interface {
 	GetSwarmHealth(context.Context, *GetSwarmStatusRequest) (*GetSwarmStatusResponse, error)
 	GetPeerAccounting(context.Context, *GetPeerAccountingRequest) (*GetPeerAccountingResponse, error)
 	WatchEvents(*WatchEventsRequest, grpc.ServerStreamingServer[WatchEvent]) error
+	// External Public Swarms (Tier 4 resolvers — strictly publicClient, NoUpload=false)
+	InspectExternalTorrent(context.Context, *InspectExternalTorrentRequest) (*InspectExternalTorrentResponse, error)
+	OpenExternalPublicStream(context.Context, *OpenExternalPublicStreamRequest) (*OpenExternalPublicStreamResponse, error)
 	mustEmbedUnimplementedDaemonServiceServer()
 }
 
@@ -619,6 +647,12 @@ func (UnimplementedDaemonServiceServer) GetPeerAccounting(context.Context, *GetP
 }
 func (UnimplementedDaemonServiceServer) WatchEvents(*WatchEventsRequest, grpc.ServerStreamingServer[WatchEvent]) error {
 	return status.Error(codes.Unimplemented, "method WatchEvents not implemented")
+}
+func (UnimplementedDaemonServiceServer) InspectExternalTorrent(context.Context, *InspectExternalTorrentRequest) (*InspectExternalTorrentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method InspectExternalTorrent not implemented")
+}
+func (UnimplementedDaemonServiceServer) OpenExternalPublicStream(context.Context, *OpenExternalPublicStreamRequest) (*OpenExternalPublicStreamResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenExternalPublicStream not implemented")
 }
 func (UnimplementedDaemonServiceServer) mustEmbedUnimplementedDaemonServiceServer() {}
 func (UnimplementedDaemonServiceServer) testEmbeddedByValue()                       {}
@@ -1246,6 +1280,42 @@ func _DaemonService_WatchEvents_Handler(srv interface{}, stream grpc.ServerStrea
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type DaemonService_WatchEventsServer = grpc.ServerStreamingServer[WatchEvent]
 
+func _DaemonService_InspectExternalTorrent_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(InspectExternalTorrentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).InspectExternalTorrent(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_InspectExternalTorrent_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).InspectExternalTorrent(ctx, req.(*InspectExternalTorrentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_OpenExternalPublicStream_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OpenExternalPublicStreamRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).OpenExternalPublicStream(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_OpenExternalPublicStream_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).OpenExternalPublicStream(ctx, req.(*OpenExternalPublicStreamRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DaemonService_ServiceDesc is the grpc.ServiceDesc for DaemonService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1384,6 +1454,14 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetPeerAccounting",
 			Handler:    _DaemonService_GetPeerAccounting_Handler,
+		},
+		{
+			MethodName: "InspectExternalTorrent",
+			Handler:    _DaemonService_InspectExternalTorrent_Handler,
+		},
+		{
+			MethodName: "OpenExternalPublicStream",
+			Handler:    _DaemonService_OpenExternalPublicStream_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

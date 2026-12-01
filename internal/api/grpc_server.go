@@ -504,6 +504,88 @@ func (s *GRPCServer) GetSwarmStatus(ctx context.Context, req *pbv1.GetSwarmStatu
 	}, nil
 }
 
+// InspectExternalTorrent resolves BEP 9 metainfo exclusively through SwarmEngine's publicClient
+// without downloading payload pieces or touching privateClient / private group catalogs.
+func (s *GRPCServer) InspectExternalTorrent(ctx context.Context, req *pbv1.InspectExternalTorrentRequest) (*pbv1.InspectExternalTorrentResponse, error) {
+	if s.swarm == nil {
+		return nil, status.Error(codes.FailedPrecondition, "data plane is not initialized")
+	}
+
+	res, err := s.swarm.InspectExternalTorrent(ctx, data.ExternalTorrentRequest{
+		MagnetURI: req.GetMagnetUri(),
+		InfoHash:  req.GetInfoHash(),
+		Trackers:  req.GetTrackers(),
+		Timeout:   time.Duration(req.GetTimeoutMs()) * time.Millisecond,
+	})
+	if err != nil {
+		return nil, mapExternalSwarmGRPCError("inspect external torrent", err)
+	}
+
+	files := make([]*pbv1.ExternalTorrentFile, 0, len(res.Files))
+	for _, f := range res.Files {
+		files = append(files, &pbv1.ExternalTorrentFile{
+			FileIndex: int32(f.FileIndex),
+			Path:      f.Path,
+			SizeBytes: f.SizeBytes,
+		})
+	}
+	return &pbv1.InspectExternalTorrentResponse{
+		InfoHash:    res.InfoHash,
+		TorrentName: res.TorrentName,
+		Files:       files,
+	}, nil
+}
+
+// OpenExternalPublicStream joins an external torrent exclusively on SwarmEngine's publicClient
+// (NoUpload: false permanently enforced), configures Head/Tail + sequential read-ahead into
+// storage/stream_cache/, and returns a loopback HTTP Range streaming URL.
+func (s *GRPCServer) OpenExternalPublicStream(ctx context.Context, req *pbv1.OpenExternalPublicStreamRequest) (*pbv1.OpenExternalPublicStreamResponse, error) {
+	if s.swarm == nil {
+		return nil, status.Error(codes.FailedPrecondition, "data plane is not initialized")
+	}
+	if s.httpStreamBaseURL == "" {
+		return nil, status.Error(codes.FailedPrecondition, "http streaming server is not configured")
+	}
+
+	res, err := s.swarm.OpenExternalPublicStream(ctx, data.ExternalTorrentRequest{
+		MagnetURI: req.GetMagnetUri(),
+		InfoHash:  req.GetInfoHash(),
+		Trackers:  req.GetTrackers(),
+	}, int(req.GetFileIndex()))
+	if err != nil {
+		return nil, mapExternalSwarmGRPCError("open external public stream", err)
+	}
+
+	return &pbv1.OpenExternalPublicStreamResponse{
+		InfoHash:  res.InfoHash,
+		FileIndex: int32(res.FileIndex),
+		FilePath:  res.FilePath,
+		SizeBytes: res.SizeBytes,
+		MimeType:  res.MimeType,
+		StreamUrl: BuildExternalStreamURL(s.httpStreamBaseURL, res.InfoHash, res.FileIndex),
+		SwarmStats: &pbv1.SwarmStats{
+			Seeders:  res.Stats.Seeders,
+			Leechers: res.Stats.Leechers,
+			Peers:    res.Stats.Peers,
+		},
+	}, nil
+}
+
+func mapExternalSwarmGRPCError(op string, err error) error {
+	switch {
+	case errors.Is(err, data.ErrInvalidExternalTorrent), errors.Is(err, data.ErrInvalidFileIndex):
+		return status.Errorf(codes.InvalidArgument, "%s: %v", op, err)
+	case errors.Is(err, data.ErrExternalInspectTimeout), errors.Is(err, context.DeadlineExceeded):
+		return status.Errorf(codes.DeadlineExceeded, "%s: %v", op, err)
+	case errors.Is(err, context.Canceled):
+		return status.Errorf(codes.Canceled, "%s: %v", op, err)
+	case errors.Is(err, data.ErrExternalStreamNotFound):
+		return status.Errorf(codes.NotFound, "%s: %v", op, err)
+	default:
+		return status.Errorf(codes.Internal, "%s: %v", op, err)
+	}
+}
+
 func (s *GRPCServer) Search(ctx context.Context, req *pbv1.SearchRequest) (*pbv1.SearchResponse, error) {
 	if s.searchIdx == nil {
 		return nil, status.Error(codes.FailedPrecondition, "search index is not initialized")

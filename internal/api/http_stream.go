@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +32,12 @@ type StreamOpener interface {
 	OpenStream(ctx context.Context, groupID string, piecesRoot []byte) (io.ReadSeekCloser, data.FileMeta, error)
 }
 
+// ExternalStreamOpener abstracts SwarmEngine.OpenExternalStreamReader for strictly public
+// external swarms served at /stream/external/{info_hash_hex}/{file_index}.
+type ExternalStreamOpener interface {
+	OpenExternalStreamReader(ctx context.Context, infoHashHex string, fileIndex int) (io.ReadSeekCloser, data.FileMeta, error)
+}
+
 // HTTPStreamConfig configures the local HTTP/1.1 Range media streaming proxy.
 type HTTPStreamConfig struct {
 	ListenAddr         string
@@ -40,10 +47,12 @@ type HTTPStreamConfig struct {
 	Logger             *slog.Logger
 }
 
-// HTTPStreamServer exposes GET/HEAD /stream/{group_id}/{pieces_root_hex} strictly over loopback
-// with RFC 9110 Range seeking backed by SwarmEngine.OpenStream and http.ServeContent.
+// HTTPStreamServer exposes GET/HEAD /stream/{group_id}/{pieces_root_hex} and
+// GET/HEAD /stream/external/{info_hash_hex}/{file_index} strictly over loopback
+// with RFC 9110 Range seeking backed by SwarmEngine and http.ServeContent.
 type HTTPStreamServer struct {
 	opener          StreamOpener
+	externalOpener  ExternalStreamOpener
 	server          *http.Server
 	listener        net.Listener
 	allowedOrigins  map[string]struct{}
@@ -58,6 +67,16 @@ func BuildStreamURL(baseURL, groupID, piecesRootHex string) string {
 		return ""
 	}
 	return fmt.Sprintf("%s/stream/%s/%s", base, url.PathEscape(groupID), piecesRootHex)
+}
+
+// BuildExternalStreamURL builds the canonical local HTTP streaming URL for an external public torrent file.
+func BuildExternalStreamURL(baseURL, infoHashHex string, fileIndex int) string {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	hash := strings.ToLower(strings.TrimSpace(infoHashHex))
+	if base == "" || hash == "" || fileIndex < 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s/stream/external/%s/%d", base, hash, fileIndex)
 }
 
 // ValidateLoopbackAddr verifies that addr resolves strictly to a loopback host (127.0.0.1, ::1, or localhost).
@@ -116,8 +135,10 @@ func NewHTTPStreamServer(opener StreamOpener, cfg HTTPStreamConfig) (*HTTPStream
 		}
 	}
 
+	extOpener, _ := opener.(ExternalStreamOpener)
 	s := &HTTPStreamServer{
 		opener:          opener,
+		externalOpener:  extOpener,
 		listener:        lis,
 		allowedOrigins:  allowed,
 		shutdownTimeout: shutdownTimeout,
@@ -125,6 +146,7 @@ func NewHTTPStreamServer(opener StreamOpener, cfg HTTPStreamConfig) (*HTTPStream
 	}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("/stream/external/", s.handleExternalStream)
 	mux.HandleFunc("/stream/", s.handleStream)
 
 	s.server = &http.Server{
@@ -231,7 +253,84 @@ func (s *HTTPStreamServer) handleStream(w http.ResponseWriter, r *http.Request) 
 	}
 	defer func() { _ = reader.Close() }()
 
-	contentType := strings.TrimSpace(meta.MimeType)
+	fileName := meta.FileName
+	if fileName == "" {
+		fileName = piecesRootHex
+	}
+	serveStreamContent(w, r, reader, fileName, meta.MimeType, meta.ModTime)
+}
+
+func (s *HTTPStreamServer) handleExternalStream(w http.ResponseWriter, r *http.Request) {
+	s.applyCORSHeaders(w, r)
+
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD, OPTIONS")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.externalOpener == nil {
+		http.Error(w, "external public streaming not configured", http.StatusNotImplemented)
+		return
+	}
+
+	// Expected path: /stream/external/{info_hash_hex}/{file_index}
+	trimmed := strings.TrimPrefix(r.URL.Path, "/stream/external/")
+	parts := strings.Split(trimmed, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		http.Error(w, "invalid external stream path: expected /stream/external/{info_hash_hex}/{file_index}", http.StatusBadRequest)
+		return
+	}
+
+	infoHashHex := strings.ToLower(strings.TrimSpace(parts[0]))
+	if (len(infoHashHex) != 40 && len(infoHashHex) != 64) || strings.Contains(infoHashHex, "..") {
+		http.Error(w, "invalid info_hash_hex (expected 40-char v1 or 64-char v2 hex)", http.StatusBadRequest)
+		return
+	}
+	if _, err := hex.DecodeString(infoHashHex); err != nil {
+		http.Error(w, "invalid hex info_hash_hex", http.StatusBadRequest)
+		return
+	}
+
+	fileIndex, err := strconv.Atoi(parts[1])
+	if err != nil || fileIndex < 0 || strconv.Itoa(fileIndex) != parts[1] {
+		http.Error(w, "invalid file_index (expected non-negative integer)", http.StatusBadRequest)
+		return
+	}
+
+	reader, meta, err := s.externalOpener.OpenExternalStreamReader(r.Context(), infoHashHex, fileIndex)
+	if err != nil {
+		switch {
+		case errors.Is(err, context.Canceled):
+			return
+		case errors.Is(err, data.ErrInvalidExternalTorrent), errors.Is(err, data.ErrInvalidFileIndex):
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		case errors.Is(err, data.ErrExternalStreamNotFound):
+			http.Error(w, "external public stream not found", http.StatusNotFound)
+		default:
+			s.logger.Warn("http external stream open failed",
+				"info_hash", infoHashHex,
+				"file_index", fileIndex,
+				"err", err,
+			)
+			http.Error(w, "failed to open external stream", http.StatusBadGateway)
+		}
+		return
+	}
+	defer func() { _ = reader.Close() }()
+
+	fileName := meta.FileName
+	if fileName == "" {
+		fileName = fmt.Sprintf("%s-%d", infoHashHex, fileIndex)
+	}
+	serveStreamContent(w, r, reader, fileName, meta.MimeType, meta.ModTime)
+}
+
+func serveStreamContent(w http.ResponseWriter, r *http.Request, reader io.ReadSeeker, fileName, mimeType string, modTime time.Time) {
+	contentType := strings.TrimSpace(mimeType)
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
@@ -239,12 +338,7 @@ func (s *HTTPStreamServer) handleStream(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-
-	fileName := meta.FileName
-	if fileName == "" {
-		fileName = piecesRootHex
-	}
-	http.ServeContent(w, r, fileName, meta.ModTime, reader)
+	http.ServeContent(w, r, fileName, modTime, reader)
 }
 
 func (s *HTTPStreamServer) applyCORSHeaders(w http.ResponseWriter, r *http.Request) {

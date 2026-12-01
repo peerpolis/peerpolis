@@ -150,6 +150,49 @@ func newDownloadStorage(destDir string) storage.ClientImplCloser {
 	})
 }
 
+// newExternalStreamStorage wraps newDownloadStorage with strict path confinement inside destDir
+// so untrusted external public torrent metainfo cannot escape storage/stream_cache/external/.
+func newExternalStreamStorage(destDir string) storage.ClientImplCloser {
+	cleanDest := filepath.Clean(destDir)
+	return &confinedClientStorage{
+		inner:   newDownloadStorage(cleanDest),
+		baseDir: cleanDest,
+	}
+}
+
+type confinedClientStorage struct {
+	inner   storage.ClientImplCloser
+	baseDir string
+}
+
+func (c *confinedClientStorage) OpenTorrent(ctx context.Context, info *metainfo.Info, infoHash metainfo.Hash) (storage.TorrentImpl, error) {
+	for _, fi := range info.UpvertedFiles() {
+		parts := fi.BestPath()
+		if len(parts) == 0 {
+			parts = []string{info.BestName()}
+		}
+		for _, seg := range parts {
+			if seg == "" || seg == "." || seg == ".." || strings.ContainsAny(seg, `/\`) {
+				return storage.TorrentImpl{}, fmt.Errorf("external stream storage: invalid path component %q", seg)
+			}
+		}
+		relPOSIX := path.Clean(strings.Join(parts, "/"))
+		if relPOSIX == "." || relPOSIX == ".." || strings.HasPrefix(relPOSIX, "../") || strings.HasPrefix(relPOSIX, "/") {
+			return storage.TorrentImpl{}, fmt.Errorf("external stream storage: invalid relative path %q", relPOSIX)
+		}
+		fullPath := filepath.Join(c.baseDir, filepath.FromSlash(relPOSIX))
+		relCheck, err := filepath.Rel(c.baseDir, fullPath)
+		if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) || filepath.IsAbs(relCheck) {
+			return storage.TorrentImpl{}, fmt.Errorf("external stream storage: path %q escapes stream_cache root", relPOSIX)
+		}
+	}
+	return c.inner.OpenTorrent(ctx, info, infoHash)
+}
+
+func (c *confinedClientStorage) Close() error {
+	return c.inner.Close()
+}
+
 // newFallbackClientStorage provides a pure-Go default storage for anacrolix/torrent ClientConfig
 // so NewClient never falls back to CGo SQLite or writes files into the current working directory.
 func newFallbackClientStorage(baseDir string) storage.ClientImplCloser {

@@ -142,14 +142,19 @@ type SwarmEngine struct {
 	clock          func() time.Time
 	logger         *slog.Logger
 
-	privateClient *torrent.Client
-	publicClient  *torrent.Client
+	privateClient  *torrent.Client
+	publicClient   *torrent.Client
+	publicNoUpload bool
 
-	mu           sync.RWMutex
-	publishPEX   PrivatePEXPublisher
-	swarms       map[string]*activeSwarm // key: groupID + "|" + infoHashV2Hex
-	pendingPeers map[string][]PeerEndpoint
-	closed       bool
+	mu                sync.RWMutex
+	publishPEX        PrivatePEXPublisher
+	swarms            map[string]*activeSwarm // key: groupID + "|" + infoHashV2Hex
+	pendingPeers      map[string][]PeerEndpoint
+	externalSwarms    map[string]*externalSwarm          // key: canonical lowercase hex info_hash (v2 64-hex or v1 40-hex)
+	externalAliases   map[string]string                  // lowercase hex alias (v1/v2/short) -> canonical externalSwarms key
+	externalInspects  map[metainfo.Hash]*externalInspect // key: short infohash
+	externalInfoCache map[metainfo.Hash]cachedExternalInfo
+	closed            bool
 }
 
 // NewSwarmEngine initializes both physically separated anacrolix/torrent clients using
@@ -256,20 +261,25 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 	}
 
 	return &SwarmEngine{
-		identity:       cfg.Identity,
-		manifestsDir:   cfg.ManifestsDir,
-		streamCacheDir: streamCacheDir,
-		dedupStore:     cfg.DedupStore,
-		auth:           cfg.Auth,
-		groups:         cfg.Groups,
-		streamCatalog:  cfg.StreamCatalog,
-		clock:          clock,
-		logger:         logger,
-		privateClient:  privateClient,
-		publicClient:   publicClient,
-		publishPEX:     cfg.PublishPEX,
-		swarms:         make(map[string]*activeSwarm),
-		pendingPeers:   make(map[string][]PeerEndpoint),
+		identity:          cfg.Identity,
+		manifestsDir:      cfg.ManifestsDir,
+		streamCacheDir:    streamCacheDir,
+		dedupStore:        cfg.DedupStore,
+		auth:              cfg.Auth,
+		groups:            cfg.Groups,
+		streamCatalog:     cfg.StreamCatalog,
+		clock:             clock,
+		logger:            logger,
+		privateClient:     privateClient,
+		publicClient:      publicClient,
+		publicNoUpload:    pubCfg.NoUpload,
+		publishPEX:        cfg.PublishPEX,
+		swarms:            make(map[string]*activeSwarm),
+		pendingPeers:      make(map[string][]PeerEndpoint),
+		externalSwarms:    make(map[string]*externalSwarm),
+		externalAliases:   make(map[string]string),
+		externalInspects:  make(map[metainfo.Hash]*externalInspect),
+		externalInfoCache: make(map[metainfo.Hash]cachedExternalInfo),
 	}, nil
 }
 
@@ -329,6 +339,12 @@ func (e *SwarmEngine) PrivateTorrentCount() int {
 // PublicTorrentCount returns the number of active torrents on publicClient.
 func (e *SwarmEngine) PublicTorrentCount() int {
 	return len(e.publicClient.Torrents())
+}
+
+// PublicNoUpload reports publicClient's configured NoUpload flag.
+// Per the Public Reciprocity Principle, this is permanently false.
+func (e *SwarmEngine) PublicNoUpload() bool {
+	return e.publicNoUpload
 }
 
 // IndexAndSeed validates swarm visibility against the group's contract, indexes localPath read-only
@@ -917,12 +933,34 @@ func (e *SwarmEngine) Close() error {
 	for _, as := range e.swarms {
 		active = append(active, as)
 	}
+	extActive := make([]*externalSwarm, 0, len(e.externalSwarms))
+	for _, es := range e.externalSwarms {
+		extActive = append(extActive, es)
+	}
+	extInspects := make([]*externalInspect, 0, len(e.externalInspects))
+	for _, ins := range e.externalInspects {
+		extInspects = append(extInspects, ins)
+	}
 	e.swarms = make(map[string]*activeSwarm)
 	e.pendingPeers = make(map[string][]PeerEndpoint)
+	e.externalSwarms = make(map[string]*externalSwarm)
+	e.externalAliases = make(map[string]string)
+	e.externalInspects = make(map[metainfo.Hash]*externalInspect)
+	e.externalInfoCache = make(map[metainfo.Hash]cachedExternalInfo)
 	e.mu.Unlock()
 
 	for _, as := range active {
 		as.torrent.Drop()
+	}
+	for _, es := range extActive {
+		if es.ownsTorrent && es.torrent != nil {
+			es.torrent.Drop()
+		}
+	}
+	for _, ins := range extInspects {
+		if ins.torrent != nil {
+			ins.torrent.Drop()
+		}
 	}
 
 	var errs []error
@@ -931,6 +969,13 @@ func (e *SwarmEngine) Close() error {
 	for _, as := range active {
 		if as.storage != nil {
 			if err := as.storage.Close(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	for _, es := range extActive {
+		if es.ownsTorrent && es.storage != nil {
+			if err := es.storage.Close(); err != nil {
 				errs = append(errs, err)
 			}
 		}

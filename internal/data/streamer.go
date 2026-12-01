@@ -345,8 +345,7 @@ func (e *SwarmEngine) OpenStream(ctx context.Context, groupID string, piecesRoot
 	meta.SizeBytes = tf.Length()
 
 	return &streamReadSeekCloser{
-		engine:      e,
-		swarm:       as,
+		torrent:     as.torrent,
 		file:        tf,
 		reader:      tr,
 		pieceLength: info.PieceLength,
@@ -354,6 +353,9 @@ func (e *SwarmEngine) OpenStream(ctx context.Context, groupID string, piecesRoot
 		initialPlan: plan,
 		fileOffset:  tf.Offset(),
 		fileLength:  tf.Length(),
+		onClose: func(p *StreamPiecePlan) {
+			e.releaseStreamReader(as, p)
+		},
 	}, meta, nil
 }
 
@@ -531,6 +533,7 @@ func (e *SwarmEngine) CleanStreamCache(ctx context.Context, maxAge time.Duration
 		lastAccess time.Time
 		sizeBytes  uint64
 		expired    bool
+		isExternal bool
 	}
 
 	e.mu.RLock()
@@ -556,6 +559,22 @@ func (e *SwarmEngine) CleanStreamCache(ctx context.Context, maxAge time.Duration
 			expired:    expired,
 		})
 	}
+	for k, es := range e.externalSwarms {
+		dirBytes := dirSizeBytes(es.streamCacheDir)
+		totalBytes += dirBytes
+		if es.streamReaders > 0 {
+			continue
+		}
+		expired := maxAge > 0 && now.Sub(es.lastStreamAccess) >= maxAge
+		idle = append(idle, cacheCandidate{
+			key:        k,
+			dir:        es.streamCacheDir,
+			lastAccess: es.lastStreamAccess,
+			sizeBytes:  dirBytes,
+			expired:    expired,
+			isExternal: true,
+		})
+	}
 	e.mu.RUnlock()
 
 	sort.Slice(idle, func(i, j int) bool {
@@ -573,6 +592,42 @@ func (e *SwarmEngine) CleanStreamCache(ctx context.Context, maxAge time.Duration
 		overBudget := maxBytes > 0 && totalBytes > maxBytes
 		if !c.expired && !overBudget {
 			break
+		}
+
+		if c.isExternal {
+			e.mu.Lock()
+			es, ok := e.externalSwarms[c.key]
+			if !ok || es.streamReaders > 0 {
+				e.mu.Unlock()
+				continue
+			}
+			delete(e.externalSwarms, c.key)
+			e.deleteExternalAliasesLocked(c.key)
+			e.mu.Unlock()
+
+			if es.ownsTorrent {
+				if es.torrent != nil {
+					es.torrent.Drop()
+				}
+				if es.storage != nil {
+					if cerr := es.storage.Close(); cerr != nil {
+						errs = append(errs, cerr)
+					}
+				}
+				if c.dir != "" {
+					if rerr := os.RemoveAll(c.dir); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+						errs = append(errs, rerr)
+					}
+				}
+			}
+			reclaimedBytes += c.sizeBytes
+			if totalBytes >= c.sizeBytes {
+				totalBytes -= c.sizeBytes
+			} else {
+				totalBytes = 0
+			}
+			evictedSwarms++
+			continue
 		}
 
 		// Re-verify streamReaders == 0 atomically before dropping.
@@ -613,8 +668,7 @@ func (e *SwarmEngine) CleanStreamCache(ctx context.Context, maxAge time.Duration
 }
 
 type streamReadSeekCloser struct {
-	engine      *SwarmEngine
-	swarm       *activeSwarm
+	torrent     *torrent.Torrent
 	file        *torrent.File
 	reader      torrent.Reader
 	pieceLength int64
@@ -622,6 +676,7 @@ type streamReadSeekCloser struct {
 	initialPlan StreamPiecePlan
 	fileOffset  int64
 	fileLength  int64
+	onClose     func(*StreamPiecePlan)
 
 	closeOnce sync.Once
 }
@@ -637,10 +692,10 @@ func (s *streamReadSeekCloser) Seek(offset int64, whence int) (int64, error) {
 	}
 	// Raise priority on the immediate piece at the new seek target and keep 2 MiB sliding read-ahead active.
 	plan := ComputeStreamPiecePlan(s.fileOffset, s.fileLength, s.pieceLength, s.numPieces, newPos)
-	if !plan.Readahead.Empty() {
-		s.swarm.torrent.Piece(plan.Readahead.Begin).SetPriority(torrent.PiecePriorityNow)
+	if !plan.Readahead.Empty() && s.torrent != nil {
+		s.torrent.Piece(plan.Readahead.Begin).SetPriority(torrent.PiecePriorityNow)
 		for i := plan.Readahead.Begin + 1; i < plan.Readahead.End; i++ {
-			s.swarm.torrent.Piece(i).SetPriority(torrent.PiecePriorityReadahead)
+			s.torrent.Piece(i).SetPriority(torrent.PiecePriorityReadahead)
 		}
 	}
 	return newPos, nil
@@ -650,7 +705,9 @@ func (s *streamReadSeekCloser) Close() error {
 	var err error
 	s.closeOnce.Do(func() {
 		err = s.reader.Close()
-		s.engine.releaseStreamReader(s.swarm, &s.initialPlan)
+		if s.onClose != nil {
+			s.onClose(&s.initialPlan)
+		}
 	})
 	return err
 }

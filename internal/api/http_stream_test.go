@@ -228,3 +228,149 @@ func TestHTTPStreamServer_RangeHeadersErrorsAndCORS(t *testing.T) {
 	}
 	close(blockCh)
 }
+
+type mockExternalStreamOpener struct {
+	mockStreamOpener
+	extPayloads map[string][]byte // key: hash + ":" + index
+}
+
+func (m *mockExternalStreamOpener) OpenExternalStreamReader(_ context.Context, infoHashHex string, fileIndex int) (io.ReadSeekCloser, data.FileMeta, error) {
+	if fileIndex < 0 {
+		return nil, data.FileMeta{}, data.ErrInvalidFileIndex
+	}
+	key := fmt.Sprintf("%s:%d", strings.ToLower(infoHashHex), fileIndex)
+	payload, ok := m.extPayloads[key]
+	if !ok {
+		return nil, data.FileMeta{}, data.ErrExternalStreamNotFound
+	}
+	return &mockReadSeekCloser{
+		Reader: bytes.NewReader(payload),
+	}, data.FileMeta{
+		RelativePath: "02-solo.flac",
+		FileName:     "02-solo.flac",
+		SizeBytes:    int64(len(payload)),
+		MimeType:     "audio/flac",
+		ModTime:      time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC),
+	}, nil
+}
+
+func TestHTTPStreamServer_ExternalRouteRangeAndValidation(t *testing.T) {
+	payload := make([]byte, 128*1024)
+	for i := range payload {
+		payload[i] = byte((i*17 + 3) & 0xFF)
+	}
+	v1Hash := strings.Repeat("a1", 20) // 40-char v1 hex
+	v2Hash := strings.Repeat("b2", 32) // 64-char v2 hex
+
+	opener := &mockExternalStreamOpener{
+		extPayloads: map[string][]byte{
+			v1Hash + ":1": payload,
+			v2Hash + ":0": payload,
+		},
+	}
+
+	srv, err := NewHTTPStreamServer(opener, HTTPStreamConfig{
+		ListenAddr: "127.0.0.1:0",
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPStreamServer: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = srv.Serve(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	client := &http.Client{Timeout: 5 * time.Second}
+
+	for _, tc := range []struct {
+		hash  string
+		index int
+	}{
+		{hash: v1Hash, index: 1},
+		{hash: v2Hash, index: 0},
+	} {
+		u := BuildExternalStreamURL(srv.BaseURL(), tc.hash, tc.index)
+
+		// HEAD
+		reqHead, _ := http.NewRequest(http.MethodHead, u, nil)
+		reqHead.Header.Set("Origin", "http://localhost:5173")
+		respHead, err := client.Do(reqHead)
+		if err != nil {
+			t.Fatalf("HEAD %s: %v", u, err)
+		}
+		_ = respHead.Body.Close()
+		if respHead.StatusCode != http.StatusOK || respHead.Header.Get("Content-Type") != "audio/flac" ||
+			respHead.Header.Get("Accept-Ranges") != "bytes" || respHead.ContentLength != int64(len(payload)) ||
+			respHead.Header.Get("Access-Control-Allow-Origin") != "http://localhost:5173" {
+			t.Fatalf("HEAD %s unexpected response: status=%d ct=%q cl=%d cors=%q",
+				u, respHead.StatusCode, respHead.Header.Get("Content-Type"), respHead.ContentLength, respHead.Header.Get("Access-Control-Allow-Origin"))
+		}
+
+		// Full GET (200 OK)
+		respFull, err := client.Get(u)
+		if err != nil {
+			t.Fatalf("GET %s: %v", u, err)
+		}
+		body, _ := io.ReadAll(respFull.Body)
+		_ = respFull.Body.Close()
+		if respFull.StatusCode != http.StatusOK || !bytes.Equal(body, payload) {
+			t.Fatalf("GET %s failed: status=%d len=%d", u, respFull.StatusCode, len(body))
+		}
+
+		// 206 Partial Content (head, middle, tail)
+		for _, rg := range [][2]int{{0, 4095}, {32768, 49151}, {len(payload) - 4096, len(payload) - 1}} {
+			reqR, _ := http.NewRequest(http.MethodGet, u, nil)
+			reqR.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", rg[0], rg[1]))
+			respR, err := client.Do(reqR)
+			if err != nil {
+				t.Fatalf("GET range %v: %v", rg, err)
+			}
+			got, _ := io.ReadAll(respR.Body)
+			_ = respR.Body.Close()
+			if respR.StatusCode != http.StatusPartialContent || !bytes.Equal(got, payload[rg[0]:rg[1]+1]) {
+				t.Fatalf("range %v failed: status=%d len=%d", rg, respR.StatusCode, len(got))
+			}
+		}
+
+		// 416 Range Not Satisfiable
+		reqOOB, _ := http.NewRequest(http.MethodGet, u, nil)
+		reqOOB.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", len(payload)+10, len(payload)+20))
+		respOOB, err := client.Do(reqOOB)
+		if err != nil {
+			t.Fatalf("GET 416: %v", err)
+		}
+		_ = respOOB.Body.Close()
+		if respOOB.StatusCode != http.StatusRequestedRangeNotSatisfiable {
+			t.Fatalf("expected 416, got %d", respOOB.StatusCode)
+		}
+	}
+
+	// Error status mappings.
+	checkStatus := func(method, target string, want int) {
+		t.Helper()
+		req, _ := http.NewRequest(method, target, nil)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, target, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("%s %s: status=%d, want %d", method, target, resp.StatusCode, want)
+		}
+	}
+	checkStatus(http.MethodGet, srv.BaseURL()+"/stream/external/short/0", http.StatusBadRequest)
+	checkStatus(http.MethodGet, srv.BaseURL()+"/stream/external/"+strings.Repeat("zz", 20)+"/0", http.StatusBadRequest)
+	checkStatus(http.MethodGet, srv.BaseURL()+"/stream/external/"+v1Hash+"/-1", http.StatusBadRequest)
+	checkStatus(http.MethodGet, srv.BaseURL()+"/stream/external/"+v1Hash+"/+0", http.StatusBadRequest)
+	checkStatus(http.MethodGet, srv.BaseURL()+"/stream/external/"+v1Hash+"/abc", http.StatusBadRequest)
+	checkStatus(http.MethodGet, srv.BaseURL()+"/stream/external/"+v1Hash+"/0/extra", http.StatusBadRequest)
+	checkStatus(http.MethodGet, srv.BaseURL()+"/stream/external/"+v1Hash, http.StatusBadRequest)
+	checkStatus(http.MethodGet, srv.BaseURL()+"/stream/external/"+strings.Repeat("ff", 20)+"/0", http.StatusNotFound)
+	checkStatus(http.MethodPost, BuildExternalStreamURL(srv.BaseURL(), v1Hash, 1), http.StatusMethodNotAllowed)
+}

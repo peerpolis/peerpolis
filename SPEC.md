@@ -374,9 +374,10 @@ A background reconciliation loop (`ContractEngine`) runs every 60 seconds per ac
 ### 4.5. Local Daemon IPC & Streaming API
 The daemon (`peerpolisd`) exposes two local interfaces bound to `127.0.0.1` or a Unix Domain Socket (`$XDG_RUNTIME_DIR/peerpolis.sock`):
 
-1. **Control API (gRPC):** Manage identities, create/join groups, configure donated storage quotas and visibility policies per group/mount, accept contracts, execute FTS5 searches, publish to channels, and inspect swarm/pool telemetry.
+1. **Control API (gRPC):** Manage identities, create/join groups, configure donated storage quotas and visibility policies per group/mount, accept contracts, execute FTS5 searches, publish to channels, inspect swarm/pool telemetry, and resolve/stream external public BitTorrent swarms (`InspectExternalTorrent`, `OpenExternalPublicStream` — routed exclusively through `publicClient` with `NoUpload: false` permanently enforced and zero interaction with `privateClient`, `GroupSecret`, or private group catalogs).
 2. **Media Streaming Proxy (Local HTTP/1.1):**
-   * Endpoint: `GET http://127.0.0.1:17420/stream/{group_id}/{pieces_root_hex}`
+   * Group Endpoint: `GET http://127.0.0.1:17420/stream/{group_id}/{pieces_root_hex}`
+   * External Public Swarm Endpoint: `GET http://127.0.0.1:17420/stream/external/{info_hash_hex}/{file_index}` (backed strictly by `publicClient` and TTL-managed `storage/stream_cache/external/` with mandatory public reciprocity; never touches `privateClient` or private catalogs).
    * Backed directly by `anacrolix/torrent`'s `File.NewReader()` (`io.ReadSeeker`) passed to Go's `http.ServeContent`.
    * Supports full HTTP `Range` headers (instant scrubbing/seeking in audio/video players) and dynamically sets **Head/Tail Priority** (first 512 KiB + last 128 KiB urgent) plus a **2 MiB sliding sequential read-ahead window** ahead of the current read offset.
 
@@ -685,6 +686,17 @@ type SwarmEngine interface {
 
 	// OpenStream returns a seekable sequential reader configured with Head/Tail + Read-Ahead priority.
 	OpenStream(ctx context.Context, groupID string, piecesRoot []byte) (io.ReadSeekCloser, FileMeta, error)
+
+	// InspectExternalTorrent resolves BEP 9 metainfo (v1, v2, or hybrid) exclusively on publicClient
+	// without downloading payload pieces.
+	InspectExternalTorrent(ctx context.Context, req ExternalTorrentRequest) (*ExternalTorrentInfo, error)
+
+	// OpenExternalPublicStream joins an external public torrent exclusively on publicClient (NoUpload: false),
+	// stores ephemeral blocks in storage/stream_cache/, and prioritizes Head/Tail + Read-Ahead for fileIndex.
+	OpenExternalPublicStream(ctx context.Context, req ExternalTorrentRequest, fileIndex int) (*ExternalPublicStreamInfo, error)
+
+	// OpenExternalStreamReader returns a seekable sequential reader for an already-opened external public stream.
+	OpenExternalStreamReader(ctx context.Context, infoHashHex string, fileIndex int) (io.ReadSeekCloser, FileMeta, error)
 
 	// DropSwarm stops seeding and optionally removes pooled/cached blocks from disk.
 	DropSwarm(ctx context.Context, groupID string, infoHashV2 []byte, deleteData bool) error

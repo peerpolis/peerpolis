@@ -54,6 +54,10 @@ service DaemonService {
   rpc GetSwarmHealth(GetSwarmStatusRequest) returns (GetSwarmStatusResponse);
   rpc GetPeerAccounting(GetPeerAccountingRequest) returns (GetPeerAccountingResponse);
   rpc WatchEvents(WatchEventsRequest) returns (stream WatchEvent);
+
+  // External Public Swarms (Tier 4 resolvers — strictly publicClient, NoUpload=false)
+  rpc InspectExternalTorrent(InspectExternalTorrentRequest) returns (InspectExternalTorrentResponse);
+  rpc OpenExternalPublicStream(OpenExternalPublicStreamRequest) returns (OpenExternalPublicStreamResponse);
 }
 
 message PingRequest {}
@@ -524,4 +528,48 @@ message WatchEvent {
   ChannelReleaseInfo channel_release = 5;
   SwarmStatus swarm_status = 6;
   repeated string stream_urls = 7; // Ready-to-use local stream URLs for new releases/manifests
+}
+
+// External Public Swarms (strictly publicClient, NoUpload=false)
+
+message InspectExternalTorrentRequest {
+  string magnet_uri = 1;
+  string info_hash = 2;
+  repeated string trackers = 3;
+  uint32 timeout_ms = 4;
+}
+
+message ExternalTorrentFile {
+  int32 file_index = 1;
+  string path = 2;
+  uint64 size_bytes = 3;
+}
+
+message InspectExternalTorrentResponse {
+  string info_hash = 1;
+  string torrent_name = 2;
+  repeated ExternalTorrentFile files = 3;
+}
+
+message SwarmStats {
+  uint32 seeders = 1;
+  uint32 leechers = 2;
+  uint32 peers = 3;
+}
+
+message OpenExternalPublicStreamRequest {
+  string magnet_uri = 1;
+  string info_hash = 2;
+  repeated string trackers = 3;
+  int32 file_index = 4;
+}
+
+message OpenExternalPublicStreamResponse {
+  string info_hash = 1;
+  int32 file_index = 2;
+  string file_path = 3;
+  uint64 size_bytes = 4;
+  string mime_type = 5;
+  string stream_url = 6;
+  SwarmStats swarm_stats = 7;
 }

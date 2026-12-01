@@ -90,6 +90,12 @@ func isMP3Candidate(filePath string, header []byte) bool {
 	return len(header) >= 2 && header[0] == 0xFF && (header[1]&0xE0) == 0xE0
 }
 
+// DetectMimeType resolves file MIME types with explicit audio extension fallbacks so minimal
+// Linux containers without /etc/mime.types still return canonical audio MIME types.
+func DetectMimeType(fileName string) string {
+	return detectMimeType(fileName)
+}
+
 // detectMimeType resolves file MIME types with explicit audio extension fallbacks so minimal
 // Linux containers without /etc/mime.types still return canonical audio MIME types.
 func detectMimeType(fileName string) string {
