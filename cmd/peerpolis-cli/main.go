@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/peerpolis/peerpolis/internal/api"
 	"github.com/peerpolis/peerpolis/internal/config"
+	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -119,26 +121,10 @@ func run(args []string, out io.Writer) error {
 		return runAccountingCommand(ctx, client, rest[1:], asJSON, out)
 
 	case "identity":
-		resp, err := client.GetIdentity(ctx, &pbv1.GetIdentityRequest{})
-		if err != nil {
-			return fmt.Errorf("get identity: %w", err)
-		}
-		if asJSON {
-			return writeJSON(out, resp)
-		}
-		if _, err := fmt.Fprintf(out, "user_id: %s\nuser_pub_key: %s\nnode_peer_id: %s\ndevice_name: %s\n",
-			resp.GetUserId(),
-			hex.EncodeToString(resp.GetDeviceCertificate().GetUserPubKey()),
-			resp.GetNodePeerId(),
-			resp.GetDeviceCertificate().GetDeviceName()); err != nil {
-			return err
-		}
-		for _, a := range resp.GetListenAddrs() {
-			if _, err := fmt.Fprintf(out, "listen_addr: %s\n", a); err != nil {
-				return err
-			}
-		}
-		return nil
+		return runIdentityCommand(ctx, client, rest[1:], asJSON, out)
+
+	case "device":
+		return runDeviceCommand(ctx, client, rest[1:], asJSON, out)
 
 	case "group":
 		return runGroupCommand(ctx, client, rest[1:], asJSON, out)
@@ -1309,13 +1295,405 @@ func writeJSON(out io.Writer, v any) error {
 	return enc.Encode(v)
 }
 
+func runDeviceCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("usage: peerpolis-cli device <pair|join|confirm|list|revoke> [flags]")
+	}
+	switch args[0] {
+	case "pair":
+		fs := flag.NewFlagSet("device pair", flag.ContinueOnError)
+		var (
+			ttl    time.Duration
+			name   string
+			showQR bool
+			wait   bool
+		)
+		fs.DurationVar(&ttl, "ttl", 5*time.Minute, "Pairing session TTL (e.g. 5m)")
+		fs.StringVar(&name, "name", "", "Optional host device display label")
+		fs.BoolVar(&showQR, "qr", true, "Print ASCII QR code for pairing URI")
+		fs.BoolVar(&wait, "wait", false, "Wait for joining peer and display computed SAS")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		resp, err := client.CreatePairingSession(ctx, &pbv1.CreatePairingSessionRequest{
+			TtlSeconds: int64(ttl.Seconds()),
+			DeviceName: name,
+		})
+		if err != nil {
+			return fmt.Errorf("device pair: %w", err)
+		}
+		sess := resp.GetSession()
+		if !asJSON {
+			if _, err := fmt.Fprintf(out, "session_id: %s\npairing_uri: %s\nexpires_at: %d\n",
+				sess.GetSessionId(), sess.GetPairingUri(), sess.GetExpiresAt()); err != nil {
+				return err
+			}
+			if showQR && sess.GetQrAscii() != "" {
+				if _, err := fmt.Fprintf(out, "%s\n", sess.GetQrAscii()); err != nil {
+					return err
+				}
+			}
+		}
+		if wait {
+			pollTicker := time.NewTicker(200 * time.Millisecond)
+			defer pollTicker.Stop()
+			for sess.GetState() == pbv1.PairingSessionState_PAIRING_STATE_WAITING_FOR_PEER {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-pollTicker.C:
+					cur, gerr := client.GetPairingSession(ctx, &pbv1.GetPairingSessionRequest{SessionId: sess.GetSessionId()})
+					if gerr != nil {
+						return fmt.Errorf("device pair wait: %w", gerr)
+					}
+					sess = cur.GetSession()
+				}
+			}
+			if !asJSON {
+				_, _ = fmt.Fprintf(out, "state: %s\npeer_device: %s (%s)\nsas_numeric: %s\nsas_words: %s\n",
+					sess.GetState().String(), sess.GetPeerDeviceName(), sess.GetPeerDeviceId(),
+					sess.GetSasNumeric(), sess.GetSasWords())
+			}
+		}
+		if asJSON {
+			return writeJSON(out, sess)
+		}
+		return nil
+
+	case "join":
+		fs := flag.NewFlagSet("device join", flag.ContinueOnError)
+		var (
+			uri  string
+			name string
+			wait bool
+		)
+		fs.StringVar(&uri, "uri", "", "Pairing URI (peerpolis://pair?...)")
+		fs.StringVar(&name, "name", "", "Label for this joining device")
+		fs.BoolVar(&wait, "wait", false, "Wait until host confirms or rejects pairing")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if uri == "" && fs.NArg() > 0 {
+			uri = fs.Arg(0)
+		}
+		if strings.TrimSpace(uri) == "" {
+			return errors.New("usage: peerpolis-cli device join <pairing_uri> [--name <label>] [--wait]")
+		}
+		resp, err := client.JoinPairingSession(ctx, &pbv1.JoinPairingSessionRequest{
+			PairingUri: uri,
+			DeviceName: name,
+		})
+		if err != nil {
+			return fmt.Errorf("device join: %w", err)
+		}
+		sess := resp.GetSession()
+		if !asJSON {
+			if _, err := fmt.Fprintf(out, "session_id: %s\nhost_device: %s\nstate: %s\nsas_numeric: %s\nsas_words: %s\n",
+				sess.GetSessionId(), sess.GetPeerDeviceName(), sess.GetState().String(),
+				sess.GetSasNumeric(), sess.GetSasWords()); err != nil {
+				return err
+			}
+		}
+		if wait {
+			pollTicker := time.NewTicker(200 * time.Millisecond)
+			defer pollTicker.Stop()
+			for sess.GetState() == pbv1.PairingSessionState_PAIRING_STATE_AWAITING_SAS_CONFIRM {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-pollTicker.C:
+					cur, gerr := client.GetPairingSession(ctx, &pbv1.GetPairingSessionRequest{SessionId: sess.GetSessionId()})
+					if gerr != nil {
+						return fmt.Errorf("device join wait: %w", gerr)
+					}
+					sess = cur.GetSession()
+				}
+			}
+			if !asJSON {
+				_, _ = fmt.Fprintf(out, "final_state: %s\n", sess.GetState().String())
+			}
+		}
+		if asJSON {
+			return writeJSON(out, sess)
+		}
+		return nil
+
+	case "confirm":
+		fs := flag.NewFlagSet("device confirm", flag.ContinueOnError)
+		var (
+			sessionID string
+			sasCode   string
+			reject    bool
+		)
+		fs.StringVar(&sessionID, "session", "", "Pairing session ID")
+		fs.StringVar(&sasCode, "sas", "", "Optional SAS numeric or word code to cross-check")
+		fs.BoolVar(&reject, "reject", false, "Reject SAS and abort pairing")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if sessionID == "" && fs.NArg() > 0 {
+			sessionID = fs.Arg(0)
+		}
+		if sessionID == "" {
+			return errors.New("--session is required")
+		}
+		resp, err := client.ConfirmPairingSAS(ctx, &pbv1.ConfirmPairingSASRequest{
+			SessionId:   sessionID,
+			Accept:      !reject,
+			ExpectedSas: sasCode,
+		})
+		if err != nil {
+			return fmt.Errorf("device confirm: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp.GetSession())
+		}
+		sess := resp.GetSession()
+		_, err = fmt.Fprintf(out, "session=%s state=%s peer_device=%s (%s)\n",
+			sess.GetSessionId(), sess.GetState().String(), sess.GetPeerDeviceName(), sess.GetPeerDeviceId())
+		return err
+
+	case "list":
+		fs := flag.NewFlagSet("device list", flag.ContinueOnError)
+		var includeRevoked bool
+		fs.BoolVar(&includeRevoked, "all", true, "Include revoked devices")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		resp, err := client.ListDevices(ctx, &pbv1.ListDevicesRequest{IncludeRevoked: includeRevoked})
+		if err != nil {
+			return fmt.Errorf("device list: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp.GetDevices())
+		}
+		for _, d := range resp.GetDevices() {
+			if _, err := fmt.Fprintf(out, "%s\tname=%s\tstatus=%s\tissued=%d\trevoked=%d\n",
+				d.GetDeviceId(), d.GetDeviceName(), d.GetStatus().String(), d.GetIssuedAt(), d.GetRevokedAt()); err != nil {
+				return err
+			}
+		}
+		return nil
+
+	case "revoke":
+		fs := flag.NewFlagSet("device revoke", flag.ContinueOnError)
+		var (
+			deviceID string
+			reason   string
+		)
+		fs.StringVar(&deviceID, "device", "", "Device ID to revoke")
+		fs.StringVar(&reason, "reason", "revoked by user", "Revocation reason")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if deviceID == "" && fs.NArg() > 0 {
+			deviceID = fs.Arg(0)
+		}
+		if deviceID == "" {
+			return errors.New("--device is required")
+		}
+		resp, err := client.RevokeDevice(ctx, &pbv1.RevokeDeviceRequest{
+			DeviceId: deviceID,
+			Reason:   reason,
+		})
+		if err != nil {
+			return fmt.Errorf("device revoke: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, err = fmt.Fprintf(out, "revoked device=%s revocation_id=%s groups_notified=%d groups_rotated=%d\n",
+			resp.GetRevocation().GetRevokedDeviceId(), resp.GetRevocation().GetRevocationId(),
+			resp.GetGroupsNotified(), resp.GetGroupsRotated())
+		return err
+
+	default:
+		return fmt.Errorf("unknown device subcommand %q", args[0])
+	}
+}
+
+func runIdentityCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	if len(args) == 0 {
+		resp, err := client.GetIdentity(ctx, &pbv1.GetIdentityRequest{})
+		if err != nil {
+			return fmt.Errorf("get identity: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		if _, err := fmt.Fprintf(out, "user_id: %s\nuser_pub_key: %s\nnode_peer_id: %s\ndevice_name: %s\n",
+			resp.GetUserId(),
+			hex.EncodeToString(resp.GetDeviceCertificate().GetUserPubKey()),
+			resp.GetNodePeerId(),
+			resp.GetDeviceCertificate().GetDeviceName()); err != nil {
+			return err
+		}
+		for _, a := range resp.GetListenAddrs() {
+			if _, err := fmt.Fprintf(out, "listen_addr: %s\n", a); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	switch args[0] {
+	case "export-mnemonic":
+		resp, err := client.ExportMnemonic(ctx, &pbv1.ExportMnemonicRequest{})
+		if err != nil {
+			return fmt.Errorf("identity export-mnemonic: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, err = fmt.Fprintf(out, "user_id: %s\nmnemonic: %s\n", resp.GetUserId(), resp.GetMnemonic())
+		return err
+
+	case "recover":
+		fs := flag.NewFlagSet("identity recover", flag.ContinueOnError)
+		var (
+			mnemonic   string
+			deviceName string
+		)
+		fs.StringVar(&mnemonic, "mnemonic", "", "24-word BIP-39 recovery mnemonic")
+		fs.StringVar(&deviceName, "device-name", "", "Optional device label for recovered certificate")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if strings.TrimSpace(mnemonic) == "" && fs.NArg() > 0 {
+			mnemonic = strings.Join(fs.Args(), " ")
+		}
+		if strings.TrimSpace(mnemonic) == "" {
+			return errors.New("--mnemonic is required")
+		}
+		resp, err := client.RecoverFromMnemonic(ctx, &pbv1.RecoverFromMnemonicRequest{
+			Mnemonic:   mnemonic,
+			DeviceName: deviceName,
+		})
+		if err != nil {
+			return fmt.Errorf("identity recover: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, err = fmt.Fprintf(out, "recovered user_id=%s device_id=%s\n", resp.GetUserId(), resp.GetDeviceId())
+		return err
+
+	case "social-split":
+		fs := flag.NewFlagSet("identity social-split", flag.ContinueOnError)
+		var (
+			threshold  uint
+			peers      stringListFlag
+			addrs      stringListFlag
+			outDir     string
+			passphrase string
+		)
+		fs.UintVar(&threshold, "threshold", 2, "Recovery threshold M (2 <= M <= N)")
+		fs.Var(&peers, "peers", "Comma-separated or repeatable Tier 1 custodian UserIDs")
+		fs.Var(&addrs, "addrs", "Optional comma-separated or repeatable custodian /p2p/<PeerID> multiaddrs")
+		fs.StringVar(&outDir, "out-dir", "", "Optional directory to write sealed custodian share files (0600)")
+		fs.StringVar(&passphrase, "passphrase", "", "Optional recovery passphrase commitment")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if len(peers) < int(threshold) || threshold < 2 {
+			return errors.New("--threshold (>=2) and at least M --peers are required")
+		}
+		resp, err := client.CreateSocialRecoveryShares(ctx, &pbv1.CreateSocialRecoverySharesRequest{
+			Threshold:          uint32(threshold),
+			CustodianUserIds:   peers,
+			CustodianAddrs:     addrs,
+			RecoveryPassphrase: passphrase,
+		})
+		if err != nil {
+			return fmt.Errorf("identity social-split: %w", err)
+		}
+		if outDir != "" {
+			if err := os.MkdirAll(outDir, 0o700); err != nil {
+				return fmt.Errorf("create out-dir %q: %w", outDir, err)
+			}
+			for _, sh := range resp.GetShares() {
+				raw, merr := ppcrypto.MarshalDeterministic(sh)
+				if merr != nil {
+					return fmt.Errorf("marshal share %d: %w", sh.GetShareIndex(), merr)
+				}
+				filePath := filepath.Join(outDir, fmt.Sprintf("share-%d-%s.pb", sh.GetShareIndex(), sh.GetRecoveryId()[:min(8, len(sh.GetRecoveryId()))]))
+				if werr := os.WriteFile(filePath, raw, 0o600); werr != nil {
+					return fmt.Errorf("write share file %q: %w", filePath, werr)
+				}
+			}
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, err = fmt.Fprintf(out, "recovery_id=%s threshold=%d/%d delivered=%d\n",
+			resp.GetRecoveryId(), resp.GetThreshold(), resp.GetTotalShares(), len(resp.GetDeliveredCustodians()))
+		return err
+
+	case "social-recover":
+		fs := flag.NewFlagSet("identity social-recover", flag.ContinueOnError)
+		var (
+			shareFiles stringListFlag
+			peers      stringListFlag
+			ownerUID   string
+			recoveryID string
+			passphrase string
+			deviceName string
+		)
+		fs.Var(&shareFiles, "shares", "Comma-separated or repeatable recovery share file paths")
+		fs.Var(&peers, "peers", "Comma-separated or repeatable Tier 1 custodian /p2p/<PeerID> multiaddrs")
+		fs.StringVar(&ownerUID, "owner", "", "Expected original UserID (required when fetching from custodian peers)")
+		fs.StringVar(&recoveryID, "recovery-id", "", "Optional recovery_id filter")
+		fs.StringVar(&passphrase, "passphrase", "", "Optional recovery passphrase")
+		fs.StringVar(&deviceName, "device-name", "", "Optional device label for recovered certificate")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if len(shareFiles) == 0 && len(peers) == 0 {
+			return errors.New("at least one of --shares or --peers is required")
+		}
+		payloads := make([][]byte, 0, len(shareFiles))
+		for _, f := range shareFiles {
+			data, rerr := os.ReadFile(f)
+			if rerr != nil {
+				return fmt.Errorf("read share file %q: %w", f, rerr)
+			}
+			payloads = append(payloads, data)
+		}
+		resp, err := client.RecoverFromSocialShares(ctx, &pbv1.RecoverFromSocialSharesRequest{
+			OwnerUserId:        ownerUID,
+			RecoveryId:         recoveryID,
+			CustodianAddrs:     peers,
+			SharePayloads:      payloads,
+			RecoveryPassphrase: passphrase,
+			DeviceName:         deviceName,
+		})
+		if err != nil {
+			return fmt.Errorf("identity social-recover: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, err = fmt.Fprintf(out, "recovered user_id=%s device_id=%s shares_used=%d\n",
+			resp.GetUserId(), resp.GetDeviceId(), resp.GetSharesUsed())
+		return err
+
+	default:
+		return fmt.Errorf("unknown identity subcommand %q (expected export-mnemonic, recover, social-split, or social-recover)", args[0])
+	}
+}
+
 func printUsage(out io.Writer) {
 	_, _ = fmt.Fprintln(out, `Usage: peerpolis-cli [--addr ADDR] [--json] <command> [args]
 
 Commands:
   ping
   status
-  identity
+  identity [export-mnemonic | recover --mnemonic "<24 words>" | social-split --threshold M --peers <uids> | social-recover --shares <files> | --peers <addrs> --owner <uid>]
+  device pair [--ttl 5m] [--name <label>] [--qr] [--wait]
+  device join <pairing_uri> [--name <label>] [--wait]
+  device confirm --session <session_id> [--sas <code>] [--reject]
+  device list [--all]
+  device revoke --device <device_id> [--reason <text>]
   stream-url <group_id> <pieces_root_hex>
   events watch [--group <group_id>...] [--swarm-progress] [--interval-ms N]
   group create --name <name> [--tier private|dyadic|self|public] [--pool-cap <bytes>] [--allow-public-bridge] [--default-visibility isolated|hybrid|public]

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
@@ -205,6 +206,7 @@ func newPlainLocalBTClient(t *testing.T, dataDir string) (*torrent.Client, strin
 	cfg.DefaultStorage = torrentstorage.NewFileOpts(torrentstorage.NewFileClientOpts{
 		ClientBaseDir:   dataDir,
 		PieceCompletion: torrentstorage.NewMapPieceCompletion(),
+		UsePartFiles:    g.Some(false),
 		DisableMmap:     true,
 	})
 	cfg.SetListenAddr("127.0.0.1:0")
@@ -562,6 +564,7 @@ func TestExternalPublicRPCs_HybridV2ViaInfoHashAndLocalTracker(t *testing.T) {
 	spec.Storage = torrentstorage.NewFileOpts(torrentstorage.NewFileClientOpts{
 		ClientBaseDir:   albumDir,
 		PieceCompletion: torrentstorage.NewMapPieceCompletion(),
+		UsePartFiles:    g.Some(false),
 		DisableMmap:     true,
 		TorrentDirMaker: func(dir string, _ *metainfo.Info, _ metainfo.Hash) string { return dir },
 		FilePathMaker: func(opts torrentstorage.FilePathMakerOpts) string {

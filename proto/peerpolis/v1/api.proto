@@ -58,6 +58,18 @@ service DaemonService {
   // External Public Swarms (Tier 4 resolvers — strictly publicClient, NoUpload=false)
   rpc InspectExternalTorrent(InspectExternalTorrentRequest) returns (InspectExternalTorrentResponse);
   rpc OpenExternalPublicStream(OpenExternalPublicStreamRequest) returns (OpenExternalPublicStreamResponse);
+
+  // Milestone 7: Multi-Device Identity, Pairing (QR/SAS) & Key Recovery
+  rpc CreatePairingSession(CreatePairingSessionRequest) returns (CreatePairingSessionResponse);
+  rpc JoinPairingSession(JoinPairingSessionRequest) returns (JoinPairingSessionResponse);
+  rpc ConfirmPairingSAS(ConfirmPairingSASRequest) returns (ConfirmPairingSASResponse);
+  rpc GetPairingSession(GetPairingSessionRequest) returns (GetPairingSessionResponse);
+  rpc ListDevices(ListDevicesRequest) returns (ListDevicesResponse);
+  rpc RevokeDevice(RevokeDeviceRequest) returns (RevokeDeviceResponse);
+  rpc ExportMnemonic(ExportMnemonicRequest) returns (ExportMnemonicResponse);
+  rpc RecoverFromMnemonic(RecoverFromMnemonicRequest) returns (RecoverFromMnemonicResponse);
+  rpc CreateSocialRecoveryShares(CreateSocialRecoverySharesRequest) returns (CreateSocialRecoverySharesResponse);
+  rpc RecoverFromSocialShares(RecoverFromSocialSharesRequest) returns (RecoverFromSocialSharesResponse);
 }
 
 message PingRequest {}
@@ -572,4 +584,137 @@ message OpenExternalPublicStreamResponse {
   string mime_type = 5;
   string stream_url = 6;
   SwarmStats swarm_stats = 7;
+}
+
+// Milestone 7: Multi-Device Identity, Pairing (QR/SAS) & Key Recovery messages
+
+enum PairingSessionState {
+  PAIRING_STATE_UNSPECIFIED = 0;
+  PAIRING_STATE_WAITING_FOR_PEER = 1;
+  PAIRING_STATE_AWAITING_SAS_CONFIRM = 2;
+  PAIRING_STATE_COMPLETED = 3;
+  PAIRING_STATE_REJECTED = 4;
+  PAIRING_STATE_EXPIRED = 5;
+  PAIRING_STATE_FAILED = 6;
+}
+
+message PairingSessionInfo {
+  string session_id = 1;
+  string role = 2;                      // "host" or "joiner"
+  PairingSessionState state = 3;
+  string pairing_uri = 4;
+  string qr_ascii = 5;
+  string sas_numeric = 6;               // 6-digit numeric SAS (e.g. "482-915")
+  string sas_words = 7;                 // 4-word deterministic BIP-39 SAS
+  string local_device_name = 8;
+  string peer_device_name = 9;
+  string peer_device_id = 10;
+  int64 expires_at = 11;
+  string error = 12;
+  DeviceCertificate issued_certificate = 13;
+}
+
+message CreatePairingSessionRequest {
+  int64 ttl_seconds = 1;                // Default 300s (5m)
+  string device_name = 2;               // Optional override for host display label
+}
+
+message CreatePairingSessionResponse {
+  PairingSessionInfo session = 1;
+}
+
+message JoinPairingSessionRequest {
+  string pairing_uri = 1;
+  string device_name = 2;               // Human label for the joining device
+}
+
+message JoinPairingSessionResponse {
+  PairingSessionInfo session = 1;
+}
+
+message ConfirmPairingSASRequest {
+  string session_id = 1;
+  bool accept = 2;                      // true = confirm SAS & release credentials; false = reject & abort
+  string expected_sas = 3;              // Optional numeric or word SAS to cross-check before release
+}
+
+message ConfirmPairingSASResponse {
+  PairingSessionInfo session = 1;
+}
+
+message GetPairingSessionRequest {
+  string session_id = 1;
+}
+
+message GetPairingSessionResponse {
+  PairingSessionInfo session = 1;
+}
+
+message ListDevicesRequest {
+  bool include_revoked = 1;
+}
+
+message ListDevicesResponse {
+  repeated DeviceRecord devices = 1;
+}
+
+message RevokeDeviceRequest {
+  string device_id = 1;
+  string reason = 2;
+}
+
+message RevokeDeviceResponse {
+  DeviceRevocationEvent revocation = 1;
+  uint32 groups_notified = 2;
+  uint32 groups_rotated = 3;
+}
+
+message ExportMnemonicRequest {}
+
+message ExportMnemonicResponse {
+  string user_id = 1;
+  string mnemonic = 2;                  // 24-word BIP-39 English mnemonic (never logged)
+}
+
+message RecoverFromMnemonicRequest {
+  string mnemonic = 1;                  // 24-word BIP-39 English mnemonic
+  string device_name = 2;               // Optional device name for new DeviceCertificate
+}
+
+message RecoverFromMnemonicResponse {
+  string user_id = 1;
+  string device_id = 2;
+  DeviceCertificate device_certificate = 3;
+}
+
+message CreateSocialRecoverySharesRequest {
+  uint32 threshold = 1;                 // M (2 <= M <= N)
+  repeated string custodian_user_ids = 2; // Selected Tier 1 (DYADIC) peer UserIDs
+  repeated string custodian_addrs = 3;  // Optional libp2p /p2p/<PeerID> multiaddrs for direct delivery
+  string recovery_passphrase = 4;       // Optional passphrase commitment gating remote share fetch
+}
+
+message CreateSocialRecoverySharesResponse {
+  string recovery_id = 1;
+  string owner_user_id = 2;
+  uint32 threshold = 3;
+  uint32 total_shares = 4;
+  repeated string delivered_custodians = 5;
+  repeated SocialRecoveryShare shares = 6;
+}
+
+message RecoverFromSocialSharesRequest {
+  string owner_user_id = 1;             // Expected original UserID to verify reconstruction
+  string recovery_id = 2;               // Optional recovery_id filter
+  repeated string custodian_addrs = 3;  // Tier 1 custodian /p2p/<PeerID> multiaddrs to fetch shares from
+  repeated bytes share_payloads = 4;    // Optional direct serialized share payloads (offline/file recovery)
+  string recovery_passphrase = 5;       // Optional passphrase matching auth_commitment
+  string device_name = 6;               // Optional device label for newly issued DeviceCertificate
+}
+
+message RecoverFromSocialSharesResponse {
+  string user_id = 1;
+  string device_id = 2;
+  DeviceCertificate device_certificate = 3;
+  uint32 shares_used = 4;
 }

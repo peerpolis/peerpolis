@@ -30,6 +30,7 @@ type Paths struct {
 	DataDir        string
 	IdentityDir    string
 	UserKeyPath    string
+	DeviceKeyPath  string
 	NodeKeyPath    string
 	DeviceCertPath string
 	DBDir          string
@@ -79,6 +80,7 @@ func ResolvePaths(baseDir string) (Paths, error) {
 		DataDir:        absDataDir,
 		IdentityDir:    identityDir,
 		UserKeyPath:    filepath.Join(identityDir, "user.key.enc"),
+		DeviceKeyPath:  filepath.Join(identityDir, "device.key.enc"),
 		NodeKeyPath:    filepath.Join(identityDir, "node.key"),
 		DeviceCertPath: filepath.Join(identityDir, "device.cert.pb"),
 		DBDir:          dbDir,

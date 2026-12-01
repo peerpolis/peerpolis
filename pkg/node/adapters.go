@@ -175,3 +175,28 @@ func (a *ultrapeerGroupAdapter) ActiveGroupPeerCount(ctx context.Context, groupI
 	}
 	return len(peers)
 }
+
+type identityControlBridge struct {
+	host *control.Host
+	gm   *control.GroupManager
+}
+
+func (b *identityControlBridge) FullAddrs() []string {
+	return b.host.FullAddrs()
+}
+
+func (b *identityControlBridge) OnDevicePaired(ctx context.Context, selfGroupID string, selfGroupSecret []byte, hostAddrs []string) error {
+	return b.gm.JoinSelfGroupWithSecret(ctx, selfGroupID, selfGroupSecret, hostAddrs)
+}
+
+func (b *identityControlBridge) PropagateDeviceRevocation(ctx context.Context, rev *pbv1.DeviceRevocationEvent) (uint32, uint32, error) {
+	return b.gm.PropagateDeviceRevocation(ctx, rev)
+}
+
+func (b *identityControlBridge) UserPeerIDs(userID string) []string {
+	return b.gm.UserPeerIDs(userID)
+}
+
+func (b *identityControlBridge) RefreshLocalIdentity(ctx context.Context) error {
+	return b.gm.RefreshLocalIdentity(ctx)
+}

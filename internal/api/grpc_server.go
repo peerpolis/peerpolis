@@ -16,6 +16,7 @@ import (
 	"github.com/peerpolis/peerpolis/internal/contract"
 	"github.com/peerpolis/peerpolis/internal/control"
 	"github.com/peerpolis/peerpolis/internal/data"
+	"github.com/peerpolis/peerpolis/internal/identity"
 	"github.com/peerpolis/peerpolis/internal/indexer"
 	"github.com/peerpolis/peerpolis/internal/search"
 	"github.com/peerpolis/peerpolis/internal/storage"
@@ -26,7 +27,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const daemonVersion = "0.6.0-m6a"
+const daemonVersion = "0.7.0-m7"
 
 // GRPCServer exposes the local DaemonService Control API over Unix Domain Socket or loopback TCP.
 type GRPCServer struct {
@@ -41,6 +42,7 @@ type GRPCServer struct {
 	ultrapeer         *search.UltrapeerRouter
 	channels          *control.ChannelManager
 	contracts         *contract.Engine
+	identityMgr       *identity.Manager
 	httpStreamBaseURL string
 	privateBTAddr     string
 	startedAt         time.Time
@@ -72,6 +74,11 @@ func (s *GRPCServer) AttachUltrapeer(u *search.UltrapeerRouter) {
 // AttachContractEngine wires the Milestone 4 ContractEngine into the gRPC server.
 func (s *GRPCServer) AttachContractEngine(eng *contract.Engine) {
 	s.contracts = eng
+}
+
+// AttachIdentityManager wires the Milestone 7 multi-device pairing, revocation, and recovery manager.
+func (s *GRPCServer) AttachIdentityManager(mgr *identity.Manager) {
+	s.identityMgr = mgr
 }
 
 // SetHTTPStreamBaseURL configures the local HTTP streaming base URL (e.g. http://127.0.0.1:17420)
@@ -1253,4 +1260,196 @@ func swarmStatsToProto(st data.SwarmStats) *pbv1.SwarmStatus {
 		IsSeeding:        st.IsSeeding,
 		Complete:         st.Complete,
 	}
+}
+
+// Milestone 7: Multi-Device Identity, Pairing (QR/SAS) & Key Recovery RPC handlers
+
+func (s *GRPCServer) CreatePairingSession(ctx context.Context, req *pbv1.CreatePairingSessionRequest) (*pbv1.CreatePairingSessionResponse, error) {
+	if s.identityMgr == nil || s.identityMgr.Pairing == nil {
+		return nil, status.Error(codes.FailedPrecondition, "identity pairing service is not initialized")
+	}
+	var ttl time.Duration
+	if req.GetTtlSeconds() > 0 {
+		ttl = time.Duration(req.GetTtlSeconds()) * time.Second
+	}
+	info, err := s.identityMgr.Pairing.CreatePairingSession(ctx, ttl, req.GetDeviceName())
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "create pairing session: %v", err)
+	}
+	return &pbv1.CreatePairingSessionResponse{Session: info}, nil
+}
+
+func (s *GRPCServer) JoinPairingSession(ctx context.Context, req *pbv1.JoinPairingSessionRequest) (*pbv1.JoinPairingSessionResponse, error) {
+	if s.identityMgr == nil || s.identityMgr.Pairing == nil {
+		return nil, status.Error(codes.FailedPrecondition, "identity pairing service is not initialized")
+	}
+	if strings.TrimSpace(req.GetPairingUri()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "pairing_uri is required")
+	}
+	info, err := s.identityMgr.Pairing.JoinPairingSession(ctx, req.GetPairingUri(), req.GetDeviceName())
+	if err != nil {
+		if errors.Is(err, identity.ErrPairingSessionExpired) {
+			return nil, status.Errorf(codes.DeadlineExceeded, "join pairing session: %v", err)
+		}
+		return nil, status.Errorf(codes.InvalidArgument, "join pairing session: %v", err)
+	}
+	return &pbv1.JoinPairingSessionResponse{Session: info}, nil
+}
+
+func (s *GRPCServer) ConfirmPairingSAS(ctx context.Context, req *pbv1.ConfirmPairingSASRequest) (*pbv1.ConfirmPairingSASResponse, error) {
+	if s.identityMgr == nil || s.identityMgr.Pairing == nil {
+		return nil, status.Error(codes.FailedPrecondition, "identity pairing service is not initialized")
+	}
+	if strings.TrimSpace(req.GetSessionId()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "session_id is required")
+	}
+	info, err := s.identityMgr.Pairing.ConfirmPairingSAS(ctx, req.GetSessionId(), req.GetAccept(), req.GetExpectedSas())
+	if err != nil {
+		switch {
+		case errors.Is(err, identity.ErrPairingSessionNotFound):
+			return nil, status.Errorf(codes.NotFound, "confirm pairing: %v", err)
+		case errors.Is(err, identity.ErrPairingSessionExpired):
+			return nil, status.Errorf(codes.DeadlineExceeded, "confirm pairing: %v", err)
+		case errors.Is(err, identity.ErrSASMismatch):
+			return nil, status.Errorf(codes.PermissionDenied, "confirm pairing: %v", err)
+		default:
+			return nil, status.Errorf(codes.InvalidArgument, "confirm pairing: %v", err)
+		}
+	}
+	return &pbv1.ConfirmPairingSASResponse{Session: info}, nil
+}
+
+func (s *GRPCServer) GetPairingSession(_ context.Context, req *pbv1.GetPairingSessionRequest) (*pbv1.GetPairingSessionResponse, error) {
+	if s.identityMgr == nil || s.identityMgr.Pairing == nil {
+		return nil, status.Error(codes.FailedPrecondition, "identity pairing service is not initialized")
+	}
+	if strings.TrimSpace(req.GetSessionId()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "session_id is required")
+	}
+	info, err := s.identityMgr.Pairing.GetPairingSession(req.GetSessionId())
+	if err != nil {
+		if errors.Is(err, identity.ErrPairingSessionNotFound) {
+			return nil, status.Errorf(codes.NotFound, "get pairing session: %v", err)
+		}
+		return nil, status.Errorf(codes.Internal, "get pairing session: %v", err)
+	}
+	return &pbv1.GetPairingSessionResponse{Session: info}, nil
+}
+
+func (s *GRPCServer) ListDevices(ctx context.Context, req *pbv1.ListDevicesRequest) (*pbv1.ListDevicesResponse, error) {
+	if s.identityMgr == nil || s.identityMgr.Revocation == nil {
+		return nil, status.Error(codes.FailedPrecondition, "identity revocation service is not initialized")
+	}
+	devices, err := s.identityMgr.Revocation.ListDevices(ctx, req.GetIncludeRevoked())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list devices: %v", err)
+	}
+	return &pbv1.ListDevicesResponse{Devices: devices}, nil
+}
+
+func (s *GRPCServer) RevokeDevice(ctx context.Context, req *pbv1.RevokeDeviceRequest) (*pbv1.RevokeDeviceResponse, error) {
+	if s.identityMgr == nil || s.identityMgr.Revocation == nil {
+		return nil, status.Error(codes.FailedPrecondition, "identity revocation service is not initialized")
+	}
+	if strings.TrimSpace(req.GetDeviceId()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "device_id is required")
+	}
+	rev, notified, rotated, err := s.identityMgr.Revocation.RevokeDevice(ctx, req.GetDeviceId(), req.GetReason())
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, status.Errorf(codes.NotFound, "revoke device: device %s not found", req.GetDeviceId())
+		}
+		return nil, status.Errorf(codes.InvalidArgument, "revoke device: %v", err)
+	}
+	return &pbv1.RevokeDeviceResponse{
+		Revocation:     rev,
+		GroupsNotified: notified,
+		GroupsRotated:  rotated,
+	}, nil
+}
+
+func (s *GRPCServer) ExportMnemonic(_ context.Context, _ *pbv1.ExportMnemonicRequest) (*pbv1.ExportMnemonicResponse, error) {
+	if s.identityMgr == nil || s.identityMgr.Recovery == nil {
+		return nil, status.Error(codes.FailedPrecondition, "identity recovery service is not initialized")
+	}
+	userID, mnemonic, err := s.identityMgr.Recovery.ExportMnemonic()
+	if err != nil {
+		return nil, status.Errorf(codes.FailedPrecondition, "export mnemonic: %v", err)
+	}
+	return &pbv1.ExportMnemonicResponse{
+		UserId:   userID,
+		Mnemonic: mnemonic,
+	}, nil
+}
+
+func (s *GRPCServer) RecoverFromMnemonic(ctx context.Context, req *pbv1.RecoverFromMnemonicRequest) (*pbv1.RecoverFromMnemonicResponse, error) {
+	if s.identityMgr == nil || s.identityMgr.Recovery == nil {
+		return nil, status.Error(codes.FailedPrecondition, "identity recovery service is not initialized")
+	}
+	if strings.TrimSpace(req.GetMnemonic()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "mnemonic is required")
+	}
+	userID, devID, cert, err := s.identityMgr.Recovery.RecoverFromMnemonic(ctx, req.GetMnemonic(), req.GetDeviceName())
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "recover from mnemonic: %v", err)
+	}
+	return &pbv1.RecoverFromMnemonicResponse{
+		UserId:            userID,
+		DeviceId:          devID,
+		DeviceCertificate: cert,
+	}, nil
+}
+
+func (s *GRPCServer) CreateSocialRecoveryShares(ctx context.Context, req *pbv1.CreateSocialRecoverySharesRequest) (*pbv1.CreateSocialRecoverySharesResponse, error) {
+	if s.identityMgr == nil || s.identityMgr.Recovery == nil {
+		return nil, status.Error(codes.FailedPrecondition, "identity recovery service is not initialized")
+	}
+	if req.GetThreshold() < 2 || len(req.GetCustodianUserIds()) < int(req.GetThreshold()) {
+		return nil, status.Error(codes.InvalidArgument, "threshold must be >= 2 and <= number of custodian_user_ids")
+	}
+	recID, shares, delivered, err := s.identityMgr.Recovery.CreateSocialRecoveryShares(
+		ctx,
+		req.GetThreshold(),
+		req.GetCustodianUserIds(),
+		req.GetCustodianAddrs(),
+		req.GetRecoveryPassphrase(),
+	)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "create social recovery shares: %v", err)
+	}
+	return &pbv1.CreateSocialRecoverySharesResponse{
+		RecoveryId:          recID,
+		OwnerUserId:         s.host.Identity().UserID(),
+		Threshold:           req.GetThreshold(),
+		TotalShares:         uint32(len(shares)),
+		DeliveredCustodians: delivered,
+		Shares:              shares,
+	}, nil
+}
+
+func (s *GRPCServer) RecoverFromSocialShares(ctx context.Context, req *pbv1.RecoverFromSocialSharesRequest) (*pbv1.RecoverFromSocialSharesResponse, error) {
+	if s.identityMgr == nil || s.identityMgr.Recovery == nil {
+		return nil, status.Error(codes.FailedPrecondition, "identity recovery service is not initialized")
+	}
+	if len(req.GetCustodianAddrs()) == 0 && len(req.GetSharePayloads()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "at least one custodian_addr or share_payload is required")
+	}
+	userID, devID, cert, used, err := s.identityMgr.Recovery.RecoverFromSocialShares(
+		ctx,
+		req.GetOwnerUserId(),
+		req.GetRecoveryId(),
+		req.GetCustodianAddrs(),
+		req.GetSharePayloads(),
+		req.GetRecoveryPassphrase(),
+		req.GetDeviceName(),
+	)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "recover from social shares: %v", err)
+	}
+	return &pbv1.RecoverFromSocialSharesResponse{
+		UserId:            userID,
+		DeviceId:          devID,
+		DeviceCertificate: cert,
+		SharesUsed:        used,
+	}, nil
 }

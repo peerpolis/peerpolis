@@ -16,6 +16,7 @@ import (
 	"github.com/peerpolis/peerpolis/internal/control"
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
 	"github.com/peerpolis/peerpolis/internal/data"
+	"github.com/peerpolis/peerpolis/internal/identity"
 	"github.com/peerpolis/peerpolis/internal/indexer"
 	"github.com/peerpolis/peerpolis/internal/search"
 	"github.com/peerpolis/peerpolis/internal/storage"
@@ -36,6 +37,7 @@ type Node struct {
 	repo           *storage.Repository
 	host           *control.Host
 	groupMgr       *control.GroupManager
+	identityMgr    *identity.Manager
 	authTransport  *data.AuthTransport
 	dedupStore     *data.DedupStore
 	swarmEngine    *data.SwarmEngine
@@ -177,6 +179,21 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	}
 	n.groupMgr = groupMgr
 
+	if err := identity.EnsureLocalDeviceRecorded(ctx, id, n.repo); err != nil {
+		return nil, fmt.Errorf("record local device: %w", err)
+	}
+
+	identityMgr, err := identity.NewManager(host.Raw(), id, n.repo, identity.ManagerConfig{
+		Paths:      paths,
+		Passphrase: []byte(passphrase),
+		Bridge:     &identityControlBridge{host: host, gm: groupMgr},
+		Logger:     logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init identity manager: %w", err)
+	}
+	n.identityMgr = identityMgr
+
 	authTransport, err := data.NewAuthTransport(host.Raw(), data.AuthTransportConfig{
 		DirectListenAddr: fileCfg.DataPlane.PrivateDirectAddr,
 		Logger:           logger,
@@ -272,7 +289,12 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	n.contractEngine = contractEngine
 
 	groupMgr.SetEventHook(contractEngine.HandleGroupEvent)
-	authTransport.SetPeerAdmissionFunc(contractEngine.ValidatePeerDownloadAllowed)
+	authTransport.SetPeerAdmissionFunc(func(pctx context.Context, groupID string, remotePeerID string) (bool, error) {
+		if groupMgr.IsPeerRevoked(pctx, remotePeerID) {
+			return false, nil
+		}
+		return contractEngine.ValidatePeerDownloadAllowed(pctx, groupID, remotePeerID)
+	})
 
 	mountWatcher, err := indexer.NewWatcher(func(wctx context.Context, target indexer.WatchTarget) {
 		mounts, merr := n.repo.ListShareMounts(wctx, target.GroupID)
@@ -352,6 +374,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	grpcSrv.AttachSearchAndChannels(searchIdx, channelMgr)
 	grpcSrv.AttachUltrapeer(ultrapeer)
 	grpcSrv.AttachContractEngine(contractEngine)
+	grpcSrv.AttachIdentityManager(identityMgr)
 	grpcSrv.SetHTTPStreamBaseURL(httpStreamSrv.BaseURL())
 	grpcSrv.SetPrivateBTAddr(authTransport.DirectAddr())
 	n.grpcSrv = grpcSrv
@@ -575,6 +598,12 @@ func (n *Node) closeResources(ctx context.Context) error {
 		}
 		n.dedupStore = nil
 	}
+	if n.identityMgr != nil {
+		if err := n.identityMgr.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close identity manager: %w", err))
+		}
+		n.identityMgr = nil
+	}
 	if n.groupMgr != nil {
 		if err := n.groupMgr.Close(); err != nil {
 			errs = append(errs, fmt.Errorf("close group manager: %w", err))
@@ -620,6 +649,14 @@ func (n *Node) UserID() string {
 	return n.identity.UserID()
 }
 
+// DeviceID returns the node's canonical DeviceID.
+func (n *Node) DeviceID() string {
+	if n.identity == nil {
+		return ""
+	}
+	return n.identity.DeviceID()
+}
+
 // PeerID returns the node's libp2p PeerID string.
 func (n *Node) PeerID() string {
 	if n.host == nil {
@@ -638,6 +675,18 @@ func (n *Node) P2PAddrs() []string {
 
 func loadOrCreateIdentity(paths config.Paths, deviceName string, passphrase []byte, logger *slog.Logger) (*ppcrypto.Identity, error) {
 	now := time.Now().UTC()
+	if paths.DeviceKeyPath != "" {
+		if _, err := os.Stat(paths.DeviceKeyPath); err == nil {
+			id, lerr := ppcrypto.LoadPairedDeviceFiles(paths.DeviceKeyPath, paths.NodeKeyPath, paths.DeviceCertPath, passphrase, now)
+			if lerr != nil {
+				return nil, fmt.Errorf("load persisted paired device identity: %w", lerr)
+			}
+			logger.Info("loaded persisted paired device identity", "user_id", id.UserID(), "device_name", id.DeviceCertificate().GetDeviceName())
+			return id, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("stat device key %q: %w", paths.DeviceKeyPath, err)
+		}
+	}
 	if _, err := os.Stat(paths.UserKeyPath); err == nil {
 		id, lerr := ppcrypto.LoadIdentityFiles(paths.UserKeyPath, paths.NodeKeyPath, paths.DeviceCertPath, passphrase, now)
 		if lerr != nil {

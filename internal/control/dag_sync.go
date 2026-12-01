@@ -15,6 +15,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
+	"github.com/peerpolis/peerpolis/internal/identity"
 	"github.com/peerpolis/peerpolis/internal/storage"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"google.golang.org/protobuf/proto"
@@ -149,6 +150,19 @@ func (gm *GroupManager) verifyRemoteHello(ctx context.Context, group *storage.Gr
 	now := gm.clock()
 	if err := VerifyDeviceCertMatchesPeer(&cert, remotePeer, now); err != nil {
 		return err
+	}
+
+	// Reject revoked devices at the sync handshake boundary.
+	if devID, derr := ppcrypto.EffectiveDeviceID(&cert); derr == nil {
+		if rev, rerr := gm.repo.IsDeviceRevoked(ctx, devID); rerr == nil && rev {
+			return fmt.Errorf("sync hello rejected: %w", identity.ErrDeviceRevoked)
+		}
+	}
+	if rev, rerr := gm.repo.IsDevicePubKeyRevoked(ctx, cert.NodePubKey); rerr == nil && rev {
+		return fmt.Errorf("sync hello rejected: %w", identity.ErrDeviceRevoked)
+	}
+	if rev, rerr := gm.repo.IsDevicePubKeyRevoked(ctx, ppcrypto.EffectiveDevicePubKey(&cert)); rerr == nil && rev {
+		return fmt.Errorf("sync hello rejected: %w", identity.ErrDeviceRevoked)
 	}
 
 	// Tier 0 (Self-Group) strictly requires the same master UserKey on both devices.
@@ -358,6 +372,7 @@ func (gm *GroupManager) sendSyncEvents(w io.Writer, group *storage.GroupRecord, 
 }
 
 func (gm *GroupManager) receiveSyncEvents(ctx context.Context, r *bufio.Reader, group *storage.GroupRecord, remotePeer peer.ID) error {
+	var pendingRotations []*pbv1.GroupKeyRotationPayload
 	for {
 		msg, err := readSealedSyncMessage(r, group)
 		if err != nil {
@@ -365,14 +380,23 @@ func (gm *GroupManager) receiveSyncEvents(ctx context.Context, r *bufio.Reader, 
 		}
 		switch msg.Kind {
 		case syncKindDone:
+			for _, rot := range pendingRotations {
+				if aerr := gm.applyInboundKeyRotation(ctx, rot); aerr != nil {
+					gm.logger.Warn("sync: apply inbound key rotation failed", "group_id", group.GroupID, "err", aerr)
+				}
+			}
 			return nil
 		case syncKindEvent:
 			var ev pbv1.GroupEvent
 			if err := proto.Unmarshal(msg.EventBytes, &ev); err != nil {
 				return fmt.Errorf("unmarshal synced group event: %w", err)
 			}
-			if _, err := gm.validateAndPersistEvent(ctx, group, &ev); err != nil {
+			inserted, rot, err := gm.validateAndPersistEvent(ctx, group, &ev)
+			if err != nil {
 				return fmt.Errorf("ingest synced event from %s: %w", remotePeer.String(), err)
+			}
+			if inserted && rot != nil {
+				pendingRotations = append(pendingRotations, rot)
 			}
 		default:
 			return fmt.Errorf("unexpected sync message kind %q", msg.Kind)

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"time"
 
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"google.golang.org/protobuf/proto"
@@ -39,7 +40,8 @@ func CanonicalDeviceCertBytes(cert *pbv1.DeviceCertificate) ([]byte, error) {
 	return MarshalDeterministic(cloned)
 }
 
-// ComputeGroupEventID returns the hex SHA-256 of fields 2-8 of GroupEvent.
+// ComputeGroupEventID returns the hex SHA-256 of canonical GroupEvent fields
+// (with event_id, signature, and device_signature zeroed).
 func ComputeGroupEventID(ev *pbv1.GroupEvent) (string, error) {
 	if ev == nil {
 		return "", errors.New("compute event_id: nil group event")
@@ -50,12 +52,23 @@ func ComputeGroupEventID(ev *pbv1.GroupEvent) (string, error) {
 	}
 	cloned.EventId = ""
 	cloned.Signature = nil
+	cloned.DeviceSignature = nil
 	b, err := MarshalDeterministic(cloned)
 	if err != nil {
 		return "", fmt.Errorf("compute event_id: %w", err)
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+func canonicalGroupEventSigningBytes(ev *pbv1.GroupEvent) ([]byte, error) {
+	cloned, ok := proto.Clone(ev).(*pbv1.GroupEvent)
+	if !ok {
+		return nil, errors.New("canonical group event: unexpected clone type")
+	}
+	cloned.Signature = nil
+	cloned.DeviceSignature = nil
+	return MarshalDeterministic(cloned)
 }
 
 // SignGroupEvent populates ev.EventId and signs ev deterministically with priv.
@@ -74,13 +87,7 @@ func SignGroupEvent(priv ed25519.PrivateKey, ev *pbv1.GroupEvent) error {
 	}
 	ev.EventId = eventID
 
-	cloned, ok := proto.Clone(ev).(*pbv1.GroupEvent)
-	if !ok {
-		return errors.New("sign group event: unexpected clone type")
-	}
-	cloned.Signature = nil
-
-	canonical, err := MarshalDeterministic(cloned)
+	canonical, err := canonicalGroupEventSigningBytes(ev)
 	if err != nil {
 		return fmt.Errorf("sign group event: %w", err)
 	}
@@ -88,7 +95,88 @@ func SignGroupEvent(priv ed25519.PrivateKey, ev *pbv1.GroupEvent) error {
 	return nil
 }
 
-// VerifyGroupEvent validates ev.EventId and ev.Signature against ev.AuthorUserKey.
+// SignGroupEventWithDevice signs ev with both the root userPriv and the authoring device's
+// delegated key, attaching author_device_id and author_device_cert for multi-device attribution.
+func SignGroupEventWithDevice(
+	userPriv ed25519.PrivateKey,
+	devicePriv ed25519.PrivateKey,
+	cert *pbv1.DeviceCertificate,
+	ev *pbv1.GroupEvent,
+) error {
+	if len(userPriv) != ed25519.PrivateKeySize {
+		return errors.New("sign group event with device: invalid user private key length")
+	}
+	if ev == nil {
+		return errors.New("sign group event with device: nil group event")
+	}
+	if cert != nil && len(devicePriv) == ed25519.PrivateKeySize {
+		devID, err := EffectiveDeviceID(cert)
+		if err != nil {
+			return fmt.Errorf("sign group event with device: %w", err)
+		}
+		ev.AuthorDeviceId = devID
+		ev.AuthorDeviceCert = proto.Clone(cert).(*pbv1.DeviceCertificate)
+	}
+	ev.AuthorUserKey = append([]byte(nil), userPriv.Public().(ed25519.PublicKey)...)
+	eventID, err := ComputeGroupEventID(ev)
+	if err != nil {
+		return fmt.Errorf("sign group event with device: %w", err)
+	}
+	ev.EventId = eventID
+
+	canonical, err := canonicalGroupEventSigningBytes(ev)
+	if err != nil {
+		return fmt.Errorf("sign group event with device: %w", err)
+	}
+	ev.Signature = ed25519.Sign(userPriv, canonical)
+	if cert != nil && len(devicePriv) == ed25519.PrivateKeySize {
+		ev.DeviceSignature = ed25519.Sign(devicePriv, canonical)
+	}
+	return nil
+}
+
+// SignGroupEventDelegated signs ev on a paired/delegated device (without root userPriv) using
+// devicePriv and its root-signed DeviceCertificate.
+func SignGroupEventDelegated(
+	devicePriv ed25519.PrivateKey,
+	cert *pbv1.DeviceCertificate,
+	ev *pbv1.GroupEvent,
+) error {
+	if len(devicePriv) != ed25519.PrivateKeySize {
+		return errors.New("sign group event delegated: invalid device private key length")
+	}
+	if cert == nil || len(cert.UserPubKey) != ed25519.PublicKeySize {
+		return errors.New("sign group event delegated: valid device certificate is required")
+	}
+	if ev == nil {
+		return errors.New("sign group event delegated: nil group event")
+	}
+	devID, err := EffectiveDeviceID(cert)
+	if err != nil {
+		return fmt.Errorf("sign group event delegated: %w", err)
+	}
+	ev.AuthorUserKey = append([]byte(nil), cert.UserPubKey...)
+	ev.AuthorDeviceId = devID
+	ev.AuthorDeviceCert = proto.Clone(cert).(*pbv1.DeviceCertificate)
+	ev.Signature = nil
+
+	eventID, err := ComputeGroupEventID(ev)
+	if err != nil {
+		return fmt.Errorf("sign group event delegated: %w", err)
+	}
+	ev.EventId = eventID
+
+	canonical, err := canonicalGroupEventSigningBytes(ev)
+	if err != nil {
+		return fmt.Errorf("sign group event delegated: %w", err)
+	}
+	ev.DeviceSignature = ed25519.Sign(devicePriv, canonical)
+	return nil
+}
+
+// VerifyGroupEvent validates ev.EventId and verifies all attached signatures:
+// root ev.Signature against ev.AuthorUserKey, and/or delegated ev.DeviceSignature against
+// a root-signed ev.AuthorDeviceCert bound to ev.AuthorUserKey.
 func VerifyGroupEvent(ev *pbv1.GroupEvent) error {
 	if ev == nil {
 		return errors.New("verify group event: nil group event")
@@ -96,8 +184,11 @@ func VerifyGroupEvent(ev *pbv1.GroupEvent) error {
 	if len(ev.AuthorUserKey) != ed25519.PublicKeySize {
 		return errors.New("verify group event: invalid author_user_key length")
 	}
-	if len(ev.Signature) != ed25519.SignatureSize {
-		return errors.New("verify group event: invalid signature length")
+
+	hasRootSig := len(ev.Signature) > 0
+	hasDeviceProof := len(ev.DeviceSignature) > 0 || ev.AuthorDeviceCert != nil || ev.AuthorDeviceId != ""
+	if !hasRootSig && !hasDeviceProof {
+		return errors.New("verify group event: missing signature")
 	}
 
 	expectedID, err := ComputeGroupEventID(ev)
@@ -108,19 +199,46 @@ func VerifyGroupEvent(ev *pbv1.GroupEvent) error {
 		return fmt.Errorf("verify group event: event_id mismatch (got %q, want %q)", ev.EventId, expectedID)
 	}
 
-	cloned, ok := proto.Clone(ev).(*pbv1.GroupEvent)
-	if !ok {
-		return errors.New("verify group event: unexpected clone type")
-	}
-	cloned.Signature = nil
-
-	canonical, err := MarshalDeterministic(cloned)
+	canonical, err := canonicalGroupEventSigningBytes(ev)
 	if err != nil {
 		return fmt.Errorf("verify group event: %w", err)
 	}
-	if !ed25519.Verify(ed25519.PublicKey(ev.AuthorUserKey), canonical, ev.Signature) {
-		return errors.New("verify group event: invalid signature")
+
+	if hasRootSig {
+		if len(ev.Signature) != ed25519.SignatureSize {
+			return errors.New("verify group event: invalid signature length")
+		}
+		if !ed25519.Verify(ed25519.PublicKey(ev.AuthorUserKey), canonical, ev.Signature) {
+			return errors.New("verify group event: invalid signature")
+		}
 	}
+
+	if hasDeviceProof {
+		if ev.AuthorDeviceCert == nil {
+			return errors.New("verify group event: missing author_device_cert")
+		}
+		if len(ev.DeviceSignature) != ed25519.SignatureSize {
+			return errors.New("verify group event: invalid device_signature length")
+		}
+		if err := VerifyDeviceCertificate(ev.AuthorDeviceCert, time.Time{}); err != nil {
+			return fmt.Errorf("verify group event: invalid author_device_cert: %w", err)
+		}
+		if !bytes.Equal(ev.AuthorDeviceCert.UserPubKey, ev.AuthorUserKey) {
+			return errors.New("verify group event: author_device_cert user_pub_key mismatch")
+		}
+		derivedDevID, err := EffectiveDeviceID(ev.AuthorDeviceCert)
+		if err != nil {
+			return fmt.Errorf("verify group event: %w", err)
+		}
+		if ev.AuthorDeviceId != "" && ev.AuthorDeviceId != derivedDevID {
+			return fmt.Errorf("verify group event: author_device_id %q does not match certificate %q", ev.AuthorDeviceId, derivedDevID)
+		}
+		devPub := EffectiveDevicePubKey(ev.AuthorDeviceCert)
+		if !ed25519.Verify(devPub, canonical, ev.DeviceSignature) {
+			return errors.New("verify group event: invalid device_signature")
+		}
+	}
+
 	return nil
 }
 
