@@ -76,6 +76,9 @@ const (
 	DaemonService_GetGroupSession_FullMethodName            = "/peerpolis.v1.DaemonService/GetGroupSession"
 	DaemonService_WatchGroupSession_FullMethodName          = "/peerpolis.v1.DaemonService/WatchGroupSession"
 	DaemonService_GetStremioBridgeInfo_FullMethodName       = "/peerpolis.v1.DaemonService/GetStremioBridgeInfo"
+	DaemonService_OpenDebridPublicStream_FullMethodName     = "/peerpolis.v1.DaemonService/OpenDebridPublicStream"
+	DaemonService_GetTransferStatus_FullMethodName          = "/peerpolis.v1.DaemonService/GetTransferStatus"
+	DaemonService_WatchTransfers_FullMethodName             = "/peerpolis.v1.DaemonService/WatchTransfers"
 )
 
 // DaemonServiceClient is the client API for DaemonService service.
@@ -152,6 +155,10 @@ type DaemonServiceClient interface {
 	GetGroupSession(ctx context.Context, in *GetGroupSessionRequest, opts ...grpc.CallOption) (*GetGroupSessionResponse, error)
 	WatchGroupSession(ctx context.Context, in *WatchGroupSessionRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchGroupSessionEvent], error)
 	GetStremioBridgeInfo(ctx context.Context, in *GetStremioBridgeInfoRequest, opts ...grpc.CallOption) (*GetStremioBridgeInfoResponse, error)
+	// Milestone 11: Debrid-to-Swarm Ingestion & Live Transfer Progress Telemetry
+	OpenDebridPublicStream(ctx context.Context, in *OpenDebridPublicStreamRequest, opts ...grpc.CallOption) (*OpenDebridPublicStreamResponse, error)
+	GetTransferStatus(ctx context.Context, in *GetTransferStatusRequest, opts ...grpc.CallOption) (*GetTransferStatusResponse, error)
+	WatchTransfers(ctx context.Context, in *WatchTransfersRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TransferStatusEvent], error)
 }
 
 type daemonServiceClient struct {
@@ -750,6 +757,45 @@ func (c *daemonServiceClient) GetStremioBridgeInfo(ctx context.Context, in *GetS
 	return out, nil
 }
 
+func (c *daemonServiceClient) OpenDebridPublicStream(ctx context.Context, in *OpenDebridPublicStreamRequest, opts ...grpc.CallOption) (*OpenDebridPublicStreamResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OpenDebridPublicStreamResponse)
+	err := c.cc.Invoke(ctx, DaemonService_OpenDebridPublicStream_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetTransferStatus(ctx context.Context, in *GetTransferStatusRequest, opts ...grpc.CallOption) (*GetTransferStatusResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetTransferStatusResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetTransferStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) WatchTransfers(ctx context.Context, in *WatchTransfersRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TransferStatusEvent], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &DaemonService_ServiceDesc.Streams[2], DaemonService_WatchTransfers_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchTransfersRequest, TransferStatusEvent]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaemonService_WatchTransfersClient = grpc.ServerStreamingClient[TransferStatusEvent]
+
 // DaemonServiceServer is the server API for DaemonService service.
 // All implementations must embed UnimplementedDaemonServiceServer
 // for forward compatibility.
@@ -824,6 +870,10 @@ type DaemonServiceServer interface {
 	GetGroupSession(context.Context, *GetGroupSessionRequest) (*GetGroupSessionResponse, error)
 	WatchGroupSession(*WatchGroupSessionRequest, grpc.ServerStreamingServer[WatchGroupSessionEvent]) error
 	GetStremioBridgeInfo(context.Context, *GetStremioBridgeInfoRequest) (*GetStremioBridgeInfoResponse, error)
+	// Milestone 11: Debrid-to-Swarm Ingestion & Live Transfer Progress Telemetry
+	OpenDebridPublicStream(context.Context, *OpenDebridPublicStreamRequest) (*OpenDebridPublicStreamResponse, error)
+	GetTransferStatus(context.Context, *GetTransferStatusRequest) (*GetTransferStatusResponse, error)
+	WatchTransfers(*WatchTransfersRequest, grpc.ServerStreamingServer[TransferStatusEvent]) error
 	mustEmbedUnimplementedDaemonServiceServer()
 }
 
@@ -1004,6 +1054,15 @@ func (UnimplementedDaemonServiceServer) WatchGroupSession(*WatchGroupSessionRequ
 }
 func (UnimplementedDaemonServiceServer) GetStremioBridgeInfo(context.Context, *GetStremioBridgeInfoRequest) (*GetStremioBridgeInfoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetStremioBridgeInfo not implemented")
+}
+func (UnimplementedDaemonServiceServer) OpenDebridPublicStream(context.Context, *OpenDebridPublicStreamRequest) (*OpenDebridPublicStreamResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenDebridPublicStream not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetTransferStatus(context.Context, *GetTransferStatusRequest) (*GetTransferStatusResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetTransferStatus not implemented")
+}
+func (UnimplementedDaemonServiceServer) WatchTransfers(*WatchTransfersRequest, grpc.ServerStreamingServer[TransferStatusEvent]) error {
+	return status.Error(codes.Unimplemented, "method WatchTransfers not implemented")
 }
 func (UnimplementedDaemonServiceServer) mustEmbedUnimplementedDaemonServiceServer() {}
 func (UnimplementedDaemonServiceServer) testEmbeddedByValue()                       {}
@@ -2038,6 +2097,53 @@ func _DaemonService_GetStremioBridgeInfo_Handler(srv interface{}, ctx context.Co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_OpenDebridPublicStream_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OpenDebridPublicStreamRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).OpenDebridPublicStream(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_OpenDebridPublicStream_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).OpenDebridPublicStream(ctx, req.(*OpenDebridPublicStreamRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetTransferStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetTransferStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetTransferStatus(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetTransferStatus_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetTransferStatus(ctx, req.(*GetTransferStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_WatchTransfers_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchTransfersRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(DaemonServiceServer).WatchTransfers(m, &grpc.GenericServerStream[WatchTransfersRequest, TransferStatusEvent]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaemonService_WatchTransfersServer = grpc.ServerStreamingServer[TransferStatusEvent]
+
 // DaemonService_ServiceDesc is the grpc.ServiceDesc for DaemonService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -2265,6 +2371,14 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "GetStremioBridgeInfo",
 			Handler:    _DaemonService_GetStremioBridgeInfo_Handler,
 		},
+		{
+			MethodName: "OpenDebridPublicStream",
+			Handler:    _DaemonService_OpenDebridPublicStream_Handler,
+		},
+		{
+			MethodName: "GetTransferStatus",
+			Handler:    _DaemonService_GetTransferStatus_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
@@ -2275,6 +2389,11 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "WatchGroupSession",
 			Handler:       _DaemonService_WatchGroupSession_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "WatchTransfers",
+			Handler:       _DaemonService_WatchTransfers_Handler,
 			ServerStreams: true,
 		},
 	},

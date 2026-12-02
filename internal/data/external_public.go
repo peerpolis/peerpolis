@@ -445,6 +445,7 @@ func (e *SwarmEngine) prepareExternalStreamInfo(
 	if info.HasV2() {
 		go watchV2PieceLayerHashes(es.torrent)
 	}
+	e.registerExternalTransfer(es, es.torrent, tf, fileIndex)
 
 	filePath := externalFileDisplayPath(tf)
 	mimeType := indexer.DetectMimeType(path.Base(filePath))
@@ -493,6 +494,17 @@ func (e *SwarmEngine) OpenExternalStreamReader(
 	}
 	if fileIndex < 0 {
 		return nil, FileMeta{}, fmt.Errorf("%w: negative file_index %d", ErrInvalidFileIndex, fileIndex)
+	}
+
+	// Active Debrid transfers are served first from their immediate HTTPS-backed block cache; the
+	// loopback Range URL is the same /stream/external/{info_hash}/{file_index} endpoint.
+	if stream := e.lookupDebridStreamByHash(normHash, fileIndex); stream != nil {
+		stream.touch()
+		reader, meta, err := stream.OpenReader(ctx)
+		if err != nil {
+			return nil, FileMeta{}, err
+		}
+		return reader, meta, nil
 	}
 
 	e.mu.Lock()
@@ -557,6 +569,10 @@ func (e *SwarmEngine) OpenExternalStreamReader(
 	}
 
 	releaseOnErr = false
+	transferID := e.registerExternalTransfer(es, es.torrent, tf, fileIndex)
+	if transferID != "" {
+		e.markTransferStreaming(transferID)
+	}
 	return &streamReadSeekCloser{
 		torrent:     es.torrent,
 		file:        tf,
@@ -568,6 +584,11 @@ func (e *SwarmEngine) OpenExternalStreamReader(
 		fileLength:  tf.Length(),
 		onClose: func(p *StreamPiecePlan) {
 			e.releaseExternalStreamReader(es, p)
+		},
+		observer: func(offset int64) {
+			if e.transfers != nil && transferID != "" {
+				e.transfers.SetReadOffset(transferID, offset)
+			}
 		},
 	}, meta, nil
 }

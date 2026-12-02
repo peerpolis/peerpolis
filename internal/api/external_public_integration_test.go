@@ -42,6 +42,7 @@ type externalTestNode struct {
 	swarm      *data.SwarmEngine
 	httpStream *api.HTTPStreamServer
 	client     pbv1.DaemonServiceClient
+	stop       func()
 }
 
 func startExternalTestNode(t *testing.T, name string, enablePublicTrackers bool) *externalTestNode {
@@ -81,18 +82,20 @@ func startExternalTestNode(t *testing.T, name string, enablePublicTrackers bool)
 		t.Fatalf("NewAuthTransport: %v", err)
 	}
 	engine, err := data.NewSwarmEngine(data.SwarmEngineConfig{
-		Identity:             id,
-		ManifestsDir:         paths.ManifestsDir,
-		StreamCacheDir:       paths.StreamCacheDir,
-		Auth:                 auth,
-		Groups:               &m5GroupCtxAdapter{gm: gm},
-		StreamCatalog:        api.NewStreamCatalogAdapter(repo, gm),
-		PublicListenAddr:     "127.0.0.1:0",
-		EnablePublicDHT:      false,
-		EnablePublicTrackers: enablePublicTrackers,
-		EnablePublicPEX:      false,
-		DisablePublicUTP:     true,
-		DisablePublicIPv6:    true,
+		Identity:                  id,
+		ManifestsDir:              paths.ManifestsDir,
+		StreamCacheDir:            paths.StreamCacheDir,
+		Auth:                      auth,
+		Groups:                    &m5GroupCtxAdapter{gm: gm},
+		StreamCatalog:             api.NewStreamCatalogAdapter(repo, gm),
+		PublicListenAddr:          "127.0.0.1:0",
+		EnablePublicDHT:           false,
+		EnablePublicTrackers:      enablePublicTrackers,
+		EnablePublicPEX:           false,
+		DisablePublicUTP:          true,
+		DisablePublicIPv6:         true,
+		AllowLoopbackDebridHTTP:   true,
+		TransferTelemetryInterval: 25 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("NewSwarmEngine: %v", err)
@@ -125,21 +128,28 @@ func startExternalTestNode(t *testing.T, name string, enablePublicTrackers bool)
 		defer srvWG.Done()
 		_ = httpStreamSrv.Serve(srvCtx)
 	}()
+	go func() {
+		_ = engine.RunTransferTelemetry(srvCtx)
+	}()
 
 	conn, err := grpc.NewClient("unix://"+sockPath, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatalf("grpc.NewClient: %v", err)
 	}
 
-	t.Cleanup(func() {
-		_ = conn.Close()
-		srvCancel()
-		srvWG.Wait()
-		_ = engine.Close()
-		_ = gm.Close()
-		_ = h.Close()
-		_ = db.Close(context.Background())
-	})
+	var stopOnce sync.Once
+	stop := func() {
+		stopOnce.Do(func() {
+			_ = conn.Close()
+			srvCancel()
+			srvWG.Wait()
+			_ = engine.Close()
+			_ = gm.Close()
+			_ = h.Close()
+			_ = db.Close(context.Background())
+		})
+	}
+	t.Cleanup(stop)
 
 	return &externalTestNode{
 		paths:      paths,
@@ -147,6 +157,7 @@ func startExternalTestNode(t *testing.T, name string, enablePublicTrackers bool)
 		swarm:      engine,
 		httpStream: httpStreamSrv,
 		client:     pbv1.NewDaemonServiceClient(conn),
+		stop:       stop,
 	}
 }
 

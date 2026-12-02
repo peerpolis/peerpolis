@@ -1692,6 +1692,142 @@ func (s *GRPCServer) GetStremioBridgeInfo(_ context.Context, _ *pbv1.GetStremioB
 	}, nil
 }
 
+// Milestone 11: Debrid-to-Swarm Ingestion & Live Transfer Progress Telemetry RPC handlers
+
+// OpenDebridPublicStream joins an external torrent exclusively on SwarmEngine's publicClient
+// (NoUpload:false permanently enforced), begins immediate HTTPS-backed playback, and asynchronously
+// verifies torrent pieces before reciprocally seeding them to public BitTorrent peers.
+func (s *GRPCServer) OpenDebridPublicStream(ctx context.Context, req *pbv1.OpenDebridPublicStreamRequest) (*pbv1.OpenDebridPublicStreamResponse, error) {
+	if s.swarm == nil {
+		return nil, status.Error(codes.FailedPrecondition, "data plane is not initialized")
+	}
+	if s.httpStreamBaseURL == "" {
+		return nil, status.Error(codes.FailedPrecondition, "http streaming server is not configured")
+	}
+	info, err := s.swarm.OpenDebridPublicStream(ctx, data.DebridStreamRequest{
+		InfoHash:    req.GetInfoHash(),
+		MagnetURI:   req.GetMagnetUri(),
+		Trackers:    req.GetTrackers(),
+		FileIndex:   int(req.GetFileIndex()),
+		FilePath:    req.GetFilePath(),
+		SizeBytes:   req.GetSizeBytes(),
+		HTTPSURL:    req.GetHttpsUrl(),
+		MimeType:    req.GetMimeType(),
+		HTTPHeaders: req.GetHttpHeaders(),
+	})
+	if err != nil {
+		return nil, mapDebridGRPCError("open debrid public stream", err)
+	}
+	return &pbv1.OpenDebridPublicStreamResponse{
+		TransferId: info.TransferID,
+		InfoHash:   info.InfoHash,
+		FileIndex:  int32(info.FileIndex),
+		FilePath:   info.FilePath,
+		SizeBytes:  info.SizeBytes,
+		MimeType:   info.MimeType,
+		StreamUrl:  BuildExternalStreamURL(s.httpStreamBaseURL, info.InfoHash, info.FileIndex),
+		SwarmStats: &pbv1.SwarmStats{
+			Seeders:  info.Stats.Seeders,
+			Leechers: info.Stats.Leechers,
+			Peers:    info.Stats.Peers,
+		},
+		Transfer: info.Status,
+	}, nil
+}
+
+// GetTransferStatus returns active and recently finished transfer snapshots, optionally filtered.
+func (s *GRPCServer) GetTransferStatus(_ context.Context, req *pbv1.GetTransferStatusRequest) (*pbv1.GetTransferStatusResponse, error) {
+	if s.swarm == nil || s.swarm.TransferTracker() == nil {
+		return nil, status.Error(codes.FailedPrecondition, "transfer telemetry is not initialized")
+	}
+	filter, err := transferFilterFromProto(req.GetTransferId(), req.GetInfoHash(), req.GetPiecesRoot(), nil)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "get transfer status: %v", err)
+	}
+	transfers := s.swarm.TransferTracker().Snapshot(filter)
+	if len(transfers) == 0 && (filter.TransferID != "" || filter.PiecesRootHex != "" || len(filter.InfoHashAliases) > 0) {
+		return nil, status.Error(codes.NotFound, "transfer not found")
+	}
+	return &pbv1.GetTransferStatusResponse{Transfers: transfers}, nil
+}
+
+// WatchTransfers streams throttled live transfer telemetry until the client cancels.
+func (s *GRPCServer) WatchTransfers(req *pbv1.WatchTransfersRequest, stream pbv1.DaemonService_WatchTransfersServer) error {
+	if s.swarm == nil || s.swarm.TransferTracker() == nil {
+		return status.Error(codes.FailedPrecondition, "transfer telemetry is not initialized")
+	}
+	filter, err := transferFilterFromProto(req.GetTransferId(), req.GetInfoHash(), req.GetPiecesRoot(), req.GetSourceKinds())
+	if err != nil {
+		return status.Errorf(codes.InvalidArgument, "watch transfers: %v", err)
+	}
+	minInterval := time.Duration(req.GetMinIntervalMs()) * time.Millisecond
+	events := s.swarm.TransferTracker().Subscribe(stream.Context(), filter, minInterval)
+	for {
+		select {
+		case <-stream.Context().Done():
+			return nil
+		case ev, ok := <-events:
+			if !ok {
+				return nil
+			}
+			if ev == nil || ev.GetStatus() == nil {
+				continue
+			}
+			if err := stream.Send(ev); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func transferFilterFromProto(transferID, infoHash, piecesRoot string, kinds []pbv1.TransferSourceKind) (data.TransferFilter, error) {
+	filter := data.TransferFilter{
+		TransferID:  strings.TrimSpace(transferID),
+		SourceKinds: kinds,
+	}
+	if trimmed := strings.TrimSpace(infoHash); trimmed != "" {
+		if len(trimmed) != 40 && len(trimmed) != 64 {
+			return filter, errors.New("info_hash must be 40-char v1 or 64-char v2 hex")
+		}
+		if _, err := hex.DecodeString(trimmed); err != nil {
+			return filter, errors.New("info_hash must be hexadecimal")
+		}
+		filter.InfoHashAliases = []string{strings.ToLower(trimmed)}
+	}
+	if trimmed := strings.TrimSpace(piecesRoot); trimmed != "" {
+		if len(trimmed) != sha256.Size*2 {
+			return filter, errors.New("pieces_root must be 64-char hex")
+		}
+		if _, err := hex.DecodeString(trimmed); err != nil {
+			return filter, errors.New("pieces_root must be hexadecimal")
+		}
+		filter.PiecesRootHex = strings.ToLower(trimmed)
+	}
+	return filter, nil
+}
+
+func mapDebridGRPCError(op string, err error) error {
+	switch {
+	case errors.Is(err, data.ErrInvalidDebridSource),
+		errors.Is(err, data.ErrDebridSchemeNotAllowed),
+		errors.Is(err, data.ErrDebridLoopbackForbidden),
+		errors.Is(err, data.ErrDebridSizeMismatch):
+		return status.Errorf(codes.InvalidArgument, "%s: %v", op, err)
+	case errors.Is(err, data.ErrDebridTorrentConflict):
+		return status.Errorf(codes.AlreadyExists, "%s: %v", op, err)
+	case errors.Is(err, data.ErrDebridStreamNotFound), errors.Is(err, data.ErrExternalStreamNotFound):
+		return status.Errorf(codes.NotFound, "%s: %v", op, err)
+	case errors.Is(err, data.ErrDebridUpstream):
+		return status.Errorf(codes.Unavailable, "%s: %v", op, err)
+	case errors.Is(err, context.DeadlineExceeded):
+		return status.Errorf(codes.DeadlineExceeded, "%s: %v", op, err)
+	case errors.Is(err, context.Canceled):
+		return status.Errorf(codes.Canceled, "%s: %v", op, err)
+	default:
+		return status.Errorf(codes.Internal, "%s: %v", op, err)
+	}
+}
+
 func mapSessionGRPCError(op string, err error) error {
 	switch {
 	case errors.Is(err, storage.ErrNotFound):

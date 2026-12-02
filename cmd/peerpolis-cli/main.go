@@ -179,6 +179,9 @@ func run(args []string, out io.Writer) error {
 	case "stremio":
 		return runStremioCommand(ctx, client, rest[1:], asJSON, out)
 
+	case "transfers":
+		return runTransfersCommand(ctx, client, rest[1:], asJSON, out)
+
 	default:
 		printUsage(out)
 		return fmt.Errorf("unknown command %q", rest[0])
@@ -2240,6 +2243,185 @@ func runStremioCommand(ctx context.Context, client pbv1.DaemonServiceClient, arg
 	return err
 }
 
+func runTransfersCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("usage: peerpolis-cli transfers <list|watch> [flags]")
+	}
+	switch args[0] {
+	case "list":
+		fs := flag.NewFlagSet("transfers list", flag.ContinueOnError)
+		var (
+			transferID string
+			infoHash   string
+			piecesRoot string
+			kinds      stringListFlag
+		)
+		fs.StringVar(&transferID, "id", "", "Optional transfer ID filter")
+		fs.StringVar(&infoHash, "info-hash", "", "Optional info hash filter (40-char v1 or 64-char v2 hex)")
+		fs.StringVar(&piecesRoot, "pieces-root", "", "Optional 64-char hex pieces_root filter")
+		fs.Var(&kinds, "kind", "Optional transfer kind filter: debrid, external, group (repeatable or comma-separated)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if _, err := parseTransferKinds(kinds); err != nil {
+			return err
+		}
+		resp, err := client.GetTransferStatus(ctx, &pbv1.GetTransferStatusRequest{
+			TransferId: transferID,
+			InfoHash:   infoHash,
+			PiecesRoot: piecesRoot,
+		})
+		if err != nil {
+			return fmt.Errorf("transfers list: %w", err)
+		}
+		filtered := filterTransferStatuses(resp.GetTransfers(), kinds)
+		if asJSON {
+			return writeJSON(out, filtered)
+		}
+		if len(filtered) == 0 {
+			_, err := fmt.Fprintln(out, "no active transfers")
+			return err
+		}
+		for _, st := range filtered {
+			if err := printTransferStatus(out, st); err != nil {
+				return err
+			}
+		}
+		return nil
+
+	case "watch":
+		fs := flag.NewFlagSet("transfers watch", flag.ContinueOnError)
+		var (
+			transferID string
+			infoHash   string
+			piecesRoot string
+			kinds      stringListFlag
+			intervalMS uint
+		)
+		fs.StringVar(&transferID, "id", "", "Optional transfer ID filter")
+		fs.StringVar(&infoHash, "info-hash", "", "Optional info hash filter")
+		fs.StringVar(&piecesRoot, "pieces-root", "", "Optional pieces_root filter")
+		fs.Var(&kinds, "kind", "Optional transfer kind filter: debrid, external, group")
+		fs.UintVar(&intervalMS, "interval-ms", 250, "Minimum event interval in milliseconds")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		sourceKinds, err := parseTransferKinds(kinds)
+		if err != nil {
+			return err
+		}
+		watchCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		stream, err := client.WatchTransfers(watchCtx, &pbv1.WatchTransfersRequest{
+			TransferId:    transferID,
+			InfoHash:      infoHash,
+			PiecesRoot:    piecesRoot,
+			SourceKinds:   sourceKinds,
+			MinIntervalMs: uint32(intervalMS),
+		})
+		if err != nil {
+			return fmt.Errorf("transfers watch: %w", err)
+		}
+		for {
+			ev, err := stream.Recv()
+			if err != nil {
+				if errors.Is(err, io.EOF) || watchCtx.Err() != nil {
+					return nil
+				}
+				return fmt.Errorf("transfers watch recv: %w", err)
+			}
+			if asJSON {
+				if werr := writeJSON(out, ev); werr != nil {
+					return werr
+				}
+				continue
+			}
+			st := ev.GetStatus()
+			if st == nil {
+				continue
+			}
+			if _, werr := fmt.Fprintf(out, "[%s] %s\n", ev.GetKind().String(), formatTransferStatusLine(st)); werr != nil {
+				return werr
+			}
+		}
+
+	default:
+		return fmt.Errorf("unknown transfers subcommand %q (expected list or watch)", args[0])
+	}
+}
+
+func filterTransferStatuses(statuses []*pbv1.TransferStatus, kinds stringListFlag) []*pbv1.TransferStatus {
+	if len(kinds) == 0 {
+		return statuses
+	}
+	allowed := make(map[pbv1.TransferSourceKind]struct{}, len(kinds))
+	for _, raw := range kinds {
+		if kind, err := parseTransferKind(raw); err == nil {
+			allowed[kind] = struct{}{}
+		}
+	}
+	out := make([]*pbv1.TransferStatus, 0, len(statuses))
+	for _, st := range statuses {
+		if _, ok := allowed[st.GetSourceKind()]; ok {
+			out = append(out, st)
+		}
+	}
+	return out
+}
+
+func parseTransferKinds(kinds stringListFlag) ([]pbv1.TransferSourceKind, error) {
+	if len(kinds) == 0 {
+		return nil, nil
+	}
+	out := make([]pbv1.TransferSourceKind, 0, len(kinds))
+	seen := make(map[pbv1.TransferSourceKind]struct{}, len(kinds))
+	for _, raw := range kinds {
+		kind, err := parseTransferKind(raw)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := seen[kind]; ok {
+			continue
+		}
+		seen[kind] = struct{}{}
+		out = append(out, kind)
+	}
+	return out, nil
+}
+
+func parseTransferKind(raw string) (pbv1.TransferSourceKind, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "debrid", "debrid_hybrid", "hybrid":
+		return pbv1.TransferSourceKind_TRANSFER_SOURCE_KIND_DEBRID_HYBRID, nil
+	case "external", "external_torrent", "public":
+		return pbv1.TransferSourceKind_TRANSFER_SOURCE_KIND_EXTERNAL_TORRENT, nil
+	case "group", "peerpolis_group":
+		return pbv1.TransferSourceKind_TRANSFER_SOURCE_KIND_PEERPOLIS_GROUP, nil
+	default:
+		return pbv1.TransferSourceKind_TRANSFER_SOURCE_KIND_UNSPECIFIED, fmt.Errorf("invalid transfer kind %q (expected debrid, external, or group)", raw)
+	}
+}
+
+func printTransferStatus(out io.Writer, st *pbv1.TransferStatus) error {
+	_, err := fmt.Fprintln(out, formatTransferStatusLine(st))
+	return err
+}
+
+func formatTransferStatusLine(st *pbv1.TransferStatus) string {
+	if st == nil {
+		return "transfer=none"
+	}
+	pct := 0.0
+	if st.GetTotalBytes() > 0 {
+		pct = float64(st.GetBytesDownloaded()) / float64(st.GetTotalBytes()) * 100
+	}
+	return fmt.Sprintf("transfer_id=%s kind=%s state=%s file_index=%d info_hash=%s file=%q bytes=%d/%d (%.1f%%) buffer=%d down_bps=%d up_bps=%d seeders=%d peers=%d error=%q",
+		st.GetTransferId(), st.GetSourceKind().String(), st.GetState().String(),
+		st.GetFileIndex(), st.GetInfoHash(), st.GetFilePath(),
+		st.GetBytesDownloaded(), st.GetTotalBytes(), pct, st.GetBufferReadyBytes(),
+		st.GetDownloadBps(), st.GetUploadBps(), st.GetSeeders(), st.GetPeers(), st.GetErrorMessage())
+}
+
 func printUsage(out io.Writer) {
 	_, _ = fmt.Fprintln(out, `Usage: peerpolis-cli [--addr ADDR] [--json] <command> [args]
 
@@ -2257,6 +2439,8 @@ Commands:
   session status [--group <group_id>]
   session cmd --group <group_id> --type <play|pause|seek|set-track|queue-add|queue-remove|queue-reorder|queue-next|reaction|transfer-host> [flags]
   session watch [--group <group_id>]
+  transfers list [--id <transfer_id>] [--info-hash <hex>] [--pieces-root <hex>] [--kind debrid|external|group]
+  transfers watch [--id <transfer_id>] [--info-hash <hex>] [--pieces-root <hex>] [--kind debrid|external|group] [--interval-ms N]
   stremio url
   identity [export-mnemonic | recover --mnemonic "<24 words>" | social-split --threshold M --peers <uids> | social-recover --shares <files> | --peers <addrs> --owner <uid>]
   device pair [--ttl 5m] [--name <label>] [--qr] [--wait]

@@ -48,6 +48,13 @@ type Config struct {
 	// (useful for hermetic tests and offline deployments; NoUpload remains permanently false).
 	DisablePublicBTNetwork bool
 
+	// AllowLoopbackDebridHTTP permits plain http:// Debrid sources only for loopback addresses
+	// (hermetic httptest verification). Production Debrid sources must use https.
+	AllowLoopbackDebridHTTP bool
+
+	// TransferTelemetryInterval overrides the live transfer sampling cadence (default 500ms).
+	TransferTelemetryInterval time.Duration
+
 	// Federated Ultrapeer Search settings (Milestone 6A).
 	IsUltrapeer             bool
 	UltrapeerBootstrapAddrs []string

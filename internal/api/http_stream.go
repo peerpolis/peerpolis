@@ -334,10 +334,19 @@ func (s *HTTPStreamServer) handleExternalStream(w http.ResponseWriter, r *http.R
 		switch {
 		case errors.Is(err, context.Canceled):
 			return
-		case errors.Is(err, data.ErrInvalidExternalTorrent), errors.Is(err, data.ErrInvalidFileIndex):
+		case errors.Is(err, data.ErrInvalidExternalTorrent),
+			errors.Is(err, data.ErrInvalidFileIndex),
+			errors.Is(err, data.ErrInvalidDebridSource),
+			errors.Is(err, data.ErrDebridSchemeNotAllowed),
+			errors.Is(err, data.ErrDebridLoopbackForbidden),
+			errors.Is(err, data.ErrDebridSizeMismatch):
 			http.Error(w, err.Error(), http.StatusBadRequest)
-		case errors.Is(err, data.ErrExternalStreamNotFound):
+		case errors.Is(err, data.ErrDebridTorrentConflict):
+			http.Error(w, "external public stream conflicts with an active swarm", http.StatusConflict)
+		case errors.Is(err, data.ErrExternalStreamNotFound), errors.Is(err, data.ErrDebridStreamNotFound):
 			http.Error(w, "external public stream not found", http.StatusNotFound)
+		case errors.Is(err, data.ErrDebridUpstream):
+			http.Error(w, "debrid upstream source failed", http.StatusBadGateway)
 		default:
 			s.logger.Warn("http external stream open failed",
 				"info_hash", infoHashHex,
@@ -353,6 +362,9 @@ func (s *HTTPStreamServer) handleExternalStream(w http.ResponseWriter, r *http.R
 	fileName := meta.FileName
 	if fileName == "" {
 		fileName = fmt.Sprintf("%s-%d", infoHashHex, fileIndex)
+	}
+	if meta.TransferID != "" {
+		w.Header().Set("X-PeerPolis-Transfer-Id", meta.TransferID)
 	}
 	serveStreamContent(w, r, reader, fileName, meta.MimeType, meta.ModTime)
 }

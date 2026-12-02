@@ -56,6 +56,7 @@ type FileMeta struct {
 	ModTime      time.Time
 	Visibility   pbv1.SwarmVisibility
 	Source       string // "mount", "pool", "dedup", or "stream_cache"
+	TransferID   string // Milestone 11 live transfer telemetry correlation (optional)
 }
 
 // StreamCatalogEntry holds the authorized catalog & local storage lookup results for (groupID, piecesRoot).
@@ -344,6 +345,10 @@ func (e *SwarmEngine) OpenStream(ctx context.Context, groupID string, piecesRoot
 	}
 	meta.SizeBytes = tf.Length()
 
+	transferID := e.registerGroupTransfer(gctx.GroupID, entry, as.torrent, tf)
+	if transferID != "" {
+		e.markTransferStreaming(transferID)
+	}
 	return &streamReadSeekCloser{
 		torrent:     as.torrent,
 		file:        tf,
@@ -355,6 +360,11 @@ func (e *SwarmEngine) OpenStream(ctx context.Context, groupID string, piecesRoot
 		fileLength:  tf.Length(),
 		onClose: func(p *StreamPiecePlan) {
 			e.releaseStreamReader(as, p)
+		},
+		observer: func(offset int64) {
+			if e.transfers != nil && transferID != "" {
+				e.transfers.SetReadOffset(transferID, offset)
+			}
 		},
 	}, meta, nil
 }
@@ -534,6 +544,8 @@ func (e *SwarmEngine) CleanStreamCache(ctx context.Context, maxAge time.Duration
 		sizeBytes  uint64
 		expired    bool
 		isExternal bool
+		isDebrid   bool
+		debrid     *debridStream
 	}
 
 	e.mu.RLock()
@@ -575,6 +587,26 @@ func (e *SwarmEngine) CleanStreamCache(ctx context.Context, maxAge time.Duration
 			isExternal: true,
 		})
 	}
+	for _, stream := range e.debridStreamsSnapshotLocked() {
+		if stream == nil || stream.cacheDir == "" {
+			continue
+		}
+		dirBytes := dirSizeBytes(stream.cacheDir)
+		totalBytes += dirBytes
+		if stream.activeReaders() > 0 {
+			continue
+		}
+		expired := maxAge > 0 && now.Sub(stream.lastAccessTime()) >= maxAge
+		idle = append(idle, cacheCandidate{
+			key:        stream.transferID,
+			dir:        stream.cacheDir,
+			lastAccess: stream.lastAccessTime(),
+			sizeBytes:  dirBytes,
+			expired:    expired,
+			isDebrid:   true,
+			debrid:     stream,
+		})
+	}
 	e.mu.RUnlock()
 
 	sort.Slice(idle, func(i, j int) bool {
@@ -605,6 +637,7 @@ func (e *SwarmEngine) CleanStreamCache(ctx context.Context, maxAge time.Duration
 			e.deleteExternalAliasesLocked(c.key)
 			e.mu.Unlock()
 
+			e.completeExternalTransfers(es)
 			if es.ownsTorrent {
 				if es.torrent != nil {
 					es.torrent.Drop()
@@ -620,6 +653,21 @@ func (e *SwarmEngine) CleanStreamCache(ctx context.Context, maxAge time.Duration
 					}
 				}
 			}
+			reclaimedBytes += c.sizeBytes
+			if totalBytes >= c.sizeBytes {
+				totalBytes -= c.sizeBytes
+			} else {
+				totalBytes = 0
+			}
+			evictedSwarms++
+			continue
+		}
+
+		if c.isDebrid {
+			if c.debrid == nil || c.debrid.activeReaders() > 0 {
+				continue
+			}
+			e.dropDebridStream(c.key)
 			reclaimedBytes += c.sizeBytes
 			if totalBytes >= c.sizeBytes {
 				totalBytes -= c.sizeBytes
@@ -655,6 +703,7 @@ func (e *SwarmEngine) CleanStreamCache(ctx context.Context, maxAge time.Duration
 				errs = append(errs, rerr)
 			}
 		}
+		e.completeGroupTransfer(c.groupID, c.infoHashV2)
 		reclaimedBytes += c.sizeBytes
 		if totalBytes >= c.sizeBytes {
 			totalBytes -= c.sizeBytes
@@ -677,12 +726,19 @@ type streamReadSeekCloser struct {
 	fileOffset  int64
 	fileLength  int64
 	onClose     func(*StreamPiecePlan)
+	observer    func(offset int64)
 
 	closeOnce sync.Once
 }
 
 func (s *streamReadSeekCloser) Read(p []byte) (int, error) {
-	return s.reader.Read(p)
+	n, err := s.reader.Read(p)
+	if n > 0 && s.observer != nil {
+		if pos, serr := s.reader.Seek(0, io.SeekCurrent); serr == nil {
+			s.observer(pos)
+		}
+	}
+	return n, err
 }
 
 func (s *streamReadSeekCloser) Seek(offset int64, whence int) (int64, error) {
@@ -697,6 +753,9 @@ func (s *streamReadSeekCloser) Seek(offset int64, whence int) (int64, error) {
 		for i := plan.Readahead.Begin + 1; i < plan.Readahead.End; i++ {
 			s.torrent.Piece(i).SetPriority(torrent.PiecePriorityReadahead)
 		}
+	}
+	if s.observer != nil {
+		s.observer(newPos)
 	}
 	return newPos, nil
 }

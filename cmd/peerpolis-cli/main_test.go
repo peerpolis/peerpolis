@@ -319,3 +319,33 @@ func TestCLIMilestone9SessionAndStremio(t *testing.T) {
 		t.Fatalf("unexpected session leave output: %s", out.String())
 	}
 }
+
+func TestCLIMilestone11TransfersCommands(t *testing.T) {
+	n := startCLITestNode(t, "cli-m11")
+
+	var out bytes.Buffer
+	if err := run([]string{"--addr", n.GRPCAddr(), "transfers", "list"}, &out); err != nil {
+		t.Fatalf("transfers list: %v", err)
+	}
+	if !strings.Contains(out.String(), "no active transfers") {
+		t.Fatalf("unexpected transfers list output: %s", out.String())
+	}
+
+	out.Reset()
+	if err := run([]string{"--addr", n.GRPCAddr(), "--json", "transfers", "list", "--kind", "debrid"}, &out); err != nil {
+		t.Fatalf("transfers list --json: %v", err)
+	}
+	if strings.TrimSpace(out.String()) != "[]" {
+		t.Fatalf("expected empty JSON transfer list, got: %s", out.String())
+	}
+
+	if err := run([]string{"--addr", n.GRPCAddr(), "transfers"}, &out); err == nil {
+		t.Fatal("expected usage error for missing transfers subcommand")
+	}
+	if err := run([]string{"--addr", n.GRPCAddr(), "transfers", "bogus"}, &out); err == nil {
+		t.Fatal("expected error for unknown transfers subcommand")
+	}
+	if err := run([]string{"--addr", n.GRPCAddr(), "transfers", "list", "--kind", "bogus"}, &out); err == nil {
+		t.Fatal("expected error for unknown --kind filter")
+	}
+}

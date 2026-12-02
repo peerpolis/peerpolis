@@ -110,17 +110,19 @@ func startM2TestNode(t *testing.T, name string, autoSelf bool) *m2TestNode {
 	}
 
 	engine, err := NewSwarmEngine(SwarmEngineConfig{
-		Identity:             id,
-		ManifestsDir:         paths.ManifestsDir,
-		Auth:                 auth,
-		Groups:               &testGroupContextProvider{gm: gm},
-		PublishPEX:           gm.PublishPrivatePEX,
-		PublicListenAddr:     "127.0.0.1:0",
-		EnablePublicDHT:      false, // Hermetic test: no external internet DHT
-		EnablePublicTrackers: false, // Hermetic test: no external internet trackers
-		EnablePublicPEX:      true,
-		DisablePublicUTP:     true,
-		DisablePublicIPv6:    true,
+		Identity:                  id,
+		ManifestsDir:              paths.ManifestsDir,
+		Auth:                      auth,
+		Groups:                    &testGroupContextProvider{gm: gm},
+		PublishPEX:                gm.PublishPrivatePEX,
+		PublicListenAddr:          "127.0.0.1:0",
+		EnablePublicDHT:           false, // Hermetic test: no external internet DHT
+		EnablePublicTrackers:      false, // Hermetic test: no external internet trackers
+		EnablePublicPEX:           true,
+		DisablePublicUTP:          true,
+		DisablePublicIPv6:         true,
+		AllowLoopbackDebridHTTP:   true,
+		TransferTelemetryInterval: 25 * time.Millisecond,
 	})
 	if err != nil {
 		_ = auth.Close()

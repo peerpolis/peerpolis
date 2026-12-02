@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -109,6 +110,13 @@ type SwarmEngineConfig struct {
 	// without recreating SwarmEngine or dropping active swarms).
 	UploadRateLimiter   *rate.Limiter
 	DownloadRateLimiter *rate.Limiter
+
+	// Milestone 11: Debrid-to-swarm ingestion. AllowLoopbackDebridHTTP permits plain http:// URLs
+	// targeting 127.0.0.1/::1/localhost for hermetic httptest.NewServer verification only.
+	// DebridHTTPClient is an optional test override; production uses a hardened pure-Go client.
+	AllowLoopbackDebridHTTP   bool
+	TransferTelemetryInterval time.Duration
+	DebridHTTPClient          *http.Client
 }
 
 // SwarmThroughputSnapshot extends SwarmStats with computed instantaneous upload/download rates.
@@ -177,6 +185,19 @@ type SwarmEngine struct {
 
 	rateMu      sync.Mutex
 	rateSamples map[string]swarmRateSample
+
+	// Milestone 11 state.
+	debridSwarms            map[string]*debridSwarm
+	debridInflight          map[string]*debridOpenCall
+	transferBindings        map[string]*transferBinding
+	transfers               *TransferTracker
+	debridHTTPClient        *http.Client
+	debridDownloadLimiter   *rate.Limiter
+	allowLoopbackDebridHTTP bool
+	telemetryInterval       time.Duration
+	rootCtx                 context.Context
+	rootCancel              context.CancelFunc
+	debridWG                sync.WaitGroup
 }
 
 // NewSwarmEngine initializes both physically separated anacrolix/torrent clients using
@@ -294,27 +315,50 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		return nil, fmt.Errorf("new swarm engine: init publicClient: %w", err)
 	}
 
+	rootCtx, rootCancel := context.WithCancel(context.Background())
+	telemetryInterval := cfg.TransferTelemetryInterval
+	if telemetryInterval <= 0 {
+		telemetryInterval = 500 * time.Millisecond
+	}
+	if telemetryInterval < 50*time.Millisecond {
+		telemetryInterval = 50 * time.Millisecond
+	}
+	debridHTTPClient := cfg.DebridHTTPClient
+	if debridHTTPClient == nil {
+		debridHTTPClient = newDebridHTTPClient(cfg.AllowLoopbackDebridHTTP)
+	}
+
 	return &SwarmEngine{
-		identity:          cfg.Identity,
-		manifestsDir:      cfg.ManifestsDir,
-		streamCacheDir:    streamCacheDir,
-		dedupStore:        cfg.DedupStore,
-		auth:              cfg.Auth,
-		groups:            cfg.Groups,
-		streamCatalog:     cfg.StreamCatalog,
-		clock:             clock,
-		logger:            logger,
-		privateClient:     privateClient,
-		publicClient:      publicClient,
-		publicNoUpload:    pubCfg.NoUpload,
-		publishPEX:        cfg.PublishPEX,
-		swarms:            make(map[string]*activeSwarm),
-		pendingPeers:      make(map[string][]PeerEndpoint),
-		externalSwarms:    make(map[string]*externalSwarm),
-		externalAliases:   make(map[string]string),
-		externalInspects:  make(map[metainfo.Hash]*externalInspect),
-		externalInfoCache: make(map[metainfo.Hash]cachedExternalInfo),
-		rateSamples:       make(map[string]swarmRateSample),
+		identity:                cfg.Identity,
+		manifestsDir:            cfg.ManifestsDir,
+		streamCacheDir:          streamCacheDir,
+		dedupStore:              cfg.DedupStore,
+		auth:                    cfg.Auth,
+		groups:                  cfg.Groups,
+		streamCatalog:           cfg.StreamCatalog,
+		clock:                   clock,
+		logger:                  logger,
+		privateClient:           privateClient,
+		publicClient:            publicClient,
+		publicNoUpload:          pubCfg.NoUpload,
+		publishPEX:              cfg.PublishPEX,
+		swarms:                  make(map[string]*activeSwarm),
+		pendingPeers:            make(map[string][]PeerEndpoint),
+		externalSwarms:          make(map[string]*externalSwarm),
+		externalAliases:         make(map[string]string),
+		externalInspects:        make(map[metainfo.Hash]*externalInspect),
+		externalInfoCache:       make(map[metainfo.Hash]cachedExternalInfo),
+		rateSamples:             make(map[string]swarmRateSample),
+		debridSwarms:            make(map[string]*debridSwarm),
+		debridInflight:          make(map[string]*debridOpenCall),
+		transferBindings:        make(map[string]*transferBinding),
+		transfers:               NewTransferTracker(0, clock, logger),
+		debridHTTPClient:        debridHTTPClient,
+		debridDownloadLimiter:   cfg.DownloadRateLimiter,
+		allowLoopbackDebridHTTP: cfg.AllowLoopbackDebridHTTP,
+		telemetryInterval:       telemetryInterval,
+		rootCtx:                 rootCtx,
+		rootCancel:              rootCancel,
 	}, nil
 }
 
@@ -404,12 +448,43 @@ func (e *SwarmEngine) ActiveStorageSnapshot() (activeStreamDirs, activePoolDirs,
 			activeStreamDirs = append(activeStreamDirs, es.streamCacheDir)
 		}
 	}
+	for _, stream := range e.debridStreamsSnapshotLocked() {
+		if stream != nil && stream.cacheDir != "" {
+			activeStreamDirs = append(activeStreamDirs, stream.cacheDir)
+		}
+	}
 	e.mu.RUnlock()
 
 	if e.dedupStore != nil {
 		activeDedupRoots = e.dedupStore.ActiveRootHexes()
 	}
 	return activeStreamDirs, activePoolDirs, activeDedupRoots
+}
+
+func (e *SwarmEngine) debridStreamsSnapshotLocked() []*debridStream {
+	if len(e.debridSwarms) == 0 {
+		return nil
+	}
+	seen := make(map[*debridStream]struct{})
+	var out []*debridStream
+	for _, swarm := range e.debridSwarms {
+		if swarm == nil {
+			continue
+		}
+		swarm.mu.RLock()
+		for _, stream := range swarm.streams {
+			if stream == nil {
+				continue
+			}
+			if _, ok := seen[stream]; ok {
+				continue
+			}
+			seen[stream] = struct{}{}
+			out = append(out, stream)
+		}
+		swarm.mu.RUnlock()
+	}
+	return out
 }
 
 // RepairPoolSwarm marks corrupted pieces dirty (preserving intact pieces on disk), restarts the
@@ -966,6 +1041,32 @@ func (e *SwarmEngine) ensureSwarmInternal(
 	pubFn := e.publishPEX
 	e.mu.Unlock()
 
+	if e.transfers != nil {
+		transferID := groupTransferID(groupID, v2Hash[:])
+		aliases := []string{v2Hash.HexString()}
+		if hasV1 {
+			aliases = append(aliases, v1Hash.HexString())
+		}
+		e.transfers.Register(TransferRegistration{
+			TransferID:      transferID,
+			GroupID:         groupID,
+			InfoHash:        v2Hash.HexString(),
+			InfoHashAliases: aliases,
+			SourceKind:      pbv1.TransferSourceKind_TRANSFER_SOURCE_KIND_PEERPOLIS_GROUP,
+			TotalBytes:      manifest.GetTotalSizeBytes(),
+		})
+		if st := e.transfers.Get(transferID); st != nil && st.GetState() == pbv1.TransferState_TRANSFER_STATE_BUFFERING {
+			_ = e.transfers.SetState(transferID, pbv1.TransferState_TRANSFER_STATE_DOWNLOADING, "")
+		}
+		e.registerTransferBinding(transferID, &transferBinding{
+			transferID: transferID,
+			kind:       pbv1.TransferSourceKind_TRANSFER_SOURCE_KIND_PEERPOLIS_GROUP,
+			groupID:    groupID,
+			torrent:    t,
+			active:     as,
+		})
+	}
+
 	for _, ep := range pending {
 		if ierr := e.injectPeerIntoSwarm(ctx, gctx, as, ep); ierr != nil {
 			e.logger.Debug("inject buffered private pex peer failed", "group_id", groupID, "err", ierr)
@@ -1117,6 +1218,7 @@ func (e *SwarmEngine) DropSwarm(_ context.Context, groupID string, infoHashV2 []
 	delete(e.pendingPeers, key)
 	e.mu.Unlock()
 
+	e.completeGroupTransfer(groupID, infoHashV2)
 	if !ok {
 		if deleteData && e.dedupStore != nil && len(infoHashV2) == sha256.Size {
 			holderKey := "lease:" + groupID + ":" + hex.EncodeToString(infoHashV2)
@@ -1254,13 +1356,33 @@ func (e *SwarmEngine) Close() error {
 	for _, ins := range e.externalInspects {
 		extInspects = append(extInspects, ins)
 	}
+	debridSwarms := make([]*debridSwarm, 0, len(e.debridSwarms))
+	seenDebrid := make(map[*debridSwarm]struct{})
+	for _, swarm := range e.debridSwarms {
+		if swarm == nil {
+			continue
+		}
+		if _, ok := seenDebrid[swarm]; ok {
+			continue
+		}
+		seenDebrid[swarm] = struct{}{}
+		debridSwarms = append(debridSwarms, swarm)
+	}
 	e.swarms = make(map[string]*activeSwarm)
 	e.pendingPeers = make(map[string][]PeerEndpoint)
 	e.externalSwarms = make(map[string]*externalSwarm)
 	e.externalAliases = make(map[string]string)
 	e.externalInspects = make(map[metainfo.Hash]*externalInspect)
 	e.externalInfoCache = make(map[metainfo.Hash]cachedExternalInfo)
+	e.debridSwarms = make(map[string]*debridSwarm)
+	e.debridInflight = make(map[string]*debridOpenCall)
+	e.transferBindings = make(map[string]*transferBinding)
 	e.mu.Unlock()
+
+	if e.rootCancel != nil {
+		e.rootCancel()
+	}
+	e.debridWG.Wait()
 
 	for _, as := range active {
 		as.torrent.Drop()
@@ -1273,6 +1395,26 @@ func (e *SwarmEngine) Close() error {
 	for _, ins := range extInspects {
 		if ins.torrent != nil {
 			ins.torrent.Drop()
+		}
+	}
+	for _, swarm := range debridSwarms {
+		swarm.mu.Lock()
+		t := swarm.torrent
+		storage := swarm.storage
+		for _, stream := range swarm.streams {
+			if stream != nil {
+				stream.close()
+				if stream.cache != nil {
+					_ = stream.cache.CloseFile()
+				}
+			}
+		}
+		swarm.mu.Unlock()
+		if t != nil {
+			t.Drop()
+		}
+		if storage != nil {
+			_ = storage.Close()
 		}
 	}
 
@@ -1295,6 +1437,9 @@ func (e *SwarmEngine) Close() error {
 	}
 	if err := e.auth.Close(); err != nil {
 		errs = append(errs, err)
+	}
+	if e.transfers != nil {
+		e.transfers.Close()
 	}
 	return errors.Join(errs...)
 }

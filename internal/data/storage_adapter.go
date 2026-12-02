@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/torrent/metainfo"
@@ -202,4 +203,206 @@ func newFallbackClientStorage(baseDir string) storage.ClientImplCloser {
 		UsePartFiles:    g.Some(false),
 		DisableMmap:     true,
 	})
+}
+
+// debridTorrentStorage is the storage adapter used by a Debrid-ingested publicClient torrent.
+//
+// Bytes downloaded from the Debrid HTTPS source are written directly into per-file sparse cache
+// files (see debridBlockCache). This adapter exposes those same bytes to anacrolix/torrent with
+// absolute torrent-offset addressing so the library's own hasher can verify pieces against the
+// torrent metainfo (v1 piece hashes, BEP 52 v2 piece layers, or hybrid) and call MarkComplete on
+// success. Any bytes outside all attached file regions (multi-file boundary pieces or pieces
+// fetched from swarm peers) are kept in a torrent-wide sparse spill file.
+type debridTorrentStorage struct {
+	swarm *debridSwarm
+	spill *os.File
+
+	mu         sync.RWMutex
+	closed     bool
+	info       *metainfo.Info
+	completion map[int]bool
+}
+
+func newDebridTorrentStorage(swarm *debridSwarm, spillPath string, totalLength int64) (*debridTorrentStorage, error) {
+	f, err := os.OpenFile(spillPath, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open debrid spill file: %w", err)
+	}
+	if totalLength > 0 {
+		if err := f.Truncate(totalLength); err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("size debrid spill file: %w", err)
+		}
+	}
+	return &debridTorrentStorage{
+		swarm:      swarm,
+		spill:      f,
+		completion: make(map[int]bool),
+	}, nil
+}
+
+func (s *debridTorrentStorage) OpenTorrent(_ context.Context, info *metainfo.Info, _ metainfo.Hash) (storage.TorrentImpl, error) {
+	if info == nil {
+		return storage.TorrentImpl{}, fmt.Errorf("debrid storage: nil metainfo info")
+	}
+	s.mu.Lock()
+	s.info = info
+	if total := info.TotalLength(); total > 0 {
+		if err := s.spill.Truncate(total); err != nil {
+			s.mu.Unlock()
+			return storage.TorrentImpl{}, fmt.Errorf("size debrid spill file: %w", err)
+		}
+	}
+	s.mu.Unlock()
+	return storage.TorrentImpl{
+		Piece: func(p metainfo.Piece) storage.PieceImpl {
+			return &debridPieceImpl{storage: s, piece: p}
+		},
+		PieceWithHash: func(p metainfo.Piece, _ g.Option[[]byte]) storage.PieceImpl {
+			return &debridPieceImpl{storage: s, piece: p}
+		},
+		Close: s.Close,
+	}, nil
+}
+
+func (s *debridTorrentStorage) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
+	s.closed = true
+	if s.spill != nil {
+		return s.spill.Close()
+	}
+	return nil
+}
+
+func (s *debridTorrentStorage) readSpill(b []byte, off int64) (int, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed || s.spill == nil {
+		return 0, os.ErrClosed
+	}
+	return s.spill.ReadAt(b, off)
+}
+
+func (s *debridTorrentStorage) writeSpill(b []byte, off int64) (int, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed || s.spill == nil {
+		return 0, os.ErrClosed
+	}
+	return s.spill.WriteAt(b, off)
+}
+
+func (s *debridTorrentStorage) pieceCompletion(idx int) storage.Completion {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if complete, ok := s.completion[idx]; ok {
+		return storage.Completion{Ok: true, Complete: complete}
+	}
+	// Report "known incomplete" so anacrolix/torrent does not re-hash every piece when storage opens.
+	return storage.Completion{Ok: true, Complete: false}
+}
+
+type debridPieceImpl struct {
+	storage *debridTorrentStorage
+	piece   metainfo.Piece
+}
+
+func (p *debridPieceImpl) ReadAt(b []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, os.ErrInvalid
+	}
+	if off >= p.piece.Length() {
+		return 0, nil
+	}
+	if max := p.piece.Length() - off; int64(len(b)) > max {
+		b = b[:max]
+	}
+	abs := p.piece.Offset() + off
+	total := 0
+	region := p.storage.swarm
+	for len(b) > 0 {
+		r, rel, ok := region.regionAt(abs)
+		if !ok {
+			chunk := minInt(len(b), int(debridBlockSize))
+			n, err := p.storage.readSpill(b[:chunk], abs)
+			total += n
+			if err != nil && n == 0 {
+				return total, err
+			}
+			b = b[n:]
+			abs += int64(n)
+			if n == 0 {
+				return total, nil
+			}
+			continue
+		}
+		regionEnd := r.fileStart + r.fileLen
+		for len(b) > 0 && abs < regionEnd {
+			blockOff := (rel / debridBlockSize) * debridBlockSize
+			chunk := minInt(len(b), int(debridBlockSize-blockOff))
+			if chunk <= 0 {
+				chunk = minInt(len(b), 1)
+			}
+			var (
+				n   int
+				err error
+			)
+			if r.cache.blockDone(rel) {
+				n, err = r.cache.readAtDirect(b[:chunk], rel)
+			} else {
+				n, err = p.storage.readSpill(b[:chunk], abs)
+			}
+			total += n
+			if err != nil && n == 0 {
+				return total, err
+			}
+			b = b[n:]
+			abs += int64(n)
+			rel += int64(n)
+			if n == 0 {
+				return total, nil
+			}
+		}
+	}
+	return total, nil
+}
+
+func (p *debridPieceImpl) WriteAt(b []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, os.ErrInvalid
+	}
+	abs := p.piece.Offset() + off
+	if max := p.piece.Length() - off; int64(len(b)) > max {
+		b = b[:max]
+	}
+	return p.storage.writeSpill(b, abs)
+}
+
+func (p *debridPieceImpl) MarkComplete() error {
+	p.storage.mu.Lock()
+	p.storage.completion[p.piece.Index()] = true
+	p.storage.mu.Unlock()
+	return nil
+}
+
+func (p *debridPieceImpl) MarkNotComplete() error {
+	p.storage.mu.Lock()
+	p.storage.completion[p.piece.Index()] = false
+	p.storage.mu.Unlock()
+	return nil
+}
+
+func (p *debridPieceImpl) Completion() storage.Completion {
+	return p.storage.pieceCompletion(p.piece.Index())
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }

@@ -123,6 +123,9 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		fileCfg.DataPlane.EnablePublicTrackers = false
 		fileCfg.DataPlane.EnablePublicPEX = false
 	}
+	if cfg.AllowLoopbackDebridHTTP {
+		fileCfg.DataPlane.AllowLoopbackDebridHTTP = true
+	}
 	if cfg.IsUltrapeer {
 		fileCfg.Search.IsUltrapeer = true
 	}
@@ -260,23 +263,25 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	n.dedupStore = dedupStore
 
 	swarmEngine, err := data.NewSwarmEngine(data.SwarmEngineConfig{
-		Identity:             id,
-		ManifestsDir:         paths.ManifestsDir,
-		StreamCacheDir:       paths.StreamCacheDir,
-		DedupStore:           dedupStore,
-		Auth:                 authTransport,
-		Groups:               &groupContextAdapter{gm: groupMgr},
-		StreamCatalog:        api.NewStreamCatalogAdapter(n.repo, groupMgr),
-		PublishPEX:           groupMgr.PublishPrivatePEX,
-		Logger:               logger,
-		PublicListenAddr:     fileCfg.DataPlane.PublicListenAddr,
-		EnablePublicDHT:      fileCfg.DataPlane.EnablePublicDHT && !cfg.DisableDHT,
-		EnablePublicTrackers: fileCfg.DataPlane.EnablePublicTrackers,
-		EnablePublicPEX:      fileCfg.DataPlane.EnablePublicPEX,
-		DisablePublicUTP:     cfg.DisablePublicBTNetwork,
-		DisablePublicIPv6:    cfg.DisablePublicBTNetwork,
-		UploadRateLimiter:    bandwidthGov.TorrentUploadLimiter(),
-		DownloadRateLimiter:  bandwidthGov.TorrentDownloadLimiter(),
+		Identity:                  id,
+		ManifestsDir:              paths.ManifestsDir,
+		StreamCacheDir:            paths.StreamCacheDir,
+		DedupStore:                dedupStore,
+		Auth:                      authTransport,
+		Groups:                    &groupContextAdapter{gm: groupMgr},
+		StreamCatalog:             api.NewStreamCatalogAdapter(n.repo, groupMgr),
+		PublishPEX:                groupMgr.PublishPrivatePEX,
+		Logger:                    logger,
+		PublicListenAddr:          fileCfg.DataPlane.PublicListenAddr,
+		EnablePublicDHT:           fileCfg.DataPlane.EnablePublicDHT && !cfg.DisableDHT,
+		EnablePublicTrackers:      fileCfg.DataPlane.EnablePublicTrackers,
+		EnablePublicPEX:           fileCfg.DataPlane.EnablePublicPEX,
+		DisablePublicUTP:          cfg.DisablePublicBTNetwork,
+		DisablePublicIPv6:         cfg.DisablePublicBTNetwork,
+		UploadRateLimiter:         bandwidthGov.TorrentUploadLimiter(),
+		DownloadRateLimiter:       bandwidthGov.TorrentDownloadLimiter(),
+		AllowLoopbackDebridHTTP:   fileCfg.DataPlane.AllowLoopbackDebridHTTP,
+		TransferTelemetryInterval: cfg.TransferTelemetryInterval,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start swarm engine: %w", err)
@@ -627,6 +632,9 @@ func (n *Node) Start(ctx context.Context) error {
 	})
 	eg.Go(func() error {
 		return n.httpStreamSrv.Serve(gctx)
+	})
+	eg.Go(func() error {
+		return n.swarmEngine.RunTransferTelemetry(gctx)
 	})
 	if n.bandwidthGov != nil {
 		eg.Go(func() error {
