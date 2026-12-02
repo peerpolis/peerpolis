@@ -8,7 +8,7 @@ This document defines the architecture guardrails, engineering conventions, veri
 
 * **Canonical Specification:** `SPEC.md` (v1.2.0-draft) is the single source of truth for protocols, wire schemas, SQLite tables, interfaces, and milestones.
 * **Spec-First Changes:** Never silently alter Protobuf schemas, cryptographic primitives, SQLite table structures, or contract semantics. If an implementation constraint requires changing `SPEC.md`, stop, explain the trade-off, and propose the spec diff before modifying code.
-* **Language:** All code, comments, identifiers, Protobuf definitions, commit messages, tests, and documentation must be written in **English**.
+* **Language (Strict English Output):** All code, comments, identifiers, Protobuf definitions, commit messages, tests, and documentation must be written in **English**, regardless of the language used in user prompts.
 
 ---
 
