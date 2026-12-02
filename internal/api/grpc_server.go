@@ -23,14 +23,13 @@ import (
 	"github.com/peerpolis/peerpolis/internal/search"
 	"github.com/peerpolis/peerpolis/internal/session"
 	"github.com/peerpolis/peerpolis/internal/storage"
+	"github.com/peerpolis/peerpolis/internal/version"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
-
-const daemonVersion = "0.9.0-m9"
 
 // GRPCServer exposes the local DaemonService Control API over Unix Domain Socket or loopback TCP.
 type GRPCServer struct {
@@ -164,7 +163,7 @@ func NewGRPCServer(addr string, host *control.Host, groups *control.GroupManager
 		}
 		lis, err = net.Listen("unix", unixPath)
 		if err == nil {
-			if chmodErr := os.Chmod(unixPath, 0o600); chmodErr != nil {
+			if chmodErr := restrictUnixSocketPerms(unixPath); chmodErr != nil {
 				_ = lis.Close()
 				_ = os.Remove(unixPath)
 				return nil, fmt.Errorf("chmod unix socket %q: %w", unixPath, chmodErr)
@@ -240,7 +239,7 @@ func (s *GRPCServer) Stop() {
 
 func (s *GRPCServer) Ping(_ context.Context, _ *pbv1.PingRequest) (*pbv1.PingResponse, error) {
 	return &pbv1.PingResponse{
-		Version:       daemonVersion,
+		Version:       version.Short(),
 		UptimeSeconds: int64(time.Since(s.startedAt).Seconds()),
 	}, nil
 }
@@ -936,7 +935,7 @@ func (s *GRPCServer) GetNodeStatus(ctx context.Context, _ *pbv1.GetNodeStatusReq
 	}
 
 	return &pbv1.GetNodeStatusResponse{
-		Version:             daemonVersion,
+		Version:             version.Short(),
 		UptimeSeconds:       int64(time.Since(s.startedAt).Seconds()),
 		UserId:              id.UserID(),
 		NodePeerId:          s.host.PeerID().String(),

@@ -9,6 +9,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/peerpolis/peerpolis/internal/config"
+	"github.com/peerpolis/peerpolis/internal/version"
 )
 
 func resolveDefaultGRPCAddr() string {
@@ -36,12 +37,18 @@ func main() {
 func run(args []string) error {
 	fs := flag.NewFlagSet("peerpolis-tui", flag.ContinueOnError)
 	var (
-		addr    string
-		refresh time.Duration
+		addr        string
+		refresh     time.Duration
+		showVersion bool
 	)
 	fs.StringVar(&addr, "addr", resolveDefaultGRPCAddr(), "peerpolisd gRPC address (unix:///path/to/sock or 127.0.0.1:17421)")
 	fs.DurationVar(&refresh, "refresh", defaultRefreshInterval, "Dashboard telemetry refresh interval")
+	fs.BoolVar(&showVersion, "version", false, "Print build version and exit")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if showVersion {
+		_, err := fmt.Fprintf(os.Stdout, "peerpolis-tui %s\n", version.String())
 		return err
 	}
 

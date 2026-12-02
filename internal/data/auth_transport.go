@@ -293,11 +293,11 @@ func (t *AuthTransport) Dial(ctx context.Context, addr string) (net.Conn, error)
 		if err != nil {
 			lastErr = fmt.Errorf("decode peer_id %q: %w", route.endpoint.Libp2pPeerID, err)
 		} else if pid != t.libp2pHost.ID() {
-			s, err := t.libp2pHost.NewStream(ctx, pid, BTProtocolID)
-			if err != nil {
-				// Fall back to Circuit Relay v2 limited connection when peers are behind symmetric NAT.
-				s, err = t.libp2pHost.NewStream(network.WithAllowLimitedConn(ctx, "peerpolis-bt"), pid, BTProtocolID)
-			}
+			// Permit Circuit Relay v2 limited connections so isolated BEP 52 swarms work for
+			// symmetric-NAT peers. Opening directly with the allow-limited context avoids blocking
+			// in NewStream when the only available connection is a relayed one.
+			streamCtx := network.WithAllowLimitedConn(ctx, "peerpolis-bt")
+			s, err := t.libp2pHost.NewStream(streamCtx, pid, BTProtocolID)
 			if err != nil {
 				lastErr = fmt.Errorf("open %s to %s: %w", BTProtocolID, pid.String(), err)
 			} else {

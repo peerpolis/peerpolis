@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/peerpolis/peerpolis/internal/version"
 	"github.com/peerpolis/peerpolis/pkg/node"
 )
 
@@ -42,6 +43,7 @@ func run(args []string) error {
 		metricsAddr         string
 		enableStremioBridge bool
 		stremioToken        string
+		showVersion         bool
 	)
 	fs.StringVar(&dataDir, "data-dir", "", "Override XDG data directory")
 	fs.StringVar(&grpcAddr, "grpc-addr", "", "Override local gRPC listen address (e.g. unix:///path/to/sock or 127.0.0.1:17421)")
@@ -61,8 +63,13 @@ func run(args []string) error {
 	fs.StringVar(&metricsAddr, "metrics-addr", "", "Optional loopback-only Prometheus /metrics listen address (e.g. 127.0.0.1:17422)")
 	fs.BoolVar(&enableStremioBridge, "enable-stremio-bridge", false, "Enable opt-in loopback-only Stremio Addon Protocol v3 HTTP bridge")
 	fs.StringVar(&stremioToken, "stremio-token", "", "Optional high-entropy token for Stremio bridge (auto-generated if empty)")
+	fs.BoolVar(&showVersion, "version", false, "Print build version and exit")
 
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if showVersion {
+		_, err := fmt.Fprintf(os.Stdout, "peerpolisd %s\n", version.String())
 		return err
 	}
 

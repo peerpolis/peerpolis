@@ -15,6 +15,7 @@ import (
 
 	"github.com/peerpolis/peerpolis/internal/diag"
 	ppnet "github.com/peerpolis/peerpolis/internal/network"
+	"github.com/peerpolis/peerpolis/internal/version"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -41,6 +42,7 @@ func run(args []string) error {
 		circuitDataBytes       int64
 		disableDHT             bool
 		allowPrivateAddrs      bool
+		showVersion            bool
 	)
 	fs.StringVar(&dataDir, "data-dir", "", "Directory for persistent relay identity key (relay.key)")
 	fs.StringVar(&listenAddrsCSV, "listen-addrs", "/ip4/0.0.0.0/udp/4001/quic-v1,/ip4/0.0.0.0/tcp/4001", "Comma-separated libp2p listen multiaddrs")
@@ -55,8 +57,13 @@ func run(args []string) error {
 	fs.Int64Var(&circuitDataBytes, "circuit-data-bytes", ppnet.DefaultRelayCircuitDataBytes, "Maximum bytes relayed per direction per circuit")
 	fs.BoolVar(&disableDHT, "disable-dht", false, "Disable Kademlia DHT bootstrapper server")
 	fs.BoolVar(&allowPrivateAddrs, "allow-private-addrs", false, "Allow non-public/LAN addresses in Circuit Relay v2 reservations (for private networks/testing)")
+	fs.BoolVar(&showVersion, "version", false, "Print build version and exit")
 
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if showVersion {
+		_, err := fmt.Fprintf(os.Stdout, "peerpolis-relay %s\n", version.String())
 		return err
 	}
 

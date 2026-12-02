@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build, test, and race
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: gofmt
+        run: test -z "$(gofmt -s -l .)"
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: Build (CGO_ENABLED=0)
+        run: CGO_ENABLED=0 go build ./...
+
+      - name: Unit and integration tests (CGO_ENABLED=0)
+        run: CGO_ENABLED=0 go test -count=1 ./...
+
+      - name: Race detector
+        run: go test -race -count=1 ./pkg/... ./internal/... ./cmd/... ./testbed/chaos/...
+
+  cross-compile:
+    name: Cross-compile ${{ matrix.platform }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - linux/amd64
+          - linux/arm64
+          - windows/amd64
+          - darwin/arm64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build all binaries
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          goos="${PLATFORM%/*}"
+          goarch="${PLATFORM#*/}"
+          mkdir -p "${RUNNER_TEMP}/bin"
+          for cmd in peerpolisd peerpolis-cli peerpolis-relay peerpolis-tui; do
+            suffix=""
+            if [ "${goos}" = "windows" ]; then suffix=".exe"; fi
+            GOOS="${goos}" GOARCH="${goarch}" CGO_ENABLED=0 \
+              go build -trimpath -buildvcs=false \
+              -o "${RUNNER_TEMP}/bin/${cmd}-${goos}-${goarch}${suffix}" "./cmd/${cmd}"
+          done
+
+  lint-and-validate:
+    name: Lint shell, packaging, YAML, and compose
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: bash -n
+        run: bash -n scripts/release.sh testbed/run-chaos.sh testbed/scripts/impair.sh packaging/arch/PKGBUILD
+
+      - name: shellcheck
+        run: shellcheck scripts/release.sh testbed/run-chaos.sh testbed/scripts/impair.sh
+
+      - name: Validate YAML
+        run: |
+          ruby -e 'require "yaml"; ARGV.each { |f| YAML.load_file(f) }' \
+            .github/workflows/ci.yml \
+            .github/workflows/release.yml \
+            testbed/docker-compose.yml
+
+      - name: Validate Docker Compose topology
+        run: docker compose -f testbed/docker-compose.yml config --quiet
+
+  docker-chaos-testbed:
+    name: Docker chaos testbed
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    needs: [build-and-test]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run all chaos scenarios
+        run: ./testbed/run-chaos.sh --scenario all

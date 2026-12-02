@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -276,13 +277,34 @@ func (h *Host) PeerID() peer.ID {
 	return h.raw.ID()
 }
 
-// FullAddrs returns all listen multiaddrs suffixed with /p2p/<PeerID>.
+// FullAddrs returns all listen multiaddrs suffixed with /p2p/<PeerID>, followed by any
+// active Circuit Relay v2 /p2p-circuit multiaddrs so invites and identity responses advertise
+// relay reachability for symmetric-NAT peers.
 func (h *Host) FullAddrs() []string {
 	addrs := h.raw.Addrs()
-	out := make([]string, 0, len(addrs))
 	p2pSuffix := "/p2p/" + h.raw.ID().String()
+	out := make([]string, 0, len(addrs)+2)
+	seen := make(map[string]struct{}, len(addrs)+2)
 	for _, a := range addrs {
-		out = append(out, a.String()+p2pSuffix)
+		full := a.String() + p2pSuffix
+		if _, dup := seen[full]; dup {
+			continue
+		}
+		seen[full] = struct{}{}
+		out = append(out, full)
+	}
+	if h.natMgr != nil {
+		for _, relayAddr := range h.natMgr.Snapshot().ActiveRelayAddrs {
+			trimmed := strings.TrimSpace(relayAddr)
+			if trimmed == "" || !strings.Contains(trimmed, "/p2p-circuit") {
+				continue
+			}
+			if _, dup := seen[trimmed]; dup {
+				continue
+			}
+			seen[trimmed] = struct{}{}
+			out = append(out, trimmed)
+		}
 	}
 	return out
 }

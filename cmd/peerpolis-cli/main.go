@@ -20,6 +20,7 @@ import (
 	"github.com/peerpolis/peerpolis/internal/api"
 	"github.com/peerpolis/peerpolis/internal/config"
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
+	"github.com/peerpolis/peerpolis/internal/version"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -52,21 +53,31 @@ func run(args []string, out io.Writer) error {
 
 	rootFS := flag.NewFlagSet("peerpolis-cli", flag.ContinueOnError)
 	var (
-		addr    string
-		timeout time.Duration
-		asJSON  bool
+		addr        string
+		timeout     time.Duration
+		asJSON      bool
+		showVersion bool
 	)
 	rootFS.StringVar(&addr, "addr", defaultAddr, "peerpolisd gRPC address (unix:///path/to/sock or 127.0.0.1:17421)")
 	rootFS.DurationVar(&timeout, "timeout", 15*time.Second, "RPC timeout")
 	rootFS.BoolVar(&asJSON, "json", false, "Emit JSON output")
+	rootFS.BoolVar(&showVersion, "version", false, "Print build version and exit")
 
 	if err := rootFS.Parse(args); err != nil {
+		return err
+	}
+	if showVersion {
+		_, err := fmt.Fprintf(out, "peerpolis-cli %s\n", version.String())
 		return err
 	}
 	rest := rootFS.Args()
 	if len(rest) == 0 {
 		printUsage(out)
 		return errors.New("missing command")
+	}
+	if rest[0] == "version" {
+		_, err := fmt.Fprintf(out, "peerpolis-cli %s\n", version.String())
+		return err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -2233,6 +2244,7 @@ func printUsage(out io.Writer) {
 	_, _ = fmt.Fprintln(out, `Usage: peerpolis-cli [--addr ADDR] [--json] <command> [args]
 
 Commands:
+  version
   ping
   status
   diag

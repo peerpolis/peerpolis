@@ -301,7 +301,11 @@ func (gm *GroupManager) SyncGroupWithPeer(ctx context.Context, groupID string, r
 	syncCtx, cancel := context.WithTimeout(ctx, syncStreamTimeout)
 	defer cancel()
 
-	s, err := gm.host.Raw().NewStream(syncCtx, remotePeer, SyncProtocolID)
+	// Permit Circuit Relay v2 limited connections so Merkle-DAG sync works for symmetric-NAT peers.
+	// Using the allow-limited context directly (rather than a failed-then-retry dance) also avoids
+	// blocking on NewStream's connection selection when only a limited relayed connection exists.
+	streamCtx := network.WithAllowLimitedConn(syncCtx, "peerpolis-sync")
+	s, err := gm.host.Raw().NewStream(streamCtx, remotePeer, SyncProtocolID)
 	if err != nil {
 		return fmt.Errorf("sync group %s with %s: open stream: %w", groupID, remotePeer.String(), err)
 	}

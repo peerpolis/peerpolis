@@ -2,6 +2,8 @@
 /bin/
 /peerpolisd
 /peerpolis-cli
+/peerpolis-relay
+/peerpolis-tui
 *.exe
 *.out
 *.test
@@ -45,3 +47,6 @@ stream_cache/
 .vscode/
 *.swp
 *~
+
+# Release archives
+/dist/

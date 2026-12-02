@@ -1,0 +1,57 @@
+# Maintainer: PeerPolis maintainers <maintainers@peerpolis.org>
+# Arch Linux / AUR package template for the PeerPolis core repository.
+pkgname=peerpolis
+pkgver=0.10.0
+pkgrel=1
+pkgdesc="PeerPolis pure-Go P2P collective storage, streaming daemon, CLI, relay, and TUI"
+arch=('x86_64' 'aarch64')
+url="https://github.com/peerpolis/peerpolis"
+license=('GPL-3.0-or-later')
+depends=()
+makedepends=('go')
+options=('!emptydirs')
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+	cd "${srcdir}/${pkgname}-${pkgver}"
+}
+
+build() {
+	cd "${srcdir}/${pkgname}-${pkgver}"
+	export CGO_ENABLED=0
+	local ldflags="-s -w -buildid= \
+		-X github.com/peerpolis/peerpolis/internal/version.Version=${pkgver} \
+		-X github.com/peerpolis/peerpolis/internal/version.Commit=unknown \
+		-X github.com/peerpolis/peerpolis/internal/version.BuildDate=unknown"
+	local cmd
+	for cmd in peerpolisd peerpolis-cli peerpolis-relay peerpolis-tui; do
+		go build -trimpath -buildvcs=false -ldflags "${ldflags}" \
+			-o "${srcdir}/${cmd}" "./cmd/${cmd}"
+	done
+}
+
+package() {
+	cd "${srcdir}/${pkgname}-${pkgver}"
+
+	local cmd
+	for cmd in peerpolisd peerpolis-cli peerpolis-relay peerpolis-tui; do
+		install -Dm755 "${srcdir}/${cmd}" "${pkgdir}/usr/bin/${cmd}"
+	done
+
+	install -Dm644 packaging/systemd/peerpolisd.service \
+		"${pkgdir}/usr/lib/systemd/user/peerpolisd.service"
+	install -Dm644 packaging/systemd/peerpolisd-seedbox.service \
+		"${pkgdir}/usr/lib/systemd/system/peerpolisd-seedbox.service"
+	install -Dm644 packaging/systemd/peerpolis-relay.service \
+		"${pkgdir}/usr/lib/systemd/system/peerpolis-relay.service"
+
+	# Arch installs binaries under /usr/bin; keep shipped unit ExecStart paths in sync.
+	sed -i 's#/usr/local/bin/#/usr/bin/#g' \
+		"${pkgdir}/usr/lib/systemd/user/peerpolisd.service" \
+		"${pkgdir}/usr/lib/systemd/system/peerpolisd-seedbox.service" \
+		"${pkgdir}/usr/lib/systemd/system/peerpolis-relay.service"
+
+	install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+	install -Dm644 SPEC.md "${pkgdir}/usr/share/doc/${pkgname}/SPEC.md"
+}

@@ -49,15 +49,11 @@ type Paths struct {
 func ResolvePaths(baseDir string) (Paths, error) {
 	dataDir := baseDir
 	if dataDir == "" {
-		if xdg := os.Getenv("XDG_DATA_HOME"); xdg != "" {
-			dataDir = filepath.Join(xdg, "peerpolis")
-		} else {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return Paths{}, fmt.Errorf("resolve user home dir: %w", err)
-			}
-			dataDir = filepath.Join(home, ".local", "share", "peerpolis")
+		resolved, err := resolveDefaultDataDir()
+		if err != nil {
+			return Paths{}, err
 		}
+		dataDir = resolved
 	}
 
 	absDataDir, err := filepath.Abs(dataDir)
@@ -69,12 +65,7 @@ func ResolvePaths(baseDir string) (Paths, error) {
 	dbDir := filepath.Join(absDataDir, "db")
 	storageDir := filepath.Join(absDataDir, "storage")
 
-	socketPath := filepath.Join(absDataDir, "peerpolis.sock")
-	if baseDir == "" {
-		if runtimeDir := os.Getenv("XDG_RUNTIME_DIR"); runtimeDir != "" {
-			socketPath = filepath.Join(runtimeDir, "peerpolis.sock")
-		}
-	}
+	socketPath := resolveDefaultSocketPath(absDataDir, baseDir)
 
 	return Paths{
 		DataDir:        absDataDir,
@@ -92,11 +83,6 @@ func ResolvePaths(baseDir string) (Paths, error) {
 		ConfigPath:     filepath.Join(absDataDir, "config.toml"),
 		GRPCSocketPath: socketPath,
 	}, nil
-}
-
-// DefaultGRPCSocketAddr returns the unix:// URI for p.GRPCSocketPath.
-func (p Paths) DefaultGRPCSocketAddr() string {
-	return "unix://" + p.GRPCSocketPath
 }
 
 // EnsureDirs creates all required runtime directories with safe permissions.

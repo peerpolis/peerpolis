@@ -1,0 +1,167 @@
+# PeerPolis chaotic network testbed topology.
+#
+#   public-net 10.90.0.0/24 : relay (10.90.0.10), seedbox (10.90.0.11), NAT gateways
+#   nat-a      10.91.1.0/24 : internal network, peer-a (10.91.1.10) -> nat-gw-a (10.91.1.2)
+#   nat-b      10.91.2.0/24 : internal network, peer-b (10.91.2.10) -> nat-gw-b (10.91.2.2)
+#
+# Only peer-a/peer-b and the NAT gateways receive NET_ADMIN (for tc netem / iptables).
+# RELAY_ADDR is exported by testbed/run-chaos.sh after the relay identity is discoverable.
+
+name: peerpolis-chaos
+
+services:
+  relay:
+    build:
+      context: ..
+      dockerfile: testbed/Dockerfile
+    image: peerpolis-chaos:local
+    command:
+      - /usr/local/bin/peerpolis-relay
+      - --data-dir=/data
+      - --listen-addrs=/ip4/0.0.0.0/tcp/4001
+      - --metrics-addr=127.0.0.1:17423
+      - --allow-private-addrs
+      - --max-reservations=64
+      - --max-circuits=64
+    volumes:
+      - relay-data:/data
+    networks:
+      public-net:
+        ipv4_address: 10.90.0.10
+
+  seedbox:
+    build:
+      context: ..
+      dockerfile: testbed/Dockerfile
+    image: peerpolis-chaos:local
+    command:
+      - /usr/local/bin/peerpolisd
+      - --data-dir=/data
+      - --grpc-addr=127.0.0.1:17421
+      - --http-stream-addr=127.0.0.1:17420
+      - --p2p-addrs=/ip4/0.0.0.0/tcp/0
+      - --device-name=chaos-seedbox
+      - --passphrase=chaos-testbed-passphrase
+      - --headless
+    volumes:
+      - seedbox-data:/data
+    networks:
+      public-net:
+        ipv4_address: 10.90.0.11
+
+  nat-gw-a:
+    build:
+      context: ..
+      dockerfile: testbed/Dockerfile
+    image: peerpolis-chaos:local
+    command:
+      - /opt/chaos/impair.sh
+      - nat-gateway
+      - --public-if=eth0
+      - --nat-if=eth1
+      - --peer-subnet=10.91.1.0/24
+      - --other-subnet=10.91.2.0/24
+      - --other-gateway=10.90.0.3
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      - net.ipv4.ip_forward=1
+    networks:
+      public-net:
+        ipv4_address: 10.90.0.2
+      nat-a:
+        ipv4_address: 10.91.1.2
+
+  nat-gw-b:
+    build:
+      context: ..
+      dockerfile: testbed/Dockerfile
+    image: peerpolis-chaos:local
+    command:
+      - /opt/chaos/impair.sh
+      - nat-gateway
+      - --public-if=eth0
+      - --nat-if=eth1
+      - --peer-subnet=10.91.2.0/24
+      - --other-subnet=10.91.1.0/24
+      - --other-gateway=10.90.0.2
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      - net.ipv4.ip_forward=1
+    networks:
+      public-net:
+        ipv4_address: 10.90.0.3
+      nat-b:
+        ipv4_address: 10.91.2.2
+
+  peer-a:
+    build:
+      context: ..
+      dockerfile: testbed/Dockerfile
+    image: peerpolis-chaos:local
+    command:
+      - /usr/local/bin/peerpolisd
+      - --data-dir=/data
+      - --grpc-addr=127.0.0.1:17421
+      - --http-stream-addr=127.0.0.1:17420
+      - --p2p-addrs=/ip4/0.0.0.0/tcp/0
+      - --device-name=chaos-peer-a
+      - --passphrase=chaos-testbed-passphrase
+      - --relay-addrs=${RELAY_ADDR:-}
+      - --disable-mdns
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - peer-a-data:/data
+    networks:
+      nat-a:
+        ipv4_address: 10.91.1.10
+
+  peer-b:
+    build:
+      context: ..
+      dockerfile: testbed/Dockerfile
+    image: peerpolis-chaos:local
+    command:
+      - /usr/local/bin/peerpolisd
+      - --data-dir=/data
+      - --grpc-addr=127.0.0.1:17421
+      - --http-stream-addr=127.0.0.1:17420
+      - --p2p-addrs=/ip4/0.0.0.0/tcp/0
+      - --device-name=chaos-peer-b
+      - --passphrase=chaos-testbed-passphrase
+      - --relay-addrs=${RELAY_ADDR:-}
+      - --disable-mdns
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - peer-b-data:/data
+    networks:
+      nat-b:
+        ipv4_address: 10.91.2.10
+
+networks:
+  public-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.90.0.0/24
+  nat-a:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.91.1.0/24
+  nat-b:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.91.2.0/24
+
+volumes:
+  relay-data:
+  seedbox-data:
+  peer-a-data:
+  peer-b-data:
