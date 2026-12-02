@@ -860,11 +860,23 @@ Development is structured into seven incremental milestones. Each milestone prod
   * **Automated Network Chaos Testbed:** Containerized multi-node harness simulating packet loss, high latency, symmetric NAT, abrupt peer disconnects, and relay failover while asserting group catalog convergence, proactive pool healing, and streaming continuity.
   * **CI/CD & Reproducible Releases:** GitHub Actions pipelines running `CGO_ENABLED=0`, `-race`, `go vet`, and publishing signed cross-compiled archives (`linux/amd64`, `linux/arm64`, `windows/amd64`, `darwin/arm64`) for `peerpolisd`, `peerpolis-cli`, `peerpolis-relay`, and `peerpolis-tui`, plus an AUR `PKGBUILD` template.
   * **Verification:** Passing CI workflow matrices and reproducible local execution of the chaos testbed suite with deterministic pass/fail exit codes.
----
 
-## 9. Immediate Engineering Conventions for Contributors
+### Milestone 11 (Core Repo): Debrid-to-Swarm Ingestion & Live Transfer Progress Telemetry
+* **Goal:** Allow external Debrid HTTPS streams (resolved by clients such as `peerpolis-music`) to play immediately while seeding the fetched pieces back to the reciprocal public BitTorrent swarm, and expose granular stream/download progress telemetry.
+* **Packages:** `proto/peerpolis/v1/api.proto`, `internal/data/` (`debrid_ingest.go`, `streamer.go`, `swarm_engine.go`), `internal/api/` (`grpc_server.go`, `http_stream.go`).
+* **Deliverables:**
+  * **Reciprocal Debrid Stream Ingestion (`OpenDebridPublicStream`):** Accepts `info_hash`, `file_index`, `file_path`, `size_bytes`, `https_url`, and optional `trackers`; joins the torrent on `publicClient` (`NoUpload: false` permanently enforced), streams/fetches chunks from the high-speed HTTPS Debrid source into `storage/stream_cache/` (verifying piece/file hashes against torrent metainfo whenever available), and immediately serves and seeds completed pieces to BitTorrent peers while exposing a loopback `/stream/external/{info_hash_hex}/{file_index}` Range URL.
+  * **Granular Transfer & Buffering Progress (`GetTransferStatus` / `WatchTransfers`):** Exposes per-stream and per-pinned-file progress (`bytes_downloaded`, `total_bytes`, `buffer_ready_bytes`, `download_bps`, `upload_bps`, `seeders`, `peers`, `state`: `buffering` | `streaming` | `downloading` | `seeding` | `error`, `error_message`) over gRPC so UI clients can display accurate buffering percentages and download progress.
+  * **Verification:** Hermetic tests using `httptest.NewServer` (serving synthetic album bytes with Range support) + local `anacrolix/torrent` peer verifying immediate loopback Range playback, piece verification, and reciprocal seeding to a second BitTorrent peer under `CGO_ENABLED=0` and `-race`.
 
-* **Error Handling & Context:** All network, storage, and swarm methods must accept `context.Context` as their first argument and return wrapped errors (`fmt.Errorf("action: %w", err)`).
-* **Zero CGo Policy:** Keep `CGO_ENABLED=0` compatible across Linux, macOS, and Windows (use `modernc.org/sqlite` and pure-Go crypto/networking libraries) to guarantee single-binary cross-compilation.
-* **Deterministic Serialization:** Whenever computing a cryptographic signature or `event_id` over a Protobuf message, serialize with `proto.MarshalOptions{Deterministic: true}` and zero out the `signature` field before hashing.
-* **Concurrency Discipline:** Use `errgroup.Group` for lifecycle management of daemon subsystems (`libp2p`, `anacrolix/torrent` private & public clients, `ContractEngine`, `gRPC/HTTP` servers) so `SIGINT`/`SIGTERM` triggers clean SQLite WAL checkpoints and graceful swarm shutdowns.
+### Milestone 12 (Core Repo): Global Shared Folders (With Per-Group Overrides) & Storage Path RPCs
+* **Goal:** Support global default shared folders automatically propagated across joined groups with per-group exclusions, and allow gRPC clients to inspect and configure daemon storage directories safely.
+* **Packages:** `proto/peerpolis/v1/api.proto`, `internal/storage/` (new sequential migration + `global_shares.go`, `config_ops.go`), `internal/control/`, `internal/api/grpc_server.go`, `cmd/peerpolis-cli/`.
+* **Deliverables:**
+  * **Global Default Shared Folders (`AddGlobalShareMount`, `ListGlobalShareMounts`, `RemoveGlobalShareMount`, `SetGroupShareOverride`):**
+    - Registers user folders once as global defaults automatically mounted across all joined non-Tier-0 private groups (`GROUP_TIER_DYADIC`, `GROUP_TIER_PRIVATE`), inheriting each group's default visibility (`ISOLATED` when `allow_public_swarm_bridge == false`).
+    - **Safety Guardrail:** Global shares NEVER auto-mount into `GROUP_TIER_SELF` (reserved for device self-sync) or `GROUP_TIER_PUBLIC` (`PUBLIC_OPEN`) unless explicitly enabled per group, preventing accidental exposure of private folders to the open public swarm.
+    - Allows disabling or re-enabling any global share on a specific `group_id` via `SetGroupShareOverride`, automatically revoking/re-publishing the corresponding group `ContentManifest`.
+  * **Daemon Storage Path Inspection & Update (`GetStorageConfig`, `SetStorageConfig`):** Returns active `data_dir`, `pool_dir`, `cache_dir`, free/used disk bytes, and updates configured storage paths after validating directory writability (non-destructively preserving existing files and returning whether a daemon restart is required).
+  * **CLI Support:** `peerpolis-cli global-share add|list|remove|override` and `peerpolis-cli storage get|set`.
+  * **Verification:** Hermetic multi-node tests verifying global share propagation across 2 private groups, per-group exclusion revoking access in Group B while keeping Group A active, automatic exclusion of `GROUP_TIER_SELF` and `GROUP_TIER_PUBLIC`, and `GetStorageConfig`/`SetStorageConfig` validation under `CGO_ENABLED=0` and `-race`.
