@@ -749,22 +749,25 @@ func (e *SwarmEngine) getCachedExternalInfoLocked(parsed *parsedExternalTorrent)
 // only when the requested short hash is not already owned by privateClient
 // (i.e. an ISOLATED swarm).
 func (e *SwarmEngine) parseExternalTorrentSpec(req ExternalTorrentRequest) (*parsedExternalTorrent, error) {
-	parsed, err := parseExternalTorrentSpec(req)
+	parsed, err := parseExternalTorrentSpec(req, e.extraTrackers)
 	if err != nil {
 		return nil, err
 	}
 
 	if cachedTiers, ok := e.loadCachedMetainfoTrackerTiers(parsed); ok && len(cachedTiers) > 0 {
 		parsed.spec.Trackers = mergeTrackerLists(parsed.spec.Trackers, flattenTrackerTiers(cachedTiers))
+		// Cached metainfo counts as locally supplied trackers; do not add the
+		// operator fallback on top of a torrent that already has trackers.
+		parsed.fallbackTrackerTiers = nil
 	}
 
-	if len(parsed.spec.Trackers) == 0 && len(e.extraTrackers) > 0 {
+	if len(parsed.fallbackTrackerTiers) > 0 {
 		var privateOwned bool
 		if e.privateClient != nil {
 			_, privateOwned = e.privateClient.Torrent(parsed.shortHash)
 		}
-		if !privateOwned {
-			parsed.fallbackTrackerTiers = mergeTrackerLists(nil, e.extraTrackers)
+		if privateOwned {
+			parsed.fallbackTrackerTiers = nil
 		}
 	}
 	return parsed, nil
@@ -807,7 +810,11 @@ func (e *SwarmEngine) addExternalPublicTorrent(spec *torrent.TorrentSpec, parsed
 	return t, isNew, nil
 }
 
-func parseExternalTorrentSpec(req ExternalTorrentRequest) (*parsedExternalTorrent, error) {
+// parseExternalTorrentSpec is the pure request parser. The optional variadic
+// fallback list preserves source compatibility with the original one-argument
+// call while allowing unit tests to exercise fallback eligibility directly. The
+// engine wrapper supplies cached-metainfo and ISOLATED context.
+func parseExternalTorrentSpec(req ExternalTorrentRequest, fallbackTrackers ...[]string) (*parsedExternalTorrent, error) {
 	magnetURI := strings.TrimSpace(req.MagnetURI)
 	infoHashStr := strings.TrimSpace(req.InfoHash)
 	if magnetURI == "" && infoHashStr == "" {
@@ -879,6 +886,9 @@ func parseExternalTorrentSpec(req ExternalTorrentRequest) (*parsedExternalTorren
 		res.requestedHash = res.v2Hash.HexString()
 	} else {
 		res.requestedHash = res.v1Hash.HexString()
+	}
+	if len(spec.Trackers) == 0 && len(fallbackTrackers) > 0 && len(fallbackTrackers[0]) > 0 {
+		res.fallbackTrackerTiers = mergeTrackerLists(nil, fallbackTrackers[0])
 	}
 	return res, nil
 }

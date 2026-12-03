@@ -257,6 +257,34 @@ func TestM13ParseFallbackEligibility(t *testing.T) {
 	})
 }
 
+func TestM13PureParserFallbackArgument(t *testing.T) {
+	t.Parallel()
+	mi := buildM13Metainfo(t, nil)
+	hash := mi.HashInfoBytes().HexString()
+
+	parsed, err := parseExternalTorrentSpec(
+		ExternalTorrentRequest{InfoHash: hash},
+		[]string{"https://fallback.invalid/announce"},
+	)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(parsed.fallbackTrackerTiers) != 1 || parsed.fallbackTrackerTiers[0][0] != "https://fallback.invalid/announce" {
+		t.Fatalf("fallback tiers = %v", parsed.fallbackTrackerTiers)
+	}
+
+	parsed, err = parseExternalTorrentSpec(
+		ExternalTorrentRequest{InfoHash: hash, Trackers: []string{"https://request.invalid/announce"}},
+		[]string{"https://fallback.invalid/announce"},
+	)
+	if err != nil {
+		t.Fatalf("parse request: %v", err)
+	}
+	if len(parsed.fallbackTrackerTiers) != 0 {
+		t.Fatalf("request trackers must suppress fallback, got %v", parsed.fallbackTrackerTiers)
+	}
+}
+
 func TestM13InspectResponseUsesRequestAndCachedMetainfoOnly(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
