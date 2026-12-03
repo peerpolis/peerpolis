@@ -2255,7 +2255,7 @@ func runStremioCommand(ctx context.Context, client pbv1.DaemonServiceClient, arg
 
 func runTransfersCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: peerpolis-cli transfers <list|watch> [flags]")
+		return errors.New("usage: peerpolis-cli transfers <list|watch|close> [flags]")
 	}
 	switch args[0] {
 	case "list":
@@ -2355,8 +2355,62 @@ func runTransfersCommand(ctx context.Context, client pbv1.DaemonServiceClient, a
 			}
 		}
 
+	case "close":
+		fs := flag.NewFlagSet("transfers close", flag.ContinueOnError)
+		var (
+			transferID string
+			infoHash   string
+			fileIndex  int
+			dropCache  bool
+			indexSet   bool
+		)
+		fs.StringVar(&transferID, "transfer-id", "", "Exact transfer ID to close")
+		fs.StringVar(&infoHash, "info-hash", "", "40/64-char hex or 32-char base32 info hash (torrent-wide close)")
+		fs.IntVar(&fileIndex, "file-index", 0, "Optional file index for a single-file close")
+		fs.BoolVar(&dropCache, "drop-cache", false, "Remove stream_cache payload (escalates to a torrent-wide close)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "file-index" {
+				indexSet = true
+			}
+		})
+		if (transferID == "") == (infoHash == "") {
+			return errors.New("transfers close: exactly one of --transfer-id or --info-hash is required")
+		}
+		if indexSet && fileIndex < 0 {
+			return errors.New("transfers close: --file-index must be non-negative")
+		}
+		req := &pbv1.CloseTransferRequest{
+			TransferId: transferID,
+			InfoHash:   infoHash,
+			DropCache:  dropCache,
+		}
+		if indexSet {
+			v := int32(fileIndex)
+			req.FileIndex = &v
+		}
+		resp, err := client.CloseTransfer(ctx, req)
+		if err != nil {
+			return fmt.Errorf("transfers close: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		if _, err := fmt.Fprintf(out, "close: info_hash=%s closed_count=%d reclaimed_bytes=%d already_closed=%t\n",
+			resp.GetInfoHash(), resp.GetClosedCount(), resp.GetReclaimedBytes(), resp.GetAlreadyClosed()); err != nil {
+			return err
+		}
+		for _, warning := range resp.GetWarnings() {
+			if _, err := fmt.Fprintf(out, "warning: %s\n", warning); err != nil {
+				return err
+			}
+		}
+		return nil
+
 	default:
-		return fmt.Errorf("unknown transfers subcommand %q (expected list or watch)", args[0])
+		return fmt.Errorf("unknown transfers subcommand %q (expected list, watch, or close)", args[0])
 	}
 }
 
@@ -2451,6 +2505,7 @@ Commands:
   session watch [--group <group_id>]
   transfers list [--id <transfer_id>] [--info-hash <hex>] [--pieces-root <hex>] [--kind debrid|external|group]
   transfers watch [--id <transfer_id>] [--info-hash <hex>] [--pieces-root <hex>] [--kind debrid|external|group] [--interval-ms N]
+  transfers close (--transfer-id <transfer_id> | --info-hash <hex>) [--file-index N] [--drop-cache]
   global-share add --path <dir> [--title <text>] [--proactive-seed] [--preview] [--yes] [--skip-materialization]
   global-share list [--id <global_share_id>] [--group <group_id>]
   global-share remove [--id <global_share_id> | --path <dir>] [--keep-manifests]

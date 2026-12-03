@@ -98,6 +98,9 @@ service DaemonService {
   rpc SetGroupShareOverride(SetGroupShareOverrideRequest) returns (SetGroupShareOverrideResponse);
   rpc GetStorageConfig(GetStorageConfigRequest) returns (GetStorageConfigResponse);
   rpc SetStorageConfig(SetStorageConfigRequest) returns (SetStorageConfigResponse);
+
+  // Milestone 14: External Stream & Transfer Lifecycle Control
+  rpc CloseTransfer(CloseTransferRequest) returns (CloseTransferResponse);
 }
 
 message PingRequest {}
@@ -947,6 +950,7 @@ enum TransferState {
   TRANSFER_STATE_SEEDING = 4;
   TRANSFER_STATE_COMPLETED = 5;
   TRANSFER_STATE_ERROR = 6;
+  TRANSFER_STATE_CANCELED = 7;
 }
 
 enum TransferSourceKind {
@@ -1030,6 +1034,47 @@ message WatchTransfersRequest {
   string pieces_root = 3;
   repeated TransferSourceKind source_kinds = 4;
   uint32 min_interval_ms = 5;      // 0 = server default 250ms; clamped to [50, 5000]
+}
+
+// ==========================================
+// Milestone 14: External Stream & Transfer Lifecycle Control
+// ==========================================
+
+message CloseTransferRequest {
+  // Exact transfer ID from GetTransferStatus / OpenDebridPublicStream. Mutually
+  // exclusive with info_hash; when both are supplied they must identify the same
+  // transfer, otherwise the call fails with InvalidArgument.
+  string transfer_id = 1;
+  // Canonical lowercase hex (40-char v1 or 64-char v2) or 32-char base32 v1.
+  // Required when transfer_id is empty. With no file_index this closes the whole
+  // torrent (all file transfers sharing the swarm).
+  string info_hash = 2;
+  // Presence-aware: unset = whole torrent; set = one file transfer. Negative
+  // values are InvalidArgument.
+  optional int32 file_index = 3;
+  // Reclaim storage/stream_cache payload for the torrent. When set, a
+  // file-scoped request is escalated to a torrent-wide close so the shared
+  // payload can be reclaimed; default false. Never touches group_pool/,
+  // ShareMounts, manifests, or identity/database files.
+  bool drop_cache = 4;
+}
+
+message CloseTransferResponse {
+  // Canonical lowercase info hash of the closed/observed target.
+  string info_hash = 1;
+  // Transfer IDs transitioned to CANCELED by this call, sorted. Empty on a
+  // repeat close (already_closed=true) and when only an expired telemetry
+  // entry was torn down.
+  repeated string closed_transfer_ids = 2;
+  // Convenience counter; always equals len(closed_transfer_ids).
+  uint32 closed_count = 3;
+  // Bytes actually removed from stream_cache (0 unless drop_cache removed data).
+  uint64 reclaimed_bytes = 4;
+  // True when a previous CloseTransfer already closed the target, or the target
+  // was already in a terminal state with no live resources.
+  bool already_closed = 5;
+  // Sanitized non-fatal notes. Never contains URLs, headers, or local paths.
+  repeated string warnings = 6;
 }
 
 // ==========================================

@@ -635,24 +635,20 @@ func (e *SwarmEngine) CleanStreamCache(ctx context.Context, maxAge time.Duration
 			}
 			delete(e.externalSwarms, c.key)
 			e.deleteExternalAliasesLocked(c.key)
+			es.closing = true
+			e.markExternalClosingLocked(es)
 			e.mu.Unlock()
 
 			e.completeExternalTransfers(es)
 			if es.ownsTorrent {
-				if es.torrent != nil {
-					es.torrent.Drop()
-				}
-				if es.storage != nil {
-					if cerr := es.storage.Close(); cerr != nil {
-						errs = append(errs, cerr)
-					}
-				}
-				if c.dir != "" {
-					if rerr := os.RemoveAll(c.dir); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
-						errs = append(errs, rerr)
-					}
+				_, _, terr := e.teardownExternalSwarm(ctx, es, true)
+				if terr != nil {
+					errs = append(errs, terr)
 				}
 			}
+			e.mu.Lock()
+			e.clearExternalClosingLocked(es)
+			e.mu.Unlock()
 			reclaimedBytes += c.sizeBytes
 			if totalBytes >= c.sizeBytes {
 				totalBytes -= c.sizeBytes
@@ -667,7 +663,16 @@ func (e *SwarmEngine) CleanStreamCache(ctx context.Context, maxAge time.Duration
 			if c.debrid == nil || c.debrid.activeReaders() > 0 {
 				continue
 			}
-			e.dropDebridStream(c.key)
+			tombstones := debridSwarmTombstones(c.debrid.swarm)
+			e.mu.Lock()
+			e.markDebridClosingLocked(tombstones...)
+			e.mu.Unlock()
+			if _, derr := e.dropDebridStream(ctx, c.key, teardownComplete, true); derr != nil {
+				errs = append(errs, derr)
+			}
+			e.mu.Lock()
+			e.clearDebridClosingLocked(tombstones...)
+			e.mu.Unlock()
 			reclaimedBytes += c.sizeBytes
 			if totalBytes >= c.sizeBytes {
 				totalBytes -= c.sizeBytes

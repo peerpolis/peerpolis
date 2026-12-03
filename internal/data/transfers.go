@@ -73,6 +73,9 @@ type transferEntry struct {
 	readOffset   int64
 	lastDownload transferRateSample
 	lastUpload   transferRateSample
+	// endedPublished guarantees at most one ENDED event per transfer entry, even
+	// when Complete/Fail/Cancel race each other.
+	endedPublished bool
 }
 
 func (e *transferEntry) cloneStatus() *pbv1.TransferStatus {
@@ -153,6 +156,13 @@ func (t *TransferTracker) Register(reg TransferRegistration) *pbv1.TransferStatu
 	t.purgeExpiredLocked(now)
 
 	entry, ok := t.entries[reg.TransferID]
+	if ok && entry.status != nil && isCanceledState(entry.status.State) {
+		// Transfer IDs are deterministic (torrent hash + file index), so a re-open
+		// after CloseTransfer must start a fresh generation instead of staying
+		// frozen in CANCELED for the retention window.
+		entry = nil
+		ok = false
+	}
 	if !ok {
 		entry = &transferEntry{
 			status: &pbv1.TransferStatus{
@@ -197,6 +207,10 @@ func (t *TransferTracker) Update(id string, fn func(*pbv1.TransferStatus)) bool 
 	}
 	entry, ok := t.entries[id]
 	if !ok {
+		t.mu.Unlock()
+		return false
+	}
+	if isCanceledState(entry.status.State) {
 		t.mu.Unlock()
 		return false
 	}
@@ -304,6 +318,10 @@ func (t *TransferTracker) observeBytes(id string, bytes uint64, download bool) b
 		t.mu.Unlock()
 		return false
 	}
+	if isCanceledState(entry.status.State) {
+		t.mu.Unlock()
+		return false
+	}
 	if download {
 		prev := entry.lastDownload
 		if prev.at.IsZero() {
@@ -381,6 +399,10 @@ func (t *TransferTracker) SetMetadata(id, infoHash, piecesRootHex, filePath stri
 		t.mu.Unlock()
 		return false
 	}
+	if isCanceledState(entry.status.State) {
+		t.mu.Unlock()
+		return false
+	}
 	if infoHash != "" {
 		entry.status.InfoHash = canonicalTransferHash(infoHash)
 		addTransferHashKey(entry.hashKeys, infoHash)
@@ -409,7 +431,7 @@ func (t *TransferTracker) SetReadOffset(id string, offset int64) {
 	}
 	t.mu.Lock()
 	entry, ok := t.entries[id]
-	if ok {
+	if ok && !isCanceledState(entry.status.State) {
 		entry.readOffset = offset
 	}
 	t.mu.Unlock()
@@ -446,6 +468,46 @@ func (t *TransferTracker) Fail(id, errMessage string) bool {
 	return true
 }
 
+// Cancel transitions a live transfer to CANCELED, freezes its snapshot for the
+// retention window, and publishes exactly one ENDED event. A second call is a
+// no-op. ERROR keeps its terminal state and sanitized error message (Cancel
+// refuses it); COMPLETED may still be canceled while its swarm is alive.
+func (t *TransferTracker) Cancel(id string) (*pbv1.TransferStatus, bool) {
+	if t == nil {
+		return nil, false
+	}
+	now := t.clock().UTC()
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return nil, false
+	}
+	entry, ok := t.entries[id]
+	if !ok {
+		t.mu.Unlock()
+		return nil, false
+	}
+	from := entry.status.State
+	if from == pbv1.TransferState_TRANSFER_STATE_CANCELED ||
+		!validTransferTransition(from, pbv1.TransferState_TRANSFER_STATE_CANCELED) {
+		status := entry.cloneStatus()
+		t.mu.Unlock()
+		return status, false
+	}
+	entry.status.State = pbv1.TransferState_TRANSFER_STATE_CANCELED
+	entry.status.ErrorMessage = ""
+	entry.status.UpdatedAtMs = now.UnixMilli()
+	// The final snapshot must be quiescent: no residual rate or peer metrics.
+	entry.status.DownloadBps = 0
+	entry.status.UploadBps = 0
+	entry.status.Seeders = 0
+	entry.status.Peers = 0
+	status := entry.cloneStatus()
+	t.mu.Unlock()
+	t.publishEnded(id)
+	return status, true
+}
+
 // Remove deletes a transfer and publishes a final ENDED event.
 func (t *TransferTracker) Remove(id string) {
 	if t == nil {
@@ -459,8 +521,13 @@ func (t *TransferTracker) Remove(id string) {
 	}
 	subs := t.matchingSubsLocked(entry)
 	status := entry.cloneStatus()
+	alreadyEnded := entry.endedPublished
+	entry.endedPublished = true
 	delete(t.entries, id)
 	t.mu.Unlock()
+	if alreadyEnded {
+		return
+	}
 	now := t.clock().UTC()
 	for _, sub := range subs {
 		sub.enqueue(&pendingTransferEvent{
@@ -666,6 +733,11 @@ func (t *TransferTracker) publishEnded(id string) {
 		t.mu.Unlock()
 		return
 	}
+	if entry.endedPublished {
+		t.mu.Unlock()
+		return
+	}
+	entry.endedPublished = true
 	subs := t.matchingSubsLocked(entry)
 	status := entry.cloneStatus()
 	t.mu.Unlock()
@@ -695,7 +767,9 @@ func (t *TransferTracker) matchingSubsLocked(entry *transferEntry) []*transferSu
 func (t *TransferTracker) purgeExpiredLocked(now time.Time) {
 	for id, entry := range t.entries {
 		state := entry.status.State
-		if state != pbv1.TransferState_TRANSFER_STATE_COMPLETED && state != pbv1.TransferState_TRANSFER_STATE_ERROR {
+		if state != pbv1.TransferState_TRANSFER_STATE_COMPLETED &&
+			state != pbv1.TransferState_TRANSFER_STATE_ERROR &&
+			state != pbv1.TransferState_TRANSFER_STATE_CANCELED {
 			continue
 		}
 		if now.Sub(time.UnixMilli(entry.status.UpdatedAtMs)) >= t.retention {
@@ -762,6 +836,22 @@ func (f TransferFilter) matches(entry *transferEntry, aliases map[string]struct{
 }
 
 func validTransferTransition(from, to pbv1.TransferState) bool {
+	if from == pbv1.TransferState_TRANSFER_STATE_CANCELED {
+		return false
+	}
+	if to == pbv1.TransferState_TRANSFER_STATE_CANCELED {
+		switch from {
+		case pbv1.TransferState_TRANSFER_STATE_UNSPECIFIED,
+			pbv1.TransferState_TRANSFER_STATE_BUFFERING,
+			pbv1.TransferState_TRANSFER_STATE_STREAMING,
+			pbv1.TransferState_TRANSFER_STATE_DOWNLOADING,
+			pbv1.TransferState_TRANSFER_STATE_SEEDING,
+			pbv1.TransferState_TRANSFER_STATE_COMPLETED:
+			return true
+		default:
+			return false
+		}
+	}
 	if to == pbv1.TransferState_TRANSFER_STATE_ERROR {
 		return from != pbv1.TransferState_TRANSFER_STATE_ERROR
 	}
@@ -799,6 +889,12 @@ func validTransferTransition(from, to pbv1.TransferState) bool {
 	default:
 		return false
 	}
+}
+
+// isCanceledState reports whether a transfer is in the hard terminal CANCELED
+// state whose entry is frozen against further updates.
+func isCanceledState(state pbv1.TransferState) bool {
+	return state == pbv1.TransferState_TRANSFER_STATE_CANCELED
 }
 
 func eventPriority(kind pbv1.TransferEventKind) int {

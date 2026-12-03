@@ -85,6 +85,7 @@ const (
 	DaemonService_SetGroupShareOverride_FullMethodName      = "/peerpolis.v1.DaemonService/SetGroupShareOverride"
 	DaemonService_GetStorageConfig_FullMethodName           = "/peerpolis.v1.DaemonService/GetStorageConfig"
 	DaemonService_SetStorageConfig_FullMethodName           = "/peerpolis.v1.DaemonService/SetStorageConfig"
+	DaemonService_CloseTransfer_FullMethodName              = "/peerpolis.v1.DaemonService/CloseTransfer"
 )
 
 // DaemonServiceClient is the client API for DaemonService service.
@@ -172,6 +173,8 @@ type DaemonServiceClient interface {
 	SetGroupShareOverride(ctx context.Context, in *SetGroupShareOverrideRequest, opts ...grpc.CallOption) (*SetGroupShareOverrideResponse, error)
 	GetStorageConfig(ctx context.Context, in *GetStorageConfigRequest, opts ...grpc.CallOption) (*GetStorageConfigResponse, error)
 	SetStorageConfig(ctx context.Context, in *SetStorageConfigRequest, opts ...grpc.CallOption) (*SetStorageConfigResponse, error)
+	// Milestone 14: External Stream & Transfer Lifecycle Control
+	CloseTransfer(ctx context.Context, in *CloseTransferRequest, opts ...grpc.CallOption) (*CloseTransferResponse, error)
 }
 
 type daemonServiceClient struct {
@@ -869,6 +872,16 @@ func (c *daemonServiceClient) SetStorageConfig(ctx context.Context, in *SetStora
 	return out, nil
 }
 
+func (c *daemonServiceClient) CloseTransfer(ctx context.Context, in *CloseTransferRequest, opts ...grpc.CallOption) (*CloseTransferResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CloseTransferResponse)
+	err := c.cc.Invoke(ctx, DaemonService_CloseTransfer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DaemonServiceServer is the server API for DaemonService service.
 // All implementations must embed UnimplementedDaemonServiceServer
 // for forward compatibility.
@@ -954,6 +967,8 @@ type DaemonServiceServer interface {
 	SetGroupShareOverride(context.Context, *SetGroupShareOverrideRequest) (*SetGroupShareOverrideResponse, error)
 	GetStorageConfig(context.Context, *GetStorageConfigRequest) (*GetStorageConfigResponse, error)
 	SetStorageConfig(context.Context, *SetStorageConfigRequest) (*SetStorageConfigResponse, error)
+	// Milestone 14: External Stream & Transfer Lifecycle Control
+	CloseTransfer(context.Context, *CloseTransferRequest) (*CloseTransferResponse, error)
 	mustEmbedUnimplementedDaemonServiceServer()
 }
 
@@ -1161,6 +1176,9 @@ func (UnimplementedDaemonServiceServer) GetStorageConfig(context.Context, *GetSt
 }
 func (UnimplementedDaemonServiceServer) SetStorageConfig(context.Context, *SetStorageConfigRequest) (*SetStorageConfigResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetStorageConfig not implemented")
+}
+func (UnimplementedDaemonServiceServer) CloseTransfer(context.Context, *CloseTransferRequest) (*CloseTransferResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CloseTransfer not implemented")
 }
 func (UnimplementedDaemonServiceServer) mustEmbedUnimplementedDaemonServiceServer() {}
 func (UnimplementedDaemonServiceServer) testEmbeddedByValue()                       {}
@@ -2350,6 +2368,24 @@ func _DaemonService_SetStorageConfig_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_CloseTransfer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CloseTransferRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).CloseTransfer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_CloseTransfer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).CloseTransfer(ctx, req.(*CloseTransferRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DaemonService_ServiceDesc is the grpc.ServiceDesc for DaemonService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -2608,6 +2644,10 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetStorageConfig",
 			Handler:    _DaemonService_SetStorageConfig_Handler,
+		},
+		{
+			MethodName: "CloseTransfer",
+			Handler:    _DaemonService_CloseTransfer_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

@@ -84,12 +84,19 @@ type ExternalPublicStreamInfo struct {
 
 type externalSwarm struct {
 	canonicalHash    string
+	aliases          []string // lowercase hex infohash aliases (canonical + v1/v2/short)
 	streamCacheDir   string
 	ownsTorrent      bool
 	streamReaders    int
 	lastStreamAccess time.Time
 	torrent          *torrent.Torrent
 	storage          torrentstorage.ClientImplCloser
+	// closing is set under SwarmEngine.mu once teardown starts; readers must not
+	// touch the torrent afterwards and open paths must not resurrect the swarm.
+	closing bool
+	// closedFiles marks files whose file-transfer was explicitly closed while the
+	// shared swarm was retained for sibling transfers/readers.
+	closedFiles map[int]struct{}
 }
 
 type externalInspect struct {
@@ -132,6 +139,10 @@ func (e *SwarmEngine) InspectExternalTorrent(ctx context.Context, req ExternalTo
 	if e.closed {
 		e.mu.RUnlock()
 		return nil, errors.New("inspect external torrent: swarm engine closed")
+	}
+	if e.externalClosingLocked(parsed.requestedHash, parsed.shortHash.HexString()) {
+		e.mu.RUnlock()
+		return nil, ErrExternalStreamClosing
 	}
 	existingSwarm := e.lookupExternalSwarmLocked(parsed)
 	e.mu.RUnlock()
@@ -270,8 +281,16 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 		e.mu.Unlock()
 		return nil, errors.New("open external public stream: swarm engine closed")
 	}
+	if e.externalClosingLocked(parsed.requestedHash, parsed.shortHash.HexString()) {
+		e.mu.Unlock()
+		return nil, ErrExternalStreamClosing
+	}
 	existing := e.lookupExternalSwarmLocked(parsed)
 	if existing != nil {
+		if existing.closing {
+			e.mu.Unlock()
+			return nil, ErrExternalStreamClosing
+		}
 		existing.lastStreamAccess = e.clock().UTC()
 		e.mu.Unlock()
 		_ = existing.torrent.MergeSpec(mergeOnlyPeersAndTrackers(parsed.spec))
@@ -380,6 +399,7 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 	now := e.clock().UTC()
 	candidate := &externalSwarm{
 		canonicalHash:    canonHash,
+		aliases:          append([]string(nil), aliases...),
 		streamCacheDir:   cacheDir,
 		ownsTorrent:      ownsTorrent,
 		lastStreamAccess: now,
@@ -401,7 +421,33 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 		}
 		return nil, errors.New("open external public stream: swarm engine closed")
 	}
+	if e.externalClosingLocked(canonHash, parsed.requestedHash, parsed.shortHash.HexString()) {
+		e.mu.Unlock()
+		if ownsTorrent {
+			t.Drop()
+			if store != nil {
+				_ = store.Close()
+			}
+			if cacheDir != "" {
+				_ = os.RemoveAll(cacheDir)
+			}
+		}
+		return nil, ErrExternalStreamClosing
+	}
 	if prev, exists := e.externalSwarms[canonHash]; exists {
+		if prev.closing {
+			e.mu.Unlock()
+			if prev.torrent != t && ownsTorrent {
+				t.Drop()
+				if store != nil {
+					_ = store.Close()
+				}
+				if cacheDir != "" {
+					_ = os.RemoveAll(cacheDir)
+				}
+			}
+			return nil, ErrExternalStreamClosing
+		}
 		prev.lastStreamAccess = now
 		e.mu.Unlock()
 		if prev.torrent != t && ownsTorrent {
@@ -433,6 +479,14 @@ func (e *SwarmEngine) prepareExternalStreamInfo(
 	retriggerPeers bool,
 	extraSpecs ...*torrent.TorrentSpec,
 ) (*ExternalPublicStreamInfo, error) {
+	e.mu.RLock()
+	closing := es.closing
+	_, fileClosed := es.closedFiles[fileIndex]
+	canonicalHash := es.canonicalHash
+	e.mu.RUnlock()
+	if closing || fileClosed {
+		return nil, fmt.Errorf("%w: %s", ErrExternalStreamNotFound, canonicalHash)
+	}
 	if err := waitExternalGotInfo(ctx, ctx, es.torrent); err != nil {
 		return nil, err
 	}
@@ -531,6 +585,14 @@ func (e *SwarmEngine) OpenExternalStreamReader(
 		e.mu.Unlock()
 		return nil, FileMeta{}, fmt.Errorf("%w: %s", ErrExternalStreamNotFound, normHash)
 	}
+	if es.closing || e.externalClosingLocked(canonKey, normHash) {
+		e.mu.Unlock()
+		return nil, FileMeta{}, fmt.Errorf("%w: %s", ErrExternalStreamNotFound, normHash)
+	}
+	if _, closed := es.closedFiles[fileIndex]; closed {
+		e.mu.Unlock()
+		return nil, FileMeta{}, fmt.Errorf("%w: file %d was closed", ErrExternalStreamNotFound, fileIndex)
+	}
 	es.streamReaders++
 	es.lastStreamAccess = e.clock().UTC()
 	e.mu.Unlock()
@@ -544,6 +606,12 @@ func (e *SwarmEngine) OpenExternalStreamReader(
 
 	if err := waitExternalGotInfo(ctx, ctx, es.torrent); err != nil {
 		return nil, FileMeta{}, err
+	}
+	e.mu.RLock()
+	closing := es.closing
+	e.mu.RUnlock()
+	if closing || es.torrent == nil {
+		return nil, FileMeta{}, ErrExternalStreamClosing
 	}
 
 	files := es.torrent.Files()
@@ -614,8 +682,12 @@ func (e *SwarmEngine) releaseExternalStreamReader(es *externalSwarm, plan *Strea
 	remaining := es.streamReaders
 	es.lastStreamAccess = e.clock().UTC()
 	owns := es.ownsTorrent
+	closing := es.closing
 	e.mu.Unlock()
 
+	if closing {
+		return
+	}
 	if remaining == 0 && owns && plan != nil && es.torrent != nil && es.torrent.Info() != nil {
 		for i := plan.File.Begin; i < plan.File.End; i++ {
 			es.torrent.Piece(i).SetPriority(torrent.PiecePriorityNone)

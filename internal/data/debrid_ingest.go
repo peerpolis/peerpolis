@@ -57,6 +57,8 @@ var (
 	ErrDebridTorrentConflict = errors.New("debrid: torrent already active with incompatible storage")
 	// ErrDebridStreamNotFound indicates no active Debrid stream matches the requested file.
 	ErrDebridStreamNotFound = errors.New("debrid: transfer stream not found")
+	// ErrDebridStreamClosing indicates the swarm is being torn down by CloseTransfer.
+	ErrDebridStreamClosing = errors.New("debrid: transfer is closing")
 	// ErrDebridUpstream indicates the Debrid HTTPS source failed.
 	ErrDebridUpstream = errors.New("debrid: upstream source failed")
 	// ErrDebridSizeMismatch indicates metainfo/upstream size disagreement.
@@ -194,6 +196,10 @@ func (e *SwarmEngine) OpenDebridPublicStream(ctx context.Context, req DebridStre
 		e.mu.Unlock()
 		return nil, errors.New("debrid: swarm engine closed")
 	}
+	if e.debridClosingLocked(parsed.requestedHash, parsed.shortHash.HexString()) {
+		e.mu.Unlock()
+		return nil, ErrDebridStreamClosing
+	}
 	if existing := e.lookupDebridStreamLocked(parsed, req.FileIndex); existing != nil {
 		e.mu.Unlock()
 		return existing.info(), nil
@@ -229,12 +235,24 @@ func (e *SwarmEngine) OpenDebridPublicStream(ctx context.Context, req DebridStre
 
 	e.mu.Lock()
 	if e.closed {
+		delete(e.debridInflight, openKey)
 		e.mu.Unlock()
 		stream.close()
 		if stream.cache != nil {
 			_ = stream.cache.CloseFile()
 		}
 		call.err = errors.New("debrid: swarm engine closed")
+		close(call.ready)
+		return nil, call.err
+	}
+	if e.debridClosingLocked(parsed.requestedHash, parsed.shortHash.HexString()) {
+		delete(e.debridInflight, openKey)
+		e.mu.Unlock()
+		stream.close()
+		if stream.cache != nil {
+			_ = stream.cache.CloseFile()
+		}
+		call.err = ErrDebridStreamClosing
 		close(call.ready)
 		return nil, call.err
 	}
@@ -1244,6 +1262,9 @@ func (e *SwarmEngine) getOrCreateDebridSwarm(parsed *parsedExternalTorrent, disp
 	defer e.mu.Unlock()
 	if e.closed {
 		return nil, errors.New("debrid: swarm engine closed")
+	}
+	if e.debridClosingLocked(parsed.requestedHash, parsed.shortHash.HexString()) {
+		return nil, ErrDebridStreamClosing
 	}
 	if existing := e.lookupDebridSwarmLocked(parsed); existing != nil {
 		return existing, nil
@@ -2378,13 +2399,14 @@ func (e *SwarmEngine) registerExternalTransfer(es *externalSwarm, t *torrent.Tor
 		piecesRootHex = hex.EncodeToString(root[:])
 	}
 	e.transfers.Register(TransferRegistration{
-		TransferID:    id,
-		InfoHash:      es.canonicalHash,
-		PiecesRootHex: piecesRootHex,
-		FileIndex:     fileIndex,
-		FilePath:      externalFileDisplayPath(tf),
-		SourceKind:    pbv1.TransferSourceKind_TRANSFER_SOURCE_KIND_EXTERNAL_TORRENT,
-		TotalBytes:    uint64(max(tf.Length(), 0)),
+		TransferID:      id,
+		InfoHash:        es.canonicalHash,
+		InfoHashAliases: append([]string(nil), es.aliases...),
+		PiecesRootHex:   piecesRootHex,
+		FileIndex:       fileIndex,
+		FilePath:        externalFileDisplayPath(tf),
+		SourceKind:      pbv1.TransferSourceKind_TRANSFER_SOURCE_KIND_EXTERNAL_TORRENT,
+		TotalBytes:      uint64(max(tf.Length(), 0)),
 	})
 	e.registerTransferBinding(id, &transferBinding{
 		transferID: id,
@@ -2396,12 +2418,34 @@ func (e *SwarmEngine) registerExternalTransfer(es *externalSwarm, t *torrent.Tor
 	return id
 }
 
+// transferTeardownMode selects the terminal tracker state applied by dropDebridStream.
+type transferTeardownMode int
+
+const (
+	// teardownComplete is the eviction path: COMPLETED + reclaim (legacy behavior).
+	teardownComplete transferTeardownMode = iota
+	// teardownCancel is the CloseTransfer path: CANCELED + honor dropCache.
+	teardownCancel
+)
+
+type debridTeardownResult struct {
+	streamFound    bool
+	swarmDropped   bool
+	reclaimedBytes uint64
+	warnings       []string
+}
+
 // dropDebridStream stops ingestion for one transfer, drops its torrent when it was the last
-// attached file of that info hash, and removes active cache state (StorageGC can then reclaim).
-func (e *SwarmEngine) dropDebridStream(transferID string) {
+// attached file of that info hash, and (depending on mode) reclaims its stream cache.
+func (e *SwarmEngine) dropDebridStream(ctx context.Context, transferID string, mode transferTeardownMode, dropCache bool) (debridTeardownResult, error) {
+	var res debridTeardownResult
 	if e == nil || transferID == "" {
-		return
+		return res, nil
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	var (
 		stream *debridStream
 		swarm  *debridSwarm
@@ -2418,14 +2462,16 @@ func (e *SwarmEngine) dropDebridStream(transferID string) {
 		}
 		seen[candidate] = struct{}{}
 		candidate.mu.Lock()
+		matched := false
 		for idx, st := range candidate.streams {
 			if st != nil && st.transferID == transferID {
 				stream = st
 				swarm = candidate
 				delete(candidate.streams, idx)
+				matched = true
 			}
 		}
-		if len(candidate.streams) == 0 {
+		if matched && len(candidate.streams) == 0 {
 			drop = true
 			for key := range candidate.keys {
 				if e.debridSwarms[key] == candidate {
@@ -2439,22 +2485,41 @@ func (e *SwarmEngine) dropDebridStream(transferID string) {
 	e.mu.Unlock()
 
 	if stream != nil {
+		res.streamFound = true
 		stream.close()
 		if stream.done != nil {
+			wait := 5 * time.Second
+			if deadline, ok := ctx.Deadline(); ok {
+				if remaining := time.Until(deadline); remaining < wait {
+					wait = remaining
+				}
+			}
+			if wait < 0 {
+				wait = 0
+			}
+			timer := time.NewTimer(wait)
 			select {
 			case <-stream.done:
-			case <-time.After(5 * time.Second):
+			case <-timer.C:
+			case <-ctx.Done():
 			}
+			timer.Stop()
 		}
 		if stream.cache != nil {
 			_ = stream.cache.CloseFile()
 		}
 		e.unregisterTransferBinding(transferID)
 		if e.transfers != nil {
-			e.transfers.Complete(transferID)
+			switch mode {
+			case teardownCancel:
+				_, _ = e.transfers.Cancel(transferID)
+			default:
+				e.transfers.Complete(transferID)
+			}
 		}
 	}
 	if swarm != nil && drop {
+		res.swarmDropped = true
 		swarm.mu.Lock()
 		t := swarm.torrent
 		storage := swarm.storage
@@ -2467,10 +2532,62 @@ func (e *SwarmEngine) dropDebridStream(transferID string) {
 		if storage != nil {
 			_ = storage.Close()
 		}
-		if cacheDir != "" {
-			_ = os.RemoveAll(cacheDir)
+		if cacheDir != "" && (mode == teardownComplete || dropCache) {
+			if e.validateStreamCacheDir(cacheDir, "debrid") != nil {
+				res.warnings = append(res.warnings, "stream cache outside managed cache root; not removed")
+			} else {
+				res.reclaimedBytes = dirSizeBytes(cacheDir)
+				if err := os.RemoveAll(cacheDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+					res.warnings = append(res.warnings, "stream cache removal failed")
+					return res, fmt.Errorf("debrid: remove stream cache: %w", err)
+				}
+			}
 		}
 	}
+	return res, nil
+}
+
+// debridTransferIDsForHashLocked returns the sorted transfer IDs of every file stream attached
+// to the Debrid swarm matching any infohash alias, plus its canonical hash.
+func (e *SwarmEngine) debridTransferIDsForHashLocked(hash string) ([]string, string, bool) {
+	norm := strings.ToLower(strings.TrimSpace(hash))
+	if e == nil || norm == "" {
+		return nil, "", false
+	}
+	seen := make(map[*debridSwarm]struct{})
+	for key, swarm := range e.debridSwarms {
+		if swarm == nil {
+			continue
+		}
+		if _, ok := seen[swarm]; ok {
+			continue
+		}
+		matched := strings.EqualFold(key, norm)
+		if !matched {
+			swarm.mu.RLock()
+			_, matched = swarm.keys[norm]
+			swarm.mu.RUnlock()
+		}
+		if !matched {
+			continue
+		}
+		seen[swarm] = struct{}{}
+		canonical := swarm.canonical
+		if canonical == "" {
+			canonical = key
+		}
+		var ids []string
+		swarm.mu.RLock()
+		for _, st := range swarm.streams {
+			if st != nil && st.transferID != "" {
+				ids = append(ids, st.transferID)
+			}
+		}
+		swarm.mu.RUnlock()
+		sort.Strings(ids)
+		return ids, strings.ToLower(canonical), true
+	}
+	return nil, "", false
 }
 
 func streamRequestKey(stream *debridStream) string {

@@ -661,6 +661,8 @@ func mapExternalSwarmGRPCError(op string, err error) error {
 		return status.Errorf(codes.Canceled, "%s: %v", op, err)
 	case errors.Is(err, data.ErrExternalStreamNotFound):
 		return status.Errorf(codes.NotFound, "%s: %v", op, err)
+	case errors.Is(err, data.ErrExternalStreamClosing):
+		return status.Errorf(codes.Aborted, "%s: %v", op, err)
 	default:
 		return status.Errorf(codes.Internal, "%s: %v", op, err)
 	}
@@ -1851,6 +1853,57 @@ func (s *GRPCServer) WatchTransfers(req *pbv1.WatchTransfersRequest, stream pbv1
 	}
 }
 
+// CloseTransfer cancels an external public or Debrid transfer and optionally
+// reclaims its stream_cache payload. Group/ISOLATED/shared lifecycles are rejected.
+func (s *GRPCServer) CloseTransfer(ctx context.Context, req *pbv1.CloseTransferRequest) (*pbv1.CloseTransferResponse, error) {
+	if s.swarm == nil {
+		return nil, status.Error(codes.FailedPrecondition, "data plane is not initialized")
+	}
+	in := data.CloseTransferInput{
+		TransferID: req.GetTransferId(),
+		InfoHash:   req.GetInfoHash(),
+		DropCache:  req.GetDropCache(),
+	}
+	if req.FileIndex != nil {
+		fileIndex := *req.FileIndex
+		in.FileIndex = &fileIndex
+	}
+	res, err := s.swarm.CloseTransfer(ctx, in)
+	if err != nil {
+		return nil, mapCloseTransferGRPCError("close transfer", err)
+	}
+	return &pbv1.CloseTransferResponse{
+		InfoHash:          res.InfoHash,
+		ClosedTransferIds: res.TransferIDs,
+		ClosedCount:       uint32(len(res.TransferIDs)),
+		ReclaimedBytes:    res.Reclaimed,
+		AlreadyClosed:     res.AlreadyClosed,
+		Warnings:          res.Warnings,
+	}, nil
+}
+
+func mapCloseTransferGRPCError(op string, err error) error {
+	switch {
+	case errors.Is(err, data.ErrInvalidTransferRequest),
+		errors.Is(err, data.ErrInvalidExternalTorrent),
+		errors.Is(err, data.ErrInvalidFileIndex):
+		return status.Errorf(codes.InvalidArgument, "%s: %v", op, err)
+	case errors.Is(err, data.ErrTransferNotFound):
+		return status.Errorf(codes.NotFound, "%s: %v", op, err)
+	case errors.Is(err, data.ErrTransferNotClosable),
+		errors.Is(err, data.ErrTransferEngineClosed):
+		return status.Errorf(codes.FailedPrecondition, "%s: %v", op, err)
+	case errors.Is(err, data.ErrExternalStreamClosing), errors.Is(err, data.ErrDebridStreamClosing):
+		return status.Errorf(codes.Aborted, "%s: %v", op, err)
+	case errors.Is(err, context.DeadlineExceeded):
+		return status.Errorf(codes.DeadlineExceeded, "%s: %v", op, err)
+	case errors.Is(err, context.Canceled):
+		return status.Errorf(codes.Canceled, "%s: %v", op, err)
+	default:
+		return status.Errorf(codes.Internal, "%s: %v", op, err)
+	}
+}
+
 func transferFilterFromProto(transferID, infoHash, piecesRoot string, kinds []pbv1.TransferSourceKind) (data.TransferFilter, error) {
 	filter := data.TransferFilter{
 		TransferID:  strings.TrimSpace(transferID),
@@ -1888,6 +1941,8 @@ func mapDebridGRPCError(op string, err error) error {
 		return status.Errorf(codes.AlreadyExists, "%s: %v", op, err)
 	case errors.Is(err, data.ErrDebridStreamNotFound), errors.Is(err, data.ErrExternalStreamNotFound):
 		return status.Errorf(codes.NotFound, "%s: %v", op, err)
+	case errors.Is(err, data.ErrDebridStreamClosing):
+		return status.Errorf(codes.Aborted, "%s: %v", op, err)
 	case errors.Is(err, data.ErrDebridUpstream):
 		return status.Errorf(codes.Unavailable, "%s: %v", op, err)
 	case errors.Is(err, context.DeadlineExceeded):

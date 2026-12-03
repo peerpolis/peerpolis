@@ -189,7 +189,12 @@ type SwarmEngine struct {
 	externalAliases   map[string]string                  // lowercase hex alias (v1/v2/short) -> canonical externalSwarms key
 	externalInspects  map[metainfo.Hash]*externalInspect // key: short infohash
 	externalInfoCache map[metainfo.Hash]cachedExternalInfo
-	closed            bool
+	// Milestone 14 lifecycle tombstones: hashes currently being torn down by
+	// CloseTransfer/eviction. Open paths must not adopt or resurrect a swarm that
+	// is between map detach and torrent Drop.
+	externalClosing map[string]struct{}
+	debridClosing   map[string]struct{}
+	closed          bool
 
 	rateMu      sync.Mutex
 	rateSamples map[string]swarmRateSample
@@ -199,6 +204,7 @@ type SwarmEngine struct {
 	debridInflight          map[string]*debridOpenCall
 	transferBindings        map[string]*transferBinding
 	transfers               *TransferTracker
+	transferCloseGate       chan struct{}
 	debridHTTPClient        *http.Client
 	debridDownloadLimiter   *rate.Limiter
 	allowLoopbackDebridHTTP bool
@@ -376,11 +382,14 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		externalAliases:         make(map[string]string),
 		externalInspects:        make(map[metainfo.Hash]*externalInspect),
 		externalInfoCache:       make(map[metainfo.Hash]cachedExternalInfo),
+		externalClosing:         make(map[string]struct{}),
+		debridClosing:           make(map[string]struct{}),
 		rateSamples:             make(map[string]swarmRateSample),
 		debridSwarms:            make(map[string]*debridSwarm),
 		debridInflight:          make(map[string]*debridOpenCall),
 		transferBindings:        make(map[string]*transferBinding),
 		transfers:               NewTransferTracker(0, clock, logger),
+		transferCloseGate:       make(chan struct{}, 1),
 		debridHTTPClient:        debridHTTPClient,
 		debridDownloadLimiter:   cfg.DownloadRateLimiter,
 		allowLoopbackDebridHTTP: cfg.AllowLoopbackDebridHTTP,
@@ -1402,6 +1411,8 @@ func (e *SwarmEngine) Close() error {
 	e.externalAliases = make(map[string]string)
 	e.externalInspects = make(map[metainfo.Hash]*externalInspect)
 	e.externalInfoCache = make(map[metainfo.Hash]cachedExternalInfo)
+	e.externalClosing = make(map[string]struct{})
+	e.debridClosing = make(map[string]struct{})
 	e.debridSwarms = make(map[string]*debridSwarm)
 	e.debridInflight = make(map[string]*debridOpenCall)
 	e.transferBindings = make(map[string]*transferBinding)
