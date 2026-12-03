@@ -79,6 +79,10 @@ func run(args []string, out io.Writer) error {
 		_, err := fmt.Fprintf(out, "peerpolis-cli %s\n", version.String())
 		return err
 	}
+	// `storage reset` edits config.toml offline so a broken storage override can always be fixed.
+	if rest[0] == "storage" && len(rest) > 1 && rest[1] == "reset" {
+		return runStorageResetCommand(rest[2:], asJSON, out)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -181,6 +185,12 @@ func run(args []string, out io.Writer) error {
 
 	case "transfers":
 		return runTransfersCommand(ctx, client, rest[1:], asJSON, out)
+
+	case "global-share":
+		return runGlobalShareCommand(ctx, client, rest[1:], asJSON, out)
+
+	case "storage":
+		return runStorageCommand(ctx, client, rest[1:], asJSON, out)
 
 	default:
 		printUsage(out)
@@ -2441,6 +2451,13 @@ Commands:
   session watch [--group <group_id>]
   transfers list [--id <transfer_id>] [--info-hash <hex>] [--pieces-root <hex>] [--kind debrid|external|group]
   transfers watch [--id <transfer_id>] [--info-hash <hex>] [--pieces-root <hex>] [--kind debrid|external|group] [--interval-ms N]
+  global-share add --path <dir> [--title <text>] [--proactive-seed] [--preview] [--yes] [--skip-materialization]
+  global-share list [--id <global_share_id>] [--group <group_id>]
+  global-share remove [--id <global_share_id> | --path <dir>] [--keep-manifests]
+  global-share override --id <global_share_id> --group <group_id> (--enable | --disable | --clear)
+  storage get
+  storage set [--pool-dir <path>] [--cache-dir <path>] [--reset-pool] [--reset-cache] [--create-if-missing] [--validate-only]
+  storage reset --config <config.toml> [--pool-dir <path> | --default-pool] [--cache-dir <path> | --default-cache]
   stremio url
   identity [export-mnemonic | recover --mnemonic "<24 words>" | social-split --threshold M --peers <uids> | social-recover --shares <files> | --peers <addrs> --owner <uid>]
   device pair [--ttl 5m] [--name <label>] [--qr] [--wait]
@@ -2475,4 +2492,377 @@ Commands:
   accounting --group <group_id> [--user <user_id>]
   pool list [--group <group_id>] [--type all|user_pin|proactive|heal|channel|self]
   pool audit --group <group_id>`)
+}
+
+// runGlobalShareCommand implements `peerpolis-cli global-share ...` (Milestone 12).
+func runGlobalShareCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("usage: peerpolis-cli global-share <add|list|remove|override> [flags]")
+	}
+	switch args[0] {
+	case "add":
+		fs := flag.NewFlagSet("global-share add", flag.ContinueOnError)
+		var (
+			localPath    string
+			title        string
+			proactive    bool
+			preview      bool
+			confirmed    bool
+			skipMaterial bool
+		)
+		fs.StringVar(&localPath, "path", "", "Local directory to share into every eligible group (read-only)")
+		fs.StringVar(&title, "title", "", "Optional manifest title")
+		fs.BoolVar(&proactive, "proactive-seed", false, "Mark manifests with request_proactive_seed=true")
+		fs.BoolVar(&preview, "preview", false, "Show planned per-group visibility without persisting anything")
+		fs.BoolVar(&confirmed, "yes", false, "Proceed when a share would be published to a public swarm")
+		fs.BoolVar(&skipMaterial, "skip-materialization", false, "Register without materializing immediately")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if localPath == "" {
+			return errors.New("--path is required")
+		}
+		req := &pbv1.AddGlobalShareMountRequest{
+			LocalPath:            localPath,
+			Title:                title,
+			RequestProactiveSeed: proactive,
+			SkipMaterialization:  skipMaterial,
+		}
+		if preview {
+			req.PreviewOnly = true
+			resp, err := client.AddGlobalShareMount(ctx, req)
+			if err != nil {
+				return fmt.Errorf("global-share add: %w", err)
+			}
+			if asJSON {
+				return writeJSON(out, resp)
+			}
+			return printGlobalShareGroups(out, resp.GetShare(), resp.GetGroups(), resp.GetWarnings(), "preview")
+		}
+		if !confirmed {
+			req.PreviewOnly = true
+			planned, err := client.AddGlobalShareMount(ctx, req)
+			if err != nil {
+				return fmt.Errorf("global-share add: %w", err)
+			}
+			var publicGroups []string
+			for _, g := range planned.GetGroups() {
+				if !g.GetEnabled() {
+					continue
+				}
+				if g.GetEffectiveVisibility() != pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED {
+					publicGroups = append(publicGroups, g.GetGroupId())
+				}
+			}
+			if len(publicGroups) > 0 {
+				return fmt.Errorf("refusing to publish this share to a public BitTorrent swarm in %s; re-run with --yes",
+					strings.Join(publicGroups, ", "))
+			}
+			req.PreviewOnly = false
+		}
+		resp, err := client.AddGlobalShareMount(ctx, req)
+		if err != nil {
+			return fmt.Errorf("global-share add: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		return printGlobalShareGroups(out, resp.GetShare(), resp.GetGroups(), resp.GetWarnings(), "shared")
+
+	case "list":
+		fs := flag.NewFlagSet("global-share list", flag.ContinueOnError)
+		var (
+			globalShareID string
+			groupID       string
+		)
+		fs.StringVar(&globalShareID, "id", "", "Optional global share ID filter")
+		fs.StringVar(&groupID, "group", "", "Optional group ID filter")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		resp, err := client.ListGlobalShareMounts(ctx, &pbv1.ListGlobalShareMountsRequest{
+			GlobalShareId: globalShareID,
+			GroupId:       groupID,
+		})
+		if err != nil {
+			return fmt.Errorf("global-share list: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		for _, share := range resp.GetShares() {
+			if _, err := fmt.Fprintf(out, "global-share\t%s\t%s\tactive=%d\tpending=%d\terror=%d\texcluded=%d\n",
+				share.GetGlobalShareId(), share.GetLocalPath(), share.GetActiveGroupCount(),
+				share.GetPendingGroupCount(), share.GetErrorGroupCount(), share.GetExcludedGroupCount()); err != nil {
+				return err
+			}
+		}
+		for _, g := range resp.GetGroups() {
+			if _, err := fmt.Fprintf(out, "group\t%s\t%s\ttier=%s\tenabled=%t\tstate=%s\tvisibility=%s\tmanifest=%s\terror=%s\n",
+				g.GetGlobalShareId(), g.GetGroupId(), g.GetTier().String(), g.GetEnabled(),
+				g.GetState().String(), g.GetEffectiveVisibility().String(), g.GetManifestId(), g.GetLastError()); err != nil {
+				return err
+			}
+			if g.GetWarning() != "" {
+				if _, err := fmt.Fprintf(out, "warning\t%s\t%s\n", g.GetGroupId(), g.GetWarning()); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+
+	case "remove":
+		fs := flag.NewFlagSet("global-share remove", flag.ContinueOnError)
+		var (
+			globalShareID string
+			localPath     string
+			keepManifests bool
+		)
+		fs.StringVar(&globalShareID, "id", "", "Global share ID")
+		fs.StringVar(&localPath, "path", "", "Registered local path")
+		fs.BoolVar(&keepManifests, "keep-manifests", false, "Do not emit MANIFEST_REVOKE for affected groups")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if globalShareID == "" && localPath == "" {
+			return errors.New("--id or --path is required")
+		}
+		resp, err := client.RemoveGlobalShareMount(ctx, &pbv1.RemoveGlobalShareMountRequest{
+			GlobalShareId: globalShareID,
+			LocalPath:     localPath,
+			KeepManifests: keepManifests,
+		})
+		if err != nil {
+			return fmt.Errorf("global-share remove: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, err = fmt.Fprintf(out, "removed global share %s (%s) revoked_groups=%d\n",
+			resp.GetRemovedShare().GetGlobalShareId(), resp.GetRemovedShare().GetLocalPath(),
+			resp.GetRevokedGroupCount())
+		return err
+
+	case "override":
+		fs := flag.NewFlagSet("global-share override", flag.ContinueOnError)
+		var (
+			globalShareID string
+			groupID       string
+			enable        bool
+			disable       bool
+			clear         bool
+		)
+		fs.StringVar(&globalShareID, "id", "", "Global share ID")
+		fs.StringVar(&groupID, "group", "", "Group ID")
+		fs.BoolVar(&enable, "enable", false, "Enable the share for this group")
+		fs.BoolVar(&disable, "disable", false, "Disable the share for this group")
+		fs.BoolVar(&clear, "clear", false, "Remove the override and return to the default")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if globalShareID == "" || groupID == "" {
+			return errors.New("--id and --group are required")
+		}
+		action := pbv1.GroupShareOverrideAction_GROUP_SHARE_OVERRIDE_ACTION_UNSPECIFIED
+		switch {
+		case enable && !disable && !clear:
+			action = pbv1.GroupShareOverrideAction_GROUP_SHARE_OVERRIDE_ACTION_ENABLE
+		case disable && !enable && !clear:
+			action = pbv1.GroupShareOverrideAction_GROUP_SHARE_OVERRIDE_ACTION_DISABLE
+		case clear && !enable && !disable:
+			action = pbv1.GroupShareOverrideAction_GROUP_SHARE_OVERRIDE_ACTION_CLEAR
+		default:
+			return errors.New("exactly one of --enable, --disable, --clear is required")
+		}
+		resp, err := client.SetGroupShareOverride(ctx, &pbv1.SetGroupShareOverrideRequest{
+			GlobalShareId: globalShareID,
+			GroupId:       groupID,
+			Action:        action,
+		})
+		if err != nil {
+			return fmt.Errorf("global-share override: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		g := resp.GetGroup()
+		_, err = fmt.Fprintf(out, "group=%s state=%s enabled=%t visibility=%s revoked=%t published=%t\n",
+			g.GetGroupId(), g.GetState().String(), g.GetEnabled(), g.GetEffectiveVisibility().String(),
+			resp.GetManifestRevoked(), resp.GetManifestPublished())
+		return err
+
+	default:
+		return fmt.Errorf("unknown global-share subcommand %q", args[0])
+	}
+}
+
+func printGlobalShareGroups(out io.Writer, share *pbv1.GlobalShareMountInfo, groups []*pbv1.GlobalShareGroupState, warnings []string, verb string) error {
+	if _, err := fmt.Fprintf(out, "%s %s -> %s (active=%d pending=%d error=%d excluded=%d)\n",
+		verb, share.GetGlobalShareId(), share.GetLocalPath(), share.GetActiveGroupCount(),
+		share.GetPendingGroupCount(), share.GetErrorGroupCount(), share.GetExcludedGroupCount()); err != nil {
+		return err
+	}
+	for _, g := range groups {
+		if _, err := fmt.Fprintf(out, "group\t%s\ttier=%s\tenabled=%t\tstate=%s\tvisibility=%s\tmanifest=%s\n",
+			g.GetGroupId(), g.GetTier().String(), g.GetEnabled(), g.GetState().String(),
+			g.GetEffectiveVisibility().String(), g.GetManifestId()); err != nil {
+			return err
+		}
+		if g.GetWarning() != "" {
+			if _, err := fmt.Fprintf(out, "warning\t%s\t%s\n", g.GetGroupId(), g.GetWarning()); err != nil {
+				return err
+			}
+		}
+	}
+	for _, w := range warnings {
+		if _, err := fmt.Fprintf(out, "warning\t%s\n", w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// runStorageCommand implements `peerpolis-cli storage get|set` (Milestone 12).
+func runStorageCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("usage: peerpolis-cli storage <get|set|reset> [flags]")
+	}
+	switch args[0] {
+	case "get":
+		resp, err := client.GetStorageConfig(ctx, &pbv1.GetStorageConfigRequest{})
+		if err != nil {
+			return fmt.Errorf("storage get: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		return printStorageConfig(out, resp)
+
+	case "set":
+		fs := flag.NewFlagSet("storage set", flag.ContinueOnError)
+		var (
+			poolDir      string
+			cacheDir     string
+			resetPool    bool
+			resetCache   bool
+			createIfMiss bool
+			validateOnly bool
+		)
+		fs.StringVar(&poolDir, "pool-dir", "", "Absolute pool directory override")
+		fs.StringVar(&cacheDir, "cache-dir", "", "Absolute cache directory override")
+		fs.BoolVar(&resetPool, "reset-pool", false, "Restore the default pool directory")
+		fs.BoolVar(&resetCache, "reset-cache", false, "Restore the default cache directory")
+		fs.BoolVar(&createIfMiss, "create-if-missing", false, "Create the target directory when missing")
+		fs.BoolVar(&validateOnly, "validate-only", false, "Validate without persisting")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		resp, err := client.SetStorageConfig(ctx, &pbv1.SetStorageConfigRequest{
+			PoolDir:         poolDir,
+			CacheDir:        cacheDir,
+			ResetPoolDir:    resetPool,
+			ResetCacheDir:   resetCache,
+			CreateIfMissing: createIfMiss,
+			ValidateOnly:    validateOnly,
+		})
+		if err != nil {
+			return fmt.Errorf("storage set: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		if err := printStorageConfig(out, resp.GetConfig()); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "persisted=%t restart_required=%t\n", resp.GetPersisted(), resp.GetConfig().GetRestartRequired())
+		return err
+
+	default:
+		return fmt.Errorf("unknown storage subcommand %q", args[0])
+	}
+}
+
+func printStorageConfig(out io.Writer, resp *pbv1.GetStorageConfigResponse) error {
+	paths := []*pbv1.StoragePathInfo{resp.GetData(), resp.GetPool(), resp.GetCache(), resp.GetManifests()}
+	for _, p := range paths {
+		if p == nil {
+			continue
+		}
+		if _, err := fmt.Fprintf(out, "%s\tpath=%s\tdefault=%s\texists=%t\twritable=%t\tfree=%d\ttotal=%d\ttracked=%d\tmanaged=%t\terror=%s\n",
+			p.GetKind().String(), p.GetPath(), p.GetDefaultPath(), p.GetExists(), p.GetWritable(),
+			p.GetFreeBytes(), p.GetTotalBytes(), p.GetTrackedBytes(), p.GetManaged(), p.GetError()); err != nil {
+			return err
+		}
+	}
+	if _, err := fmt.Fprintf(out, "config_path=%s\nactive_pool=%s\nactive_cache=%s\nconfigured_pool=%s\nconfigured_cache=%s\nrestart_required=%t\tdetached_lease_bytes=%d\tstore_uuid=%s\n",
+		resp.GetConfigPath(), resp.GetActivePoolDir(), resp.GetActiveCacheDir(),
+		resp.GetConfiguredPoolDir(), resp.GetConfiguredCacheDir(), resp.GetRestartRequired(),
+		resp.GetDetachedLeaseBytes(), resp.GetStoreUuid()); err != nil {
+		return err
+	}
+	for _, w := range resp.GetWarnings() {
+		if _, err := fmt.Fprintf(out, "warning\t%s\n", w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// runStorageResetCommand edits config.toml offline (no daemon required).
+func runStorageResetCommand(args []string, asJSON bool, out io.Writer) error {
+	fs := flag.NewFlagSet("storage reset", flag.ContinueOnError)
+	var (
+		configPath string
+		dataDir    string
+		poolDir    string
+		cacheDir   string
+		defPool    bool
+		defCache   bool
+	)
+	fs.StringVar(&configPath, "config", "", "Path to config.toml")
+	fs.StringVar(&dataDir, "data-dir", "", "PeerPolis data directory (used to resolve config.toml)")
+	fs.StringVar(&poolDir, "pool-dir", "", "New absolute pool directory")
+	fs.StringVar(&cacheDir, "cache-dir", "", "New absolute cache directory")
+	fs.BoolVar(&defPool, "default-pool", false, "Reset pool to the default")
+	fs.BoolVar(&defCache, "default-cache", false, "Reset cache to the default")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if configPath == "" {
+		paths, err := config.ResolvePaths(dataDir)
+		if err != nil {
+			return fmt.Errorf("resolve config path: %w", err)
+		}
+		configPath = paths.ConfigPath
+	}
+	patch := config.StoragePathPatch{}
+	if defPool {
+		empty := ""
+		patch.PoolDir = &empty
+	} else if poolDir != "" {
+		patch.PoolDir = &poolDir
+	}
+	if defCache {
+		empty := ""
+		patch.CacheDir = &empty
+	} else if cacheDir != "" {
+		patch.CacheDir = &cacheDir
+	}
+	if patch.PoolDir == nil && patch.CacheDir == nil {
+		empty := ""
+		patch.PoolDir = &empty
+		patch.CacheDir = &empty
+	}
+	if err := config.PatchStoragePathsFile(configPath, patch); err != nil {
+		return fmt.Errorf("storage reset: %w", err)
+	}
+	overrides, err := config.ReadStoragePathsFile(configPath)
+	if err != nil {
+		return fmt.Errorf("storage reset: verify: %w", err)
+	}
+	if asJSON {
+		return writeJSON(out, overrides)
+	}
+	_, err = fmt.Fprintf(out, "config=%s pool_dir=%q cache_dir=%q\n", configPath, overrides.GroupPoolDir, overrides.StreamCacheDir)
+	return err
 }

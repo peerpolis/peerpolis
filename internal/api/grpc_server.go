@@ -51,6 +51,9 @@ type GRPCServer struct {
 	diagCollector     *diag.Collector
 	sessionMgr        *session.Manager
 	stremioBridge     *StremioBridge
+	globalShares      *GlobalShareReconciler
+	storageCfg        *storage.StorageConfigService
+	protectedPaths    []string
 	httpStreamBaseURL string
 	privateBTAddr     string
 	startedAt         time.Time
@@ -113,6 +116,21 @@ func (s *GRPCServer) AttachSessionManager(mgr *session.Manager) {
 // AttachStremioBridge wires the Milestone 9 opt-in StremioBridge into GetStremioBridgeInfo.
 func (s *GRPCServer) AttachStremioBridge(bridge *StremioBridge) {
 	s.stremioBridge = bridge
+}
+
+// AttachGlobalShares wires the Milestone 12 global-share reconciler into the RPC surface.
+func (s *GRPCServer) AttachGlobalShares(reconciler *GlobalShareReconciler) {
+	s.globalShares = reconciler
+}
+
+// AttachStorageConfig wires the Milestone 12 storage-path inspection/update service.
+func (s *GRPCServer) AttachStorageConfig(svc *storage.StorageConfigService) {
+	s.storageCfg = svc
+}
+
+// SetProtectedPaths records the daemon-owned directories that may never be shared.
+func (s *GRPCServer) SetProtectedPaths(paths []string) {
+	s.protectedPaths = append([]string(nil), paths...)
 }
 
 // SetHTTPStreamBaseURL configures the local HTTP streaming base URL (e.g. http://127.0.0.1:17420)
@@ -372,6 +390,10 @@ func (s *GRPCServer) AddShare(ctx context.Context, req *pbv1.AddShareRequest) (*
 		return nil, status.Errorf(codes.Internal, "resolve excluded child mounts: %v", err)
 	}
 
+	if err := storage.ValidateProtectedPath(absPath, s.protectedPaths); err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "add share: %v", err)
+	}
+
 	manifest, err := s.swarm.IndexAndSeed(ctx, data.IndexRequest{
 		GroupID:              req.GetGroupId(),
 		LocalPath:            absPath,
@@ -396,7 +418,14 @@ func (s *GRPCServer) AddShare(ctx context.Context, req *pbv1.AddShareRequest) (*
 		InfoHashV1:           manifest.InfoHashV1,
 		LastIndexedAt:        manifest.CreatedAt,
 	}
-	if err := s.repo.UpsertShareMount(ctx, mountRec); err != nil {
+	staleManifestID := ""
+	if s.globalShares != nil {
+		stale, cerr := s.globalShares.ClaimPathForExplicit(ctx, mountRec)
+		if cerr != nil {
+			return nil, status.Errorf(codes.Internal, "claim share mount: %v", cerr)
+		}
+		staleManifestID = stale
+	} else if err := s.repo.UpsertShareMount(ctx, mountRec); err != nil {
 		return nil, status.Errorf(codes.Internal, "persist share mount: %v", err)
 	}
 
@@ -412,11 +441,20 @@ func (s *GRPCServer) AddShare(ctx context.Context, req *pbv1.AddShareRequest) (*
 			ExcludeSubpaths: excludes,
 		})
 	}
+	if staleManifestID != "" && s.globalShares != nil && staleManifestID != manifest.ManifestId {
+		_ = s.globalShares.RevokeStaleManifest(ctx, req.GetGroupId(), staleManifestID)
+	}
 
 	// Enforce subdirectory permission boundary: if an ancestor directory is mounted to another group,
 	// re-index that ancestor mount so this narrower mount's files are excluded from the parent group.
 	if ancestors, aerr := s.repo.ListAncestorMountsOtherGroups(ctx, absPath, req.GetGroupId()); aerr == nil {
 		for _, anc := range ancestors {
+			if anc.GlobalShareID != "" {
+				if s.globalShares != nil {
+					s.globalShares.EnqueueGroup(anc.GroupID)
+				}
+				continue
+			}
 			ancExcludes, eerr := s.repo.ListChildMountsOtherGroups(ctx, anc.LocalPath, anc.GroupID)
 			if eerr != nil {
 				continue
@@ -1039,6 +1077,21 @@ func (s *GRPCServer) RemoveShareMount(ctx context.Context, req *pbv1.RemoveShare
 		}
 	}
 
+	if mounts, lerr := s.repo.ListShareMounts(ctx, req.GetGroupId()); lerr == nil {
+		for _, m := range mounts {
+			match := (req.GetMountId() != "" && m.MountID == req.GetMountId()) ||
+				(localPath != "" && m.LocalPath == localPath)
+			if !match {
+				continue
+			}
+			if m.GlobalShareID != "" {
+				return nil, status.Errorf(codes.FailedPrecondition,
+					"mount %s is derived from global share %s; use SetGroupShareOverride to disable it for this group",
+					m.MountID, m.GlobalShareID)
+			}
+		}
+	}
+
 	removed, err := s.repo.DeleteShareMount(ctx, req.GetGroupId(), req.GetMountId(), localPath)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
@@ -1064,9 +1117,20 @@ func (s *GRPCServer) RemoveShareMount(ctx context.Context, req *pbv1.RemoveShare
 		}
 	}
 
+	var warnings []string
+	if removed.GlobalShareID == "" && s.repo != nil {
+		if _, gerr := s.repo.GetGlobalShareMountByPath(ctx, removed.LocalPath); gerr == nil {
+			warnings = append(warnings, "path is also a registered global share; it will be re-materialized by the next reconcile")
+		}
+	}
+	if s.globalShares != nil {
+		s.globalShares.EnqueueGroup(removed.GroupID)
+	}
+
 	return &pbv1.RemoveShareMountResponse{
 		RemovedMount:    shareMountToProto(*removed),
 		ManifestRevoked: revoked,
+		Warnings:        warnings,
 	}, nil
 }
 
@@ -1266,6 +1330,10 @@ func deriveMountID(groupID, absPath string) string {
 }
 
 func shareMountToProto(m storage.ShareMountRecord) *pbv1.ShareMountInfo {
+	origin := pbv1.ShareMountOrigin_SHARE_MOUNT_ORIGIN_EXPLICIT
+	if m.GlobalShareID != "" {
+		origin = pbv1.ShareMountOrigin_SHARE_MOUNT_ORIGIN_GLOBAL
+	}
 	return &pbv1.ShareMountInfo{
 		MountId:              m.MountID,
 		LocalPath:            m.LocalPath,
@@ -1275,6 +1343,8 @@ func shareMountToProto(m storage.ShareMountRecord) *pbv1.ShareMountInfo {
 		InfoHashV2Hex:        hex.EncodeToString(m.InfoHashV2),
 		InfoHashV1Hex:        hex.EncodeToString(m.InfoHashV1),
 		LastIndexedAt:        m.LastIndexedAt,
+		Origin:               origin,
+		GlobalShareId:        m.GlobalShareID,
 	}
 }
 

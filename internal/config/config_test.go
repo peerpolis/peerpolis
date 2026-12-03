@@ -1,8 +1,12 @@
 package config
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -92,5 +96,313 @@ func TestConfigPathsAndTOMLRoundTrip(t *testing.T) {
 	}
 	if loaded.Bandwidth.MaxUploadBytesPerSec != custom.Bandwidth.MaxUploadBytesPerSec {
 		t.Fatalf("loaded MaxUploadBytesPerSec = %d, want %d", loaded.Bandwidth.MaxUploadBytesPerSec, custom.Bandwidth.MaxUploadBytesPerSec)
+	}
+}
+
+func TestResolvePathsWithOverrides(t *testing.T) {
+	base := t.TempDir()
+
+	basePaths, err := ResolvePaths(base)
+	if err != nil {
+		t.Fatalf("ResolvePaths: %v", err)
+	}
+
+	// An empty override set must behave exactly like ResolvePaths.
+	emptyOverrides, err := ResolvePathsWithOverrides(base, StoragePathOverrides{})
+	if err != nil {
+		t.Fatalf("ResolvePathsWithOverrides(empty): %v", err)
+	}
+	if !reflect.DeepEqual(basePaths, emptyOverrides) {
+		t.Fatalf("empty overrides resolved %+v, want %+v", emptyOverrides, basePaths)
+	}
+
+	poolDir := filepath.Join(base, "other-disk", "peer-pool")
+	cacheDir := filepath.Join(base, "scratch", "stream-cache")
+	got, err := ResolvePathsWithOverrides(base, StoragePathOverrides{
+		// A trailing separator must be cleaned like filepath.Clean.
+		GroupPoolDir:   poolDir + string(os.PathSeparator),
+		StreamCacheDir: cacheDir,
+	})
+	if err != nil {
+		t.Fatalf("ResolvePathsWithOverrides: %v", err)
+	}
+	if got.GroupPoolDir != poolDir {
+		t.Fatalf("GroupPoolDir = %q, want %q", got.GroupPoolDir, poolDir)
+	}
+	if got.StreamCacheDir != cacheDir {
+		t.Fatalf("StreamCacheDir = %q, want %q", got.StreamCacheDir, cacheDir)
+	}
+	if got.DataDir != basePaths.DataDir {
+		t.Fatalf("DataDir = %q, want unchanged %q", got.DataDir, basePaths.DataDir)
+	}
+	if got.StorageDir != basePaths.StorageDir || got.DBPath != basePaths.DBPath ||
+		got.IdentityDir != basePaths.IdentityDir || got.ConfigPath != basePaths.ConfigPath {
+		t.Fatalf("overrides changed unrelated paths: %+v", got)
+	}
+
+	if ov := basePaths.StorageOverrides(); ov != (StoragePathOverrides{}) {
+		t.Fatalf("default paths report overrides %+v, want none", ov)
+	}
+	if ov := got.StorageOverrides(); ov != (StoragePathOverrides{GroupPoolDir: poolDir, StreamCacheDir: cacheDir}) {
+		t.Fatalf("StorageOverrides = %+v, want pool=%q cache=%q", ov, poolDir, cacheDir)
+	}
+
+	cfg := DefaultConfig()
+	cfg.Storage.PoolDir = poolDir
+	cfg.Storage.CacheDir = cacheDir
+	if ov := cfg.StoragePathOverrides(); ov != (StoragePathOverrides{GroupPoolDir: poolDir, StreamCacheDir: cacheDir}) {
+		t.Fatalf("Config.StoragePathOverrides = %+v, want pool=%q cache=%q", ov, poolDir, cacheDir)
+	}
+
+	relativeCases := []struct {
+		name string
+		key  string
+		ov   StoragePathOverrides
+	}{
+		{name: "pool relative", key: "storage.pool_dir", ov: StoragePathOverrides{GroupPoolDir: "relative/pool"}},
+		{name: "cache relative", key: "storage.cache_dir", ov: StoragePathOverrides{StreamCacheDir: "./cache"}},
+	}
+	for _, tc := range relativeCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ResolvePathsWithOverrides(base, tc.ov)
+			if err == nil {
+				t.Fatalf("ResolvePathsWithOverrides accepted a relative override")
+			}
+			if !errors.Is(err, errStoragePathNotAbsolute) {
+				t.Fatalf("error %v does not wrap errStoragePathNotAbsolute", err)
+			}
+			if !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("error %q does not mention %q", err, tc.key)
+			}
+			if !strings.Contains(err.Error(), "must be absolute") {
+				t.Fatalf("error %q does not say the path must be absolute", err)
+			}
+		})
+	}
+}
+
+func TestPatchStoragePathsFile(t *testing.T) {
+	const preImageLF = `# PeerPolis configuration
+# Leading comments must survive byte-for-byte.
+
+listen = { grpc_addr = "127.0.0.1:17421" }
+
+[storage]
+default_pool_cap_bytes = 1073741824
+pool_dir = "/old/pool" # keep this comment
+stream_cache_max_bytes = 536870912
+cache_dir = "/old/cache"
+per_group_pool_caps = { jazz = 1024 }
+
+# Trailing comment inside the storage table.
+
+[future]
+enabled = true
+label = "untouched"
+
+[[bandwidth.schedules]]
+days_of_week = [1, 2, 3]
+upload_bps = 1048576
+
+[[bandwidth.schedules]]
+days_of_week = [4, 5]
+upload_bps = 2097152
+`
+	pre := []byte(strings.ReplaceAll(preImageLF, "\n", "\r\n"))
+
+	wantLF := strings.Replace(preImageLF, `pool_dir = "/old/pool"`, `pool_dir = "/mnt/big disk/peer pool"`, 1)
+	wantLF = strings.Replace(wantLF, `cache_dir = "/old/cache"`, `cache_dir = "/mnt/ssd/cache"`, 1)
+	want := []byte(strings.ReplaceAll(wantLF, "\n", "\r\n"))
+
+	t.Run("patch preserves unrelated bytes", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.toml")
+		if err := os.WriteFile(path, pre, 0o644); err != nil {
+			t.Fatalf("write config: %v", err)
+		}
+
+		before, err := ReadStoragePathsFile(path)
+		if err != nil {
+			t.Fatalf("ReadStoragePathsFile before patch: %v", err)
+		}
+		if before.GroupPoolDir != "/old/pool" || before.StreamCacheDir != "/old/cache" {
+			t.Fatalf("pre-image overrides = %+v", before)
+		}
+
+		poolDir := "/mnt/big disk/peer pool"
+		cacheDir := "/mnt/ssd/cache"
+		if err := PatchStoragePathsFile(path, StoragePathPatch{PoolDir: &poolDir, CacheDir: &cacheDir}); err != nil {
+			t.Fatalf("PatchStoragePathsFile: %v", err)
+		}
+
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read patched config: %v", err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("patched config mismatch:\n--- got ---\n%q\n--- want ---\n%q", got, want)
+		}
+
+		overrides, err := ReadStoragePathsFile(path)
+		if err != nil {
+			t.Fatalf("ReadStoragePathsFile after patch: %v", err)
+		}
+		if overrides.GroupPoolDir != poolDir || overrides.StreamCacheDir != cacheDir {
+			t.Fatalf("patched overrides = %+v, want pool=%q cache=%q", overrides, poolDir, cacheDir)
+		}
+
+		backup, err := os.ReadFile(path + ".bak")
+		if err != nil {
+			t.Fatalf("read backup: %v", err)
+		}
+		if !bytes.Equal(backup, pre) {
+			t.Fatalf("backup does not equal pre-image:\n--- got ---\n%q\n--- want ---\n%q", backup, pre)
+		}
+
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("stat patched config: %v", err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o644 {
+			t.Fatalf("patched config mode = %o, want 644", perm)
+		}
+
+		// Patching the same values again must be byte-idempotent.
+		if err := PatchStoragePathsFile(path, StoragePathPatch{PoolDir: &poolDir, CacheDir: &cacheDir}); err != nil {
+			t.Fatalf("second PatchStoragePathsFile: %v", err)
+		}
+		again, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read config after second patch: %v", err)
+		}
+		if !bytes.Equal(again, want) {
+			t.Fatalf("second patch changed the document:\n--- got ---\n%q\n--- want ---\n%q", again, want)
+		}
+	})
+
+	t.Run("append when storage table is absent", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.toml")
+		original := []byte("listen = { grpc_addr = \"127.0.0.1:17421\" }\n")
+		if err := os.WriteFile(path, original, 0o644); err != nil {
+			t.Fatalf("write config: %v", err)
+		}
+
+		poolDir := "/custom/pool"
+		cacheDir := "/custom/cache"
+		if err := PatchStoragePathsFile(path, StoragePathPatch{PoolDir: &poolDir, CacheDir: &cacheDir}); err != nil {
+			t.Fatalf("PatchStoragePathsFile: %v", err)
+		}
+
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read patched config: %v", err)
+		}
+		want := string(original) + "[storage]\npool_dir = \"/custom/pool\"\ncache_dir = \"/custom/cache\"\n"
+		if string(got) != want {
+			t.Fatalf("appended config = %q, want %q", got, want)
+		}
+
+		overrides, err := ReadStoragePathsFile(path)
+		if err != nil {
+			t.Fatalf("ReadStoragePathsFile: %v", err)
+		}
+		if overrides.GroupPoolDir != poolDir || overrides.StreamCacheDir != cacheDir {
+			t.Fatalf("appended overrides = %+v", overrides)
+		}
+	})
+
+	t.Run("insert missing keys into existing storage table", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.toml")
+		original := "[storage]\nother = 1\n\n# trailing comment inside the table\n\n[future]\nx = 1\n"
+		if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
+			t.Fatalf("write config: %v", err)
+		}
+
+		poolDir := `/mnt/weird\dir/"quoted" pool`
+		if err := PatchStoragePathsFile(path, StoragePathPatch{PoolDir: &poolDir}); err != nil {
+			t.Fatalf("PatchStoragePathsFile: %v", err)
+		}
+
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read patched config: %v", err)
+		}
+		want := "[storage]\nother = 1\n" +
+			`pool_dir = "/mnt/weird\\dir/\"quoted\" pool"` + "\n\n" +
+			"# trailing comment inside the table\n\n[future]\nx = 1\n"
+		if string(got) != want {
+			t.Fatalf("inserted config = %q, want %q", got, want)
+		}
+
+		overrides, err := ReadStoragePathsFile(path)
+		if err != nil {
+			t.Fatalf("ReadStoragePathsFile: %v", err)
+		}
+		if overrides.GroupPoolDir != poolDir {
+			t.Fatalf("inserted overrides = %+v, want pool=%q", overrides, poolDir)
+		}
+		if overrides.StreamCacheDir != "" {
+			t.Fatalf("unpatched cache_dir = %q, want empty", overrides.StreamCacheDir)
+		}
+	})
+
+	t.Run("create missing file with 0600", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "nested", "deeper", "config.toml")
+		poolDir := "/created/pool"
+		if err := PatchStoragePathsFile(path, StoragePathPatch{PoolDir: &poolDir}); err != nil {
+			t.Fatalf("PatchStoragePathsFile: %v", err)
+		}
+
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("stat created config: %v", err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Fatalf("created config mode = %o, want 600", perm)
+		}
+		if _, err := os.Stat(filepath.Dir(path)); err != nil {
+			t.Fatalf("parent directory not created: %v", err)
+		}
+		if _, err := os.Stat(path + ".bak"); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("backup created for a new file: %v", err)
+		}
+
+		overrides, err := ReadStoragePathsFile(path)
+		if err != nil {
+			t.Fatalf("ReadStoragePathsFile: %v", err)
+		}
+		if overrides.GroupPoolDir != poolDir || overrides.StreamCacheDir != "" {
+			t.Fatalf("created overrides = %+v", overrides)
+		}
+
+		missing, err := ReadStoragePathsFile(filepath.Join(t.TempDir(), "absent.toml"))
+		if err != nil {
+			t.Fatalf("ReadStoragePathsFile(missing): %v", err)
+		}
+		if missing != (StoragePathOverrides{}) {
+			t.Fatalf("missing file overrides = %+v, want zero", missing)
+		}
+	})
+}
+
+func TestPatchStoragePathsFileRejectsNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	original := []byte("[storage]\npool_dir = \"/a\"\ncache_dir = \"/b\"\n")
+	if err := os.WriteFile(path, original, 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	if err := PatchStoragePathsFile(path, StoragePathPatch{}); err != nil {
+		t.Fatalf("PatchStoragePathsFile(no-op): %v", err)
+	}
+
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	if !bytes.Equal(got, original) {
+		t.Fatalf("no-op patch changed the file: %q, want %q", got, original)
+	}
+	if _, err := os.Stat(path + ".bak"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("no-op patch created a backup: %v", err)
 	}
 }

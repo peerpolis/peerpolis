@@ -80,6 +80,11 @@ PeerPolis distinguishes strictly between **Control Plane Privacy** (who belongs 
    Non-members cannot authenticate into an isolated swarm even if `InfoHashV2` leaks.
 3. **Mandatory Public Reciprocity:**
    Whenever a torrent runs under `HYBRID_RECIPROCAL` or `PUBLIC_OPEN`, the Data Plane MUST keep reciprocal uploading enabled to public peers. Clients MUST NEVER implement a "public leech-only" toggle.
+4. **Global Shared Folder Inheritance (Milestone 12):**
+   A folder registered once as a **global shared folder** is materialized into every joined `GROUP_TIER_DYADIC`/`GROUP_TIER_PRIVATE` group and inherits that group's resolved `default_swarm_visibility`. When `allow_public_swarm_bridge == true` and the contract default is `HYBRID_RECIPROCAL`, the share is published to the reciprocal public swarm **without a per-share prompt**; the stop mechanism is a per-group override (`SetGroupShareOverride`). Global shares never auto-mount into `GROUP_TIER_SELF` (reserved for device self-sync) and never auto-mount into `GROUP_TIER_PUBLIC` without an explicit per-group enable.
+   Derived (materialized) mounts are strictly read-only and are revoked as a unit; removing a global share never deletes user files.
+   **Accepted trade-off:** when the same content is deliberately bridged by one group while remaining `ISOLATED` in another, its `info_hash_v2` becomes publicly derivable from the bridging peer. `SwarmAuthToken` gating and physical `privateClient`/`publicClient` isolation are unchanged; the daemon surfaces a warning on the affected groups.
+   The daemon refuses to share paths that contain (or are contained by) its own `data_dir`, `identity/`, `db/`, `manifests/`, pool/cache roots, `config.toml`, or IPC socket.
 
 ---
 
@@ -402,6 +407,16 @@ The daemon (`peerpolisd`) exposes two local interfaces bound to `127.0.0.1` or a
 ```
 *(User-owned shared folders—e.g., `~/work`, `~/Music`—remain in their original filesystem paths and are read in-place without duplication.)*
 
+`config.toml` may override the managed storage roots with absolute paths:
+
+```toml
+[storage]
+pool_dir  = "/mnt/bigdisk/peerpolis/group_pool"   # empty/absent = <data_dir>/storage/group_pool
+cache_dir = "/mnt/ssd/peerpolis/stream_cache"     # empty/absent = <data_dir>/storage/stream_cache
+```
+
+Path changes are **restart-only** and never move or delete existing files. Every managed root carries a daemon-owned `.peerpolis-storage` ownership marker (`store_uuid`); `StorageGC` and the integrity auditor refuse to sweep a root they cannot prove they own, so a misconfigured root can never be garbage-collected as if it were cache. `data_dir` is not overridable at runtime.
+
 ### 5.2. SQLite3 Schema (`internal/storage/migrations/`)
 Uses pure-Go `modernc.org/sqlite` (zero CGo dependency) with `PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;`. Canonical schema across migrations (`001_init.sql` + `002_swarm_visibility.sql`):
 
@@ -570,6 +585,62 @@ CREATE TABLE peer_accounting (
     updated_at       INTEGER NOT NULL,
     PRIMARY KEY (group_id, user_id)
 );
+```
+
+Milestone 12 adds global shared folders and storage ownership (`007_global_share_mounts.sql`):
+
+```sql
+-- A folder registered once, materialized into eligible groups.
+CREATE TABLE global_share_mounts (
+    global_share_id        TEXT PRIMARY KEY,               -- hex(SHA-256("global-share|" || clean_abs_path))[:16]
+    local_path             TEXT NOT NULL UNIQUE,
+    title                  TEXT NOT NULL DEFAULT '',
+    request_proactive_seed INTEGER NOT NULL DEFAULT 0,
+    created_at             INTEGER NOT NULL,               -- also pins derived manifest CreatedAt
+    updated_at             INTEGER NOT NULL,
+    last_indexed_at        INTEGER NOT NULL DEFAULT 0
+);
+
+-- Per-(global share, group) materialization bookkeeping.
+CREATE TABLE global_share_group_states (
+    global_share_id            TEXT NOT NULL REFERENCES global_share_mounts(global_share_id) ON DELETE CASCADE,
+    group_id                   TEXT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
+    enabled                    INTEGER NOT NULL DEFAULT 0,
+    state                      INTEGER NOT NULL DEFAULT 0,   -- PENDING/ACTIVE/EXCLUDED/ERROR
+    exclusion_reason           INTEGER NOT NULL DEFAULT 0,
+    effective_visibility       INTEGER NOT NULL DEFAULT 1,
+    derived_mount_id           TEXT NOT NULL DEFAULT '',
+    manifest_id                TEXT NOT NULL DEFAULT '',
+    pending_revoke_manifest_id TEXT NOT NULL DEFAULT '',     -- crash-safe revocation
+    info_hash_v2               BLOB,
+    last_error                 TEXT NOT NULL DEFAULT '',
+    materialized_at            INTEGER NOT NULL DEFAULT 0,
+    updated_at                 INTEGER NOT NULL,
+    PRIMARY KEY (global_share_id, group_id)
+);
+
+-- Explicit per-group enable/disable intent.
+CREATE TABLE group_share_overrides (
+    global_share_id TEXT NOT NULL REFERENCES global_share_mounts(global_share_id) ON DELETE CASCADE,
+    group_id        TEXT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
+    enabled         INTEGER NOT NULL,
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    PRIMARY KEY (global_share_id, group_id)
+);
+
+-- Observed ownership/relocation state only; configured paths live in config.toml.
+CREATE TABLE storage_layout (
+    id         INTEGER PRIMARY KEY CHECK (id = 1),
+    store_uuid TEXT NOT NULL,
+    pool_dir   TEXT NOT NULL,
+    cache_dir  TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+-- share_mounts gains a single nullable provenance column (NULL = explicit mount).
+ALTER TABLE share_mounts ADD COLUMN global_share_id TEXT
+    REFERENCES global_share_mounts(global_share_id) ON DELETE RESTRICT;
 ```
 
 ---
@@ -877,6 +948,7 @@ Development is structured into seven incremental milestones. Each milestone prod
     - Registers user folders once as global defaults automatically mounted across all joined non-Tier-0 private groups (`GROUP_TIER_DYADIC`, `GROUP_TIER_PRIVATE`), inheriting each group's default visibility (`ISOLATED` when `allow_public_swarm_bridge == false`).
     - **Safety Guardrail:** Global shares NEVER auto-mount into `GROUP_TIER_SELF` (reserved for device self-sync) or `GROUP_TIER_PUBLIC` (`PUBLIC_OPEN`) unless explicitly enabled per group, preventing accidental exposure of private folders to the open public swarm.
     - Allows disabling or re-enabling any global share on a specific `group_id` via `SetGroupShareOverride`, automatically revoking/re-publishing the corresponding group `ContentManifest`.
-  * **Daemon Storage Path Inspection & Update (`GetStorageConfig`, `SetStorageConfig`):** Returns active `data_dir`, `pool_dir`, `cache_dir`, free/used disk bytes, and updates configured storage paths after validating directory writability (non-destructively preserving existing files and returning whether a daemon restart is required).
-  * **CLI Support:** `peerpolis-cli global-share add|list|remove|override` and `peerpolis-cli storage get|set`.
-  * **Verification:** Hermetic multi-node tests verifying global share propagation across 2 private groups, per-group exclusion revoking access in Group B while keeping Group A active, automatic exclusion of `GROUP_TIER_SELF` and `GROUP_TIER_PUBLIC`, and `GetStorageConfig`/`SetStorageConfig` validation under `CGO_ENABLED=0` and `-race`.
+    - Materialized mounts inherit the group's resolved contract visibility (including `HYBRID_RECIPROCAL` when `allow_public_swarm_bridge == true`); the per-group override is the opt-out. Derived mounts use a separate `mount_id` namespace so global-share cleanup can never delete a user's explicit mount.
+  * **Daemon Storage Path Inspection & Update (`GetStorageConfig`, `SetStorageConfig`):** Returns active `data_dir`, `pool_dir`, `cache_dir`, free/used disk bytes, ownership-marker state and `detached_lease_bytes`, and updates configured storage paths after validating directory writability and ownership (non-destructively preserving existing files and returning whether a daemon restart is required). Roots without a matching `.peerpolis-storage` marker are rejected by GC; relocation requires an explicit acceptance flag.
+  * **CLI Support:** `peerpolis-cli global-share add|list|remove|override` and `peerpolis-cli storage get|set|reset` (`reset` works offline on `config.toml`).
+  * **Verification:** Hermetic multi-node tests verifying global share propagation across 2 private groups, per-group exclusion revoking access in Group B while keeping Group A active, automatic exclusion of `GROUP_TIER_SELF` and `GROUP_TIER_PUBLIC`, derived mounts on `privateClient` (never `publicClient`) for locked groups, explicit mounts surviving global-share removal, and `GetStorageConfig`/`SetStorageConfig` validation (including GC refusal for unowned roots) under `CGO_ENABLED=0` and `-race`.

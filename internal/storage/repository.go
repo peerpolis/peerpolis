@@ -73,6 +73,39 @@ type ShareMountRecord struct {
 	InfoHashV2           []byte
 	InfoHashV1           []byte
 	LastIndexedAt        int64
+	// GlobalShareID is the provenance marker for Milestone 12 global shared folders:
+	// empty for explicit AddShare/AddShareMount rows, non-empty for derived rows that
+	// were materialized from a global_share_mounts entry.
+	GlobalShareID string
+}
+
+// IsDerived reports whether the mount was materialized from a global share.
+func (m ShareMountRecord) IsDerived() bool { return m.GlobalShareID != "" }
+
+// shareMountColumns is the canonical SELECT list for share_mounts; keep every query in
+// sync through scanShareMount so provenance can never drift between call sites.
+const shareMountColumns = `mount_id, local_path, group_id, request_proactive_seed,
+	        swarm_visibility, info_hash_v2, info_hash_v1, last_indexed_at, global_share_id`
+
+func scanShareMount(scanner interface{ Scan(dest ...any) error }) (ShareMountRecord, error) {
+	var (
+		rec       ShareMountRecord
+		proactive int
+		vis       int32
+		gsid      sql.NullString
+	)
+	if err := scanner.Scan(
+		&rec.MountID, &rec.LocalPath, &rec.GroupID, &proactive,
+		&vis, &rec.InfoHashV2, &rec.InfoHashV1, &rec.LastIndexedAt, &gsid,
+	); err != nil {
+		return ShareMountRecord{}, err
+	}
+	rec.RequestProactiveSeed = proactive != 0
+	rec.SwarmVisibility = pbv1.SwarmVisibility(vis)
+	if gsid.Valid {
+		rec.GlobalShareID = gsid.String
+	}
+	return rec, nil
 }
 
 // CatalogManifestRecord aggregates files_catalog entries per (group_id, manifest_id).
@@ -958,7 +991,10 @@ func (r *Repository) UpsertShareMount(ctx context.Context, m ShareMountRecord) e
 			swarm_visibility = excluded.swarm_visibility,
 			info_hash_v2 = excluded.info_hash_v2,
 			info_hash_v1 = excluded.info_hash_v1,
-			last_indexed_at = excluded.last_indexed_at`,
+			last_indexed_at = excluded.last_indexed_at
+		-- global_share_id is intentionally NOT updated: provenance is owned by the
+		-- Milestone 12 reconciler (UpsertDerivedShareMount / ClaimPathForExplicit).
+		`,
 		m.MountID, cleanPath, m.GroupID, proactive, vis, m.InfoHashV2, m.InfoHashV1, m.LastIndexedAt,
 	)
 	if err != nil {
@@ -976,16 +1012,14 @@ func (r *Repository) ListShareMounts(ctx context.Context, groupID string) ([]Sha
 	if groupID != "" {
 		rows, err = r.db.SQL().QueryContext(
 			ctx,
-			`SELECT mount_id, local_path, group_id, request_proactive_seed,
-			        swarm_visibility, info_hash_v2, info_hash_v1, last_indexed_at
+			`SELECT `+shareMountColumns+`
 			 FROM share_mounts WHERE group_id = ? ORDER BY local_path ASC, group_id ASC`,
 			groupID,
 		)
 	} else {
 		rows, err = r.db.SQL().QueryContext(
 			ctx,
-			`SELECT mount_id, local_path, group_id, request_proactive_seed,
-			        swarm_visibility, info_hash_v2, info_hash_v1, last_indexed_at
+			`SELECT `+shareMountColumns+`
 			 FROM share_mounts ORDER BY local_path ASC, group_id ASC`,
 		)
 	}
@@ -996,17 +1030,10 @@ func (r *Repository) ListShareMounts(ctx context.Context, groupID string) ([]Sha
 
 	var out []ShareMountRecord
 	for rows.Next() {
-		var rec ShareMountRecord
-		var proactive int
-		var vis int32
-		if err := rows.Scan(
-			&rec.MountID, &rec.LocalPath, &rec.GroupID, &proactive,
-			&vis, &rec.InfoHashV2, &rec.InfoHashV1, &rec.LastIndexedAt,
-		); err != nil {
+		rec, err := scanShareMount(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan share mount: %w", err)
 		}
-		rec.RequestProactiveSeed = proactive != 0
-		rec.SwarmVisibility = pbv1.SwarmVisibility(vis)
 		out = append(out, rec)
 	}
 	if err := rows.Err(); err != nil {
@@ -1022,43 +1049,30 @@ func (r *Repository) DeleteShareMount(ctx context.Context, groupID, mountID, loc
 		return nil, fmt.Errorf("delete share mount: group_id and either mount_id or local_path are required")
 	}
 	var (
-		rec       ShareMountRecord
-		proactive int
-		vis       int32
-		err       error
+		row *sql.Row
+		err error
 	)
 	if mountID != "" {
-		err = r.db.SQL().QueryRowContext(
+		row = r.db.SQL().QueryRowContext(
 			ctx,
-			`SELECT mount_id, local_path, group_id, request_proactive_seed,
-			        swarm_visibility, info_hash_v2, info_hash_v1, last_indexed_at
-			 FROM share_mounts WHERE group_id = ? AND mount_id = ?`,
+			`SELECT `+shareMountColumns+` FROM share_mounts WHERE group_id = ? AND mount_id = ?`,
 			groupID, mountID,
-		).Scan(
-			&rec.MountID, &rec.LocalPath, &rec.GroupID, &proactive,
-			&vis, &rec.InfoHashV2, &rec.InfoHashV1, &rec.LastIndexedAt,
 		)
 	} else {
 		cleanPath := filepath.Clean(localPath)
-		err = r.db.SQL().QueryRowContext(
+		row = r.db.SQL().QueryRowContext(
 			ctx,
-			`SELECT mount_id, local_path, group_id, request_proactive_seed,
-			        swarm_visibility, info_hash_v2, info_hash_v1, last_indexed_at
-			 FROM share_mounts WHERE group_id = ? AND local_path = ?`,
+			`SELECT `+shareMountColumns+` FROM share_mounts WHERE group_id = ? AND local_path = ?`,
 			groupID, cleanPath,
-		).Scan(
-			&rec.MountID, &rec.LocalPath, &rec.GroupID, &proactive,
-			&vis, &rec.InfoHashV2, &rec.InfoHashV1, &rec.LastIndexedAt,
 		)
 	}
+	rec, err := scanShareMount(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("delete share mount lookup %s: %w", groupID, err)
 	}
-	rec.RequestProactiveSeed = proactive != 0
-	rec.SwarmVisibility = pbv1.SwarmVisibility(vis)
 
 	if _, err := r.db.SQL().ExecContext(
 		ctx,

@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/peerpolis/peerpolis/internal/config"
 	"github.com/peerpolis/peerpolis/pkg/node"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 )
@@ -347,5 +350,35 @@ func TestCLIMilestone11TransfersCommands(t *testing.T) {
 	}
 	if err := run([]string{"--addr", n.GRPCAddr(), "transfers", "list", "--kind", "bogus"}, &out); err == nil {
 		t.Fatal("expected error for unknown --kind filter")
+	}
+}
+
+func TestCLIStorageResetOffline(t *testing.T) {
+	dataDir := t.TempDir()
+	paths, err := config.ResolvePaths(dataDir)
+	if err != nil {
+		t.Fatalf("ResolvePaths: %v", err)
+	}
+	// Seed a broken override that would make the daemon refuse to start.
+	if err := os.MkdirAll(filepath.Dir(paths.ConfigPath), 0o750); err != nil {
+		t.Fatalf("mkdir config dir: %v", err)
+	}
+	if err := os.WriteFile(paths.ConfigPath, []byte("[storage]\npool_dir = \"/nonexistent/peerpolis-pool\"\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	var out bytes.Buffer
+	if err := run([]string{"storage", "reset", "--config", paths.ConfigPath}, &out); err != nil {
+		t.Fatalf("storage reset: %v", err)
+	}
+	overrides, err := config.ReadStoragePathsFile(paths.ConfigPath)
+	if err != nil {
+		t.Fatalf("ReadStoragePathsFile: %v", err)
+	}
+	if overrides.GroupPoolDir != "" || overrides.StreamCacheDir != "" {
+		t.Fatalf("reset should clear overrides, got %+v", overrides)
+	}
+	if !strings.Contains(out.String(), "pool_dir=") {
+		t.Fatalf("unexpected output: %s", out.String())
 	}
 }

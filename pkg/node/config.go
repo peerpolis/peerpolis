@@ -55,6 +55,19 @@ type Config struct {
 	// TransferTelemetryInterval overrides the live transfer sampling cadence (default 500ms).
 	TransferTelemetryInterval time.Duration
 
+	// Milestone 12: optional storage root overrides (empty = config.toml / XDG defaults).
+	PoolDir  string
+	CacheDir string
+
+	// AcceptStorageRelocation permits startup after the configured pool/cache roots changed.
+	AcceptStorageRelocation bool
+
+	// IgnoreStorageOverrides ignores config.toml pool_dir/cache_dir (diagnostics escape hatch).
+	IgnoreStorageOverrides bool
+
+	// GlobalShareReconcileInterval overrides the global-share retry cadence (default 60s).
+	GlobalShareReconcileInterval time.Duration
+
 	// Federated Ultrapeer Search settings (Milestone 6A).
 	IsUltrapeer             bool
 	UltrapeerBootstrapAddrs []string

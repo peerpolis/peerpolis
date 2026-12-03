@@ -58,6 +58,10 @@ type ChannelReleaseHook func(ctx context.Context, groupID string, release *pbv1.
 // GroupEventHook receives every newly persisted and projected GroupEvent for groupID.
 type GroupEventHook func(ctx context.Context, groupID string, ev *pbv1.GroupEvent)
 
+// GroupLifecycleHook observes a successful local group creation or join. Implementations must
+// return promptly: Milestone 12 uses it only to enqueue reconciliation work.
+type GroupLifecycleHook func(ctx context.Context, groupID string)
+
 // AuthenticatedPeer records a verified libp2p PeerID <-> UserID binding established via DeviceCertificate.
 type AuthenticatedPeer struct {
 	PeerID     peer.ID
@@ -130,6 +134,7 @@ type GroupManager struct {
 	catalogIndexer     CatalogIndexer
 	channelReleaseHook ChannelReleaseHook
 	eventHook          GroupEventHook
+	groupLifecycleHook GroupLifecycleHook
 	closed             bool
 }
 
@@ -526,7 +531,12 @@ func (gm *GroupManager) CreateGroupWithPolicy(
 		return nil, fmt.Errorf("create group %s: publish initial contract event: %w", groupID, err)
 	}
 
-	return gm.groupSummary(ctx, groupID)
+	summary, err := gm.groupSummary(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	gm.notifyGroupLifecycle(ctx, groupID)
+	return summary, nil
 }
 
 // CreateInvite mints a signed Tier 1/N invite token carrying the active GroupSecret
@@ -656,7 +666,12 @@ func (gm *GroupManager) JoinGroupWithInvite(ctx context.Context, inviteToken []b
 		}
 	}
 
-	return gm.groupSummary(ctx, inv.GroupId)
+	summary, err := gm.groupSummary(ctx, inv.GroupId)
+	if err != nil {
+		return nil, err
+	}
+	gm.notifyGroupLifecycle(ctx, inv.GroupId)
+	return summary, nil
 }
 
 // PublishEvent signs a new GroupEvent linked to current SQLite DAG heads, persists it,
@@ -778,6 +793,25 @@ func (gm *GroupManager) SetEventHook(fn GroupEventHook) {
 	gm.mu.Lock()
 	defer gm.mu.Unlock()
 	gm.eventHook = fn
+}
+
+// SetGroupLifecycleHook registers a callback invoked after a group is locally created or joined.
+func (gm *GroupManager) SetGroupLifecycleHook(fn GroupLifecycleHook) {
+	gm.mu.Lock()
+	defer gm.mu.Unlock()
+	gm.groupLifecycleHook = fn
+}
+
+// notifyGroupLifecycle fires the lifecycle hook without holding gm.mu so callbacks may safely
+// re-enter the GroupManager (e.g. GetGroupAndContract) without deadlocking.
+func (gm *GroupManager) notifyGroupLifecycle(ctx context.Context, groupID string) {
+	gm.mu.RLock()
+	hook := gm.groupLifecycleHook
+	gm.mu.RUnlock()
+	if hook == nil {
+		return
+	}
+	hook(ctx, groupID)
 }
 
 // SetGroupPoolCap updates local_pool_cap_bytes for groupID and returns the updated GroupSummary.

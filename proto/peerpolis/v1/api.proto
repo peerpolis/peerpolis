@@ -90,6 +90,14 @@ service DaemonService {
   rpc OpenDebridPublicStream(OpenDebridPublicStreamRequest) returns (OpenDebridPublicStreamResponse);
   rpc GetTransferStatus(GetTransferStatusRequest) returns (GetTransferStatusResponse);
   rpc WatchTransfers(WatchTransfersRequest) returns (stream TransferStatusEvent);
+
+  // Milestone 12: Global Shared Folders (Per-Group Overrides) & Storage Path RPCs
+  rpc AddGlobalShareMount(AddGlobalShareMountRequest) returns (AddGlobalShareMountResponse);
+  rpc ListGlobalShareMounts(ListGlobalShareMountsRequest) returns (ListGlobalShareMountsResponse);
+  rpc RemoveGlobalShareMount(RemoveGlobalShareMountRequest) returns (RemoveGlobalShareMountResponse);
+  rpc SetGroupShareOverride(SetGroupShareOverrideRequest) returns (SetGroupShareOverrideResponse);
+  rpc GetStorageConfig(GetStorageConfigRequest) returns (GetStorageConfigResponse);
+  rpc SetStorageConfig(SetStorageConfigRequest) returns (SetStorageConfigResponse);
 }
 
 message PingRequest {}
@@ -211,6 +219,8 @@ message ShareMountInfo {
   string info_hash_v2_hex = 6;
   string info_hash_v1_hex = 7;
   int64 last_indexed_at = 8;
+  ShareMountOrigin origin = 9;      // Milestone 12: EXPLICIT or GLOBAL (derived)
+  string global_share_id = 10;      // Empty unless origin == GLOBAL
 }
 
 message CatalogManifestSummary {
@@ -528,6 +538,7 @@ message RemoveShareMountRequest {
 message RemoveShareMountResponse {
   ShareMountInfo removed_mount = 1;
   bool manifest_revoked = 2;
+  repeated string warnings = 3;     // Milestone 12: e.g. path is also a registered global share
 }
 
 message GetPeerAccountingRequest {
@@ -1012,4 +1023,174 @@ message WatchTransfersRequest {
   string pieces_root = 3;
   repeated TransferSourceKind source_kinds = 4;
   uint32 min_interval_ms = 5;      // 0 = server default 250ms; clamped to [50, 5000]
+}
+
+// ==========================================
+// Milestone 12: Global Shared Folders (Per-Group Overrides) & Storage Path RPCs
+// ==========================================
+
+enum ShareMountOrigin {
+  SHARE_MOUNT_ORIGIN_UNSPECIFIED = 0;
+  SHARE_MOUNT_ORIGIN_EXPLICIT = 1;   // Registered for one group via AddShare/AddShareMount
+  SHARE_MOUNT_ORIGIN_GLOBAL = 2;     // Materialized from a global_share_mounts row
+}
+
+enum GlobalShareMaterializationState {
+  GLOBAL_SHARE_MATERIALIZATION_STATE_UNSPECIFIED = 0;
+  GLOBAL_SHARE_MATERIALIZATION_STATE_PENDING = 1;    // Eligible, not yet indexed/seeded
+  GLOBAL_SHARE_MATERIALIZATION_STATE_ACTIVE = 2;     // Derived mount + MANIFEST_PUBLISH live
+  GLOBAL_SHARE_MATERIALIZATION_STATE_EXCLUDED = 3;   // Not eligible (tier/override/shadowed)
+  GLOBAL_SHARE_MATERIALIZATION_STATE_ERROR = 4;      // Last attempt failed; auto-retried
+}
+
+enum GlobalShareExclusionReason {
+  GLOBAL_SHARE_EXCLUSION_REASON_UNSPECIFIED = 0;
+  GLOBAL_SHARE_EXCLUSION_REASON_NONE = 1;
+  GLOBAL_SHARE_EXCLUSION_REASON_TIER_SELF = 2;
+  GLOBAL_SHARE_EXCLUSION_REASON_TIER_PUBLIC_NOT_OPTED_IN = 3;
+  GLOBAL_SHARE_EXCLUSION_REASON_DISABLED_BY_OVERRIDE = 4;
+  GLOBAL_SHARE_EXCLUSION_REASON_SHADOWED_BY_EXPLICIT_MOUNT = 5;
+  GLOBAL_SHARE_EXCLUSION_REASON_POLICY_VIOLATION = 6;
+  GLOBAL_SHARE_EXCLUSION_REASON_NOT_A_MEMBER = 7;
+  GLOBAL_SHARE_EXCLUSION_REASON_PROTECTED_PATH = 8;
+}
+
+// Deliberately an action enum: a bare bool defaulting to false would silently disable.
+enum GroupShareOverrideAction {
+  GROUP_SHARE_OVERRIDE_ACTION_UNSPECIFIED = 0;   // Rejected with InvalidArgument
+  GROUP_SHARE_OVERRIDE_ACTION_ENABLE = 1;
+  GROUP_SHARE_OVERRIDE_ACTION_DISABLE = 2;
+  GROUP_SHARE_OVERRIDE_ACTION_CLEAR = 3;         // Delete override, return to default
+}
+
+message GlobalShareMountInfo {
+  string global_share_id = 1;
+  string local_path = 2;
+  string title = 3;
+  bool request_proactive_seed = 4;
+  int64 created_at = 5;
+  int64 updated_at = 6;
+  int64 last_indexed_at = 7;
+  uint32 active_group_count = 8;
+  uint32 pending_group_count = 9;
+  uint32 error_group_count = 10;
+  uint32 excluded_group_count = 11;
+}
+
+message GlobalShareGroupState {
+  string global_share_id = 1;
+  string group_id = 2;
+  string group_name = 3;
+  GroupTier tier = 4;
+  bool enabled = 5;                  // Effective desired state
+  bool overridden = 6;               // group_share_overrides row exists
+  GlobalShareExclusionReason exclusion_reason = 7;
+  GlobalShareMaterializationState state = 8;
+  SwarmVisibility effective_visibility = 9;
+  string manifest_id = 10;
+  string derived_mount_id = 11;
+  string last_error = 12;            // Sanitized
+  int64 materialized_at = 13;
+  int64 updated_at = 14;
+  string warning = 15;               // e.g. cross-group public-bridge collision
+}
+
+message AddGlobalShareMountRequest {
+  string local_path = 1;
+  string title = 2;
+  bool request_proactive_seed = 3;
+  bool preview_only = 4;             // Policy + planned visibility only; nothing persisted
+  bool skip_materialization = 5;     // false = reconcile synchronously before returning
+}
+message AddGlobalShareMountResponse {
+  GlobalShareMountInfo share = 1;
+  repeated GlobalShareGroupState groups = 2;
+  repeated string warnings = 3;
+  bool persisted = 4;
+}
+
+message ListGlobalShareMountsRequest {
+  string global_share_id = 1;        // Optional filter
+  string group_id = 2;               // Optional: restrict group states to one group
+}
+message ListGlobalShareMountsResponse {
+  repeated GlobalShareMountInfo shares = 1;
+  repeated GlobalShareGroupState groups = 2;
+}
+
+message RemoveGlobalShareMountRequest {
+  string global_share_id = 1;
+  string local_path = 2;             // Alternative identifier
+  bool keep_manifests = 3;           // false (default) = MANIFEST_REVOKE per active group
+}
+message RemoveGlobalShareMountResponse {
+  GlobalShareMountInfo removed_share = 1;
+  repeated GlobalShareGroupState groups = 2;
+  uint32 revoked_group_count = 3;
+}
+
+message SetGroupShareOverrideRequest {
+  string global_share_id = 1;
+  string group_id = 2;
+  GroupShareOverrideAction action = 3;
+}
+message SetGroupShareOverrideResponse {
+  GlobalShareGroupState group = 1;
+  bool manifest_revoked = 2;
+  bool manifest_published = 3;
+}
+
+enum StoragePathKind {
+  STORAGE_PATH_KIND_UNSPECIFIED = 0;
+  STORAGE_PATH_KIND_DATA_DIR = 1;
+  STORAGE_PATH_KIND_POOL_DIR = 2;
+  STORAGE_PATH_KIND_CACHE_DIR = 3;
+  STORAGE_PATH_KIND_MANIFESTS_DIR = 4;
+}
+
+message StoragePathInfo {
+  StoragePathKind kind = 1;
+  string path = 2;
+  string default_path = 3;
+  bool exists = 4;
+  bool writable = 5;
+  uint64 free_bytes = 6;
+  uint64 total_bytes = 7;
+  uint64 used_bytes = 8;             // total - free
+  uint64 tracked_bytes = 9;          // Daemon-tracked bytes (pool leases for POOL_DIR)
+  string error = 10;
+  bool managed = 11;                 // Marker present and owned by this store
+  string foreign_store_uuid = 12;    // Non-empty => directory belongs to another store
+}
+
+message GetStorageConfigRequest {}
+message GetStorageConfigResponse {
+  StoragePathInfo data = 1;
+  StoragePathInfo pool = 2;
+  StoragePathInfo cache = 3;
+  StoragePathInfo manifests = 4;
+  string config_path = 5;
+  string active_pool_dir = 6;
+  string active_cache_dir = 7;
+  string configured_pool_dir = 8;
+  string configured_cache_dir = 9;
+  bool restart_required = 10;
+  bool data_dir_read_only = 11;      // Always true: data_dir requires a relaunch
+  repeated string warnings = 12;
+  uint64 detached_lease_bytes = 13;
+  string store_uuid = 14;
+}
+
+message SetStorageConfigRequest {
+  string pool_dir = 1;               // Empty = unchanged (absolute path)
+  string cache_dir = 2;
+  bool reset_pool_dir = 3;           // Mutually exclusive with pool_dir
+  bool reset_cache_dir = 4;
+  bool create_if_missing = 5;        // false = target must already exist
+  bool validate_only = 6;            // Validate + report, persist nothing
+}
+message SetStorageConfigResponse {
+  GetStorageConfigResponse config = 1;
+  bool persisted = 2;
+  repeated string warnings = 3;
 }

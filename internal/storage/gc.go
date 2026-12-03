@@ -54,8 +54,12 @@ type GCConfig struct {
 	Interval            time.Duration
 	Cleaner             StreamCacheCleaner
 	Tracker             ActiveStorageTracker
-	Clock               func() time.Time
-	Logger              *slog.Logger
+	// StoreUUID and RequireMarker gate every sweep on the .peerpolis-storage ownership
+	// marker so a misconfigured root can never be garbage-collected (Milestone 12).
+	StoreUUID     string
+	RequireMarker bool
+	Clock         func() time.Time
+	Logger        *slog.Logger
 }
 
 // GCResult summarizes a single storage garbage collection run.
@@ -79,6 +83,8 @@ type StorageGC struct {
 	interval            time.Duration
 	cleaner             StreamCacheCleaner
 	tracker             ActiveStorageTracker
+	storeUUID           string
+	requireMarker       bool
 	clock               func() time.Time
 	logger              *slog.Logger
 
@@ -135,6 +141,8 @@ func NewStorageGC(repo *Repository, cfg GCConfig) (*StorageGC, error) {
 		interval:            interval,
 		cleaner:             cfg.Cleaner,
 		tracker:             cfg.Tracker,
+		storeUUID:           cfg.StoreUUID,
+		requireMarker:       cfg.RequireMarker,
 		clock:               clock,
 		logger:              logger,
 	}, nil
@@ -307,6 +315,11 @@ func (g *StorageGC) sweepStreamCache(
 	protectedDirs []string,
 	protectedPaths map[string]struct{},
 ) (uint64, uint32, error) {
+	if g.requireMarker {
+		if err := VerifyManagedRoot(g.streamCacheDir, g.storeUUID); err != nil {
+			return 0, 0, fmt.Errorf("stream_cache sweep refused: %w", err)
+		}
+	}
 	if _, err := os.Stat(g.streamCacheDir); errors.Is(err, os.ErrNotExist) {
 		return 0, 0, nil
 	}
@@ -336,6 +349,10 @@ func (g *StorageGC) sweepStreamCache(
 
 		cleanPath := cleanAbsPath(path)
 		if !isStrictSubpath(g.streamCacheDir, cleanPath) {
+			return nil
+		}
+		// Never reclaim the daemon-owned ownership marker.
+		if cleanPath == StorageMarkerPath(g.streamCacheDir) {
 			return nil
 		}
 		if _, prot := protectedPaths[cleanPath]; prot || isWithinAnyDir(cleanPath, protectedDirs) {
@@ -400,6 +417,11 @@ func (g *StorageGC) sweepGroupPool(
 	protectedPaths map[string]struct{},
 	protectedRoots map[string]struct{},
 ) (uint64, uint32, error) {
+	if g.requireMarker {
+		if err := VerifyManagedRoot(g.groupPoolDir, g.storeUUID); err != nil {
+			return 0, 0, fmt.Errorf("group_pool sweep refused: %w", err)
+		}
+	}
 	if _, err := os.Stat(g.groupPoolDir); errors.Is(err, os.ErrNotExist) {
 		return 0, 0, nil
 	}
@@ -431,6 +453,10 @@ func (g *StorageGC) sweepGroupPool(
 
 		cleanPath := cleanAbsPath(path)
 		if !isStrictSubpath(g.groupPoolDir, cleanPath) {
+			return nil
+		}
+		// Never reclaim the daemon-owned ownership marker.
+		if cleanPath == StorageMarkerPath(g.groupPoolDir) {
 			return nil
 		}
 		// Never touch protected ShareMounts, USER_PIN, SELF_BACKUP, or active lease disk paths.

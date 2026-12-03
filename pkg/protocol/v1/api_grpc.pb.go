@@ -79,6 +79,12 @@ const (
 	DaemonService_OpenDebridPublicStream_FullMethodName     = "/peerpolis.v1.DaemonService/OpenDebridPublicStream"
 	DaemonService_GetTransferStatus_FullMethodName          = "/peerpolis.v1.DaemonService/GetTransferStatus"
 	DaemonService_WatchTransfers_FullMethodName             = "/peerpolis.v1.DaemonService/WatchTransfers"
+	DaemonService_AddGlobalShareMount_FullMethodName        = "/peerpolis.v1.DaemonService/AddGlobalShareMount"
+	DaemonService_ListGlobalShareMounts_FullMethodName      = "/peerpolis.v1.DaemonService/ListGlobalShareMounts"
+	DaemonService_RemoveGlobalShareMount_FullMethodName     = "/peerpolis.v1.DaemonService/RemoveGlobalShareMount"
+	DaemonService_SetGroupShareOverride_FullMethodName      = "/peerpolis.v1.DaemonService/SetGroupShareOverride"
+	DaemonService_GetStorageConfig_FullMethodName           = "/peerpolis.v1.DaemonService/GetStorageConfig"
+	DaemonService_SetStorageConfig_FullMethodName           = "/peerpolis.v1.DaemonService/SetStorageConfig"
 )
 
 // DaemonServiceClient is the client API for DaemonService service.
@@ -159,6 +165,13 @@ type DaemonServiceClient interface {
 	OpenDebridPublicStream(ctx context.Context, in *OpenDebridPublicStreamRequest, opts ...grpc.CallOption) (*OpenDebridPublicStreamResponse, error)
 	GetTransferStatus(ctx context.Context, in *GetTransferStatusRequest, opts ...grpc.CallOption) (*GetTransferStatusResponse, error)
 	WatchTransfers(ctx context.Context, in *WatchTransfersRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TransferStatusEvent], error)
+	// Milestone 12: Global Shared Folders (Per-Group Overrides) & Storage Path RPCs
+	AddGlobalShareMount(ctx context.Context, in *AddGlobalShareMountRequest, opts ...grpc.CallOption) (*AddGlobalShareMountResponse, error)
+	ListGlobalShareMounts(ctx context.Context, in *ListGlobalShareMountsRequest, opts ...grpc.CallOption) (*ListGlobalShareMountsResponse, error)
+	RemoveGlobalShareMount(ctx context.Context, in *RemoveGlobalShareMountRequest, opts ...grpc.CallOption) (*RemoveGlobalShareMountResponse, error)
+	SetGroupShareOverride(ctx context.Context, in *SetGroupShareOverrideRequest, opts ...grpc.CallOption) (*SetGroupShareOverrideResponse, error)
+	GetStorageConfig(ctx context.Context, in *GetStorageConfigRequest, opts ...grpc.CallOption) (*GetStorageConfigResponse, error)
+	SetStorageConfig(ctx context.Context, in *SetStorageConfigRequest, opts ...grpc.CallOption) (*SetStorageConfigResponse, error)
 }
 
 type daemonServiceClient struct {
@@ -796,6 +809,66 @@ func (c *daemonServiceClient) WatchTransfers(ctx context.Context, in *WatchTrans
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type DaemonService_WatchTransfersClient = grpc.ServerStreamingClient[TransferStatusEvent]
 
+func (c *daemonServiceClient) AddGlobalShareMount(ctx context.Context, in *AddGlobalShareMountRequest, opts ...grpc.CallOption) (*AddGlobalShareMountResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AddGlobalShareMountResponse)
+	err := c.cc.Invoke(ctx, DaemonService_AddGlobalShareMount_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ListGlobalShareMounts(ctx context.Context, in *ListGlobalShareMountsRequest, opts ...grpc.CallOption) (*ListGlobalShareMountsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListGlobalShareMountsResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ListGlobalShareMounts_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) RemoveGlobalShareMount(ctx context.Context, in *RemoveGlobalShareMountRequest, opts ...grpc.CallOption) (*RemoveGlobalShareMountResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveGlobalShareMountResponse)
+	err := c.cc.Invoke(ctx, DaemonService_RemoveGlobalShareMount_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) SetGroupShareOverride(ctx context.Context, in *SetGroupShareOverrideRequest, opts ...grpc.CallOption) (*SetGroupShareOverrideResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetGroupShareOverrideResponse)
+	err := c.cc.Invoke(ctx, DaemonService_SetGroupShareOverride_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetStorageConfig(ctx context.Context, in *GetStorageConfigRequest, opts ...grpc.CallOption) (*GetStorageConfigResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetStorageConfigResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetStorageConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) SetStorageConfig(ctx context.Context, in *SetStorageConfigRequest, opts ...grpc.CallOption) (*SetStorageConfigResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetStorageConfigResponse)
+	err := c.cc.Invoke(ctx, DaemonService_SetStorageConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DaemonServiceServer is the server API for DaemonService service.
 // All implementations must embed UnimplementedDaemonServiceServer
 // for forward compatibility.
@@ -874,6 +947,13 @@ type DaemonServiceServer interface {
 	OpenDebridPublicStream(context.Context, *OpenDebridPublicStreamRequest) (*OpenDebridPublicStreamResponse, error)
 	GetTransferStatus(context.Context, *GetTransferStatusRequest) (*GetTransferStatusResponse, error)
 	WatchTransfers(*WatchTransfersRequest, grpc.ServerStreamingServer[TransferStatusEvent]) error
+	// Milestone 12: Global Shared Folders (Per-Group Overrides) & Storage Path RPCs
+	AddGlobalShareMount(context.Context, *AddGlobalShareMountRequest) (*AddGlobalShareMountResponse, error)
+	ListGlobalShareMounts(context.Context, *ListGlobalShareMountsRequest) (*ListGlobalShareMountsResponse, error)
+	RemoveGlobalShareMount(context.Context, *RemoveGlobalShareMountRequest) (*RemoveGlobalShareMountResponse, error)
+	SetGroupShareOverride(context.Context, *SetGroupShareOverrideRequest) (*SetGroupShareOverrideResponse, error)
+	GetStorageConfig(context.Context, *GetStorageConfigRequest) (*GetStorageConfigResponse, error)
+	SetStorageConfig(context.Context, *SetStorageConfigRequest) (*SetStorageConfigResponse, error)
 	mustEmbedUnimplementedDaemonServiceServer()
 }
 
@@ -1063,6 +1143,24 @@ func (UnimplementedDaemonServiceServer) GetTransferStatus(context.Context, *GetT
 }
 func (UnimplementedDaemonServiceServer) WatchTransfers(*WatchTransfersRequest, grpc.ServerStreamingServer[TransferStatusEvent]) error {
 	return status.Error(codes.Unimplemented, "method WatchTransfers not implemented")
+}
+func (UnimplementedDaemonServiceServer) AddGlobalShareMount(context.Context, *AddGlobalShareMountRequest) (*AddGlobalShareMountResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AddGlobalShareMount not implemented")
+}
+func (UnimplementedDaemonServiceServer) ListGlobalShareMounts(context.Context, *ListGlobalShareMountsRequest) (*ListGlobalShareMountsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListGlobalShareMounts not implemented")
+}
+func (UnimplementedDaemonServiceServer) RemoveGlobalShareMount(context.Context, *RemoveGlobalShareMountRequest) (*RemoveGlobalShareMountResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveGlobalShareMount not implemented")
+}
+func (UnimplementedDaemonServiceServer) SetGroupShareOverride(context.Context, *SetGroupShareOverrideRequest) (*SetGroupShareOverrideResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetGroupShareOverride not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetStorageConfig(context.Context, *GetStorageConfigRequest) (*GetStorageConfigResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetStorageConfig not implemented")
+}
+func (UnimplementedDaemonServiceServer) SetStorageConfig(context.Context, *SetStorageConfigRequest) (*SetStorageConfigResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetStorageConfig not implemented")
 }
 func (UnimplementedDaemonServiceServer) mustEmbedUnimplementedDaemonServiceServer() {}
 func (UnimplementedDaemonServiceServer) testEmbeddedByValue()                       {}
@@ -2144,6 +2242,114 @@ func _DaemonService_WatchTransfers_Handler(srv interface{}, stream grpc.ServerSt
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type DaemonService_WatchTransfersServer = grpc.ServerStreamingServer[TransferStatusEvent]
 
+func _DaemonService_AddGlobalShareMount_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AddGlobalShareMountRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).AddGlobalShareMount(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_AddGlobalShareMount_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).AddGlobalShareMount(ctx, req.(*AddGlobalShareMountRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ListGlobalShareMounts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListGlobalShareMountsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ListGlobalShareMounts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ListGlobalShareMounts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ListGlobalShareMounts(ctx, req.(*ListGlobalShareMountsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_RemoveGlobalShareMount_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveGlobalShareMountRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).RemoveGlobalShareMount(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_RemoveGlobalShareMount_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).RemoveGlobalShareMount(ctx, req.(*RemoveGlobalShareMountRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_SetGroupShareOverride_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetGroupShareOverrideRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).SetGroupShareOverride(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_SetGroupShareOverride_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).SetGroupShareOverride(ctx, req.(*SetGroupShareOverrideRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetStorageConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetStorageConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetStorageConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetStorageConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetStorageConfig(ctx, req.(*GetStorageConfigRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_SetStorageConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetStorageConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).SetStorageConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_SetStorageConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).SetStorageConfig(ctx, req.(*SetStorageConfigRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DaemonService_ServiceDesc is the grpc.ServiceDesc for DaemonService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -2378,6 +2584,30 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetTransferStatus",
 			Handler:    _DaemonService_GetTransferStatus_Handler,
+		},
+		{
+			MethodName: "AddGlobalShareMount",
+			Handler:    _DaemonService_AddGlobalShareMount_Handler,
+		},
+		{
+			MethodName: "ListGlobalShareMounts",
+			Handler:    _DaemonService_ListGlobalShareMounts_Handler,
+		},
+		{
+			MethodName: "RemoveGlobalShareMount",
+			Handler:    _DaemonService_RemoveGlobalShareMount_Handler,
+		},
+		{
+			MethodName: "SetGroupShareOverride",
+			Handler:    _DaemonService_SetGroupShareOverride_Handler,
+		},
+		{
+			MethodName: "GetStorageConfig",
+			Handler:    _DaemonService_GetStorageConfig_Handler,
+		},
+		{
+			MethodName: "SetStorageConfig",
+			Handler:    _DaemonService_SetStorageConfig_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

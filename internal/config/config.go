@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
@@ -43,10 +44,30 @@ type Paths struct {
 	GRPCSocketPath string
 }
 
+// errStoragePathNotAbsolute is the sentinel wrapped by ResolvePathsWithOverrides
+// when a storage path override is not an absolute filesystem path.
+var errStoragePathNotAbsolute = errors.New("must be absolute")
+
+// StoragePathOverrides holds optional absolute overrides for the two storage
+// directories that can be relocated independently of the data directory.
+type StoragePathOverrides struct {
+	// GroupPoolDir overrides Paths.GroupPoolDir when non-empty.
+	GroupPoolDir string
+	// StreamCacheDir overrides Paths.StreamCacheDir when non-empty.
+	StreamCacheDir string
+}
+
 // ResolvePaths computes the PeerPolis directory layout.
 // When baseDir is non-empty it is used directly; otherwise $XDG_DATA_HOME/peerpolis
 // (or ~/.local/share/peerpolis) is used.
 func ResolvePaths(baseDir string) (Paths, error) {
+	return ResolvePathsWithOverrides(baseDir, StoragePathOverrides{})
+}
+
+// ResolvePathsWithOverrides computes the PeerPolis directory layout, honoring
+// explicit absolute storage directory overrides. An empty override keeps the
+// default location under <data_dir>/storage.
+func ResolvePathsWithOverrides(baseDir string, ov StoragePathOverrides) (Paths, error) {
 	dataDir := baseDir
 	if dataDir == "" {
 		resolved, err := resolveDefaultDataDir()
@@ -64,6 +85,23 @@ func ResolvePaths(baseDir string) (Paths, error) {
 	identityDir := filepath.Join(absDataDir, "identity")
 	dbDir := filepath.Join(absDataDir, "db")
 	storageDir := filepath.Join(absDataDir, "storage")
+	groupPoolDir := filepath.Join(storageDir, "group_pool")
+	streamCacheDir := filepath.Join(storageDir, "stream_cache")
+
+	if ov.GroupPoolDir != "" {
+		resolved, err := resolveStorageOverride("storage.pool_dir", ov.GroupPoolDir)
+		if err != nil {
+			return Paths{}, err
+		}
+		groupPoolDir = resolved
+	}
+	if ov.StreamCacheDir != "" {
+		resolved, err := resolveStorageOverride("storage.cache_dir", ov.StreamCacheDir)
+		if err != nil {
+			return Paths{}, err
+		}
+		streamCacheDir = resolved
+	}
 
 	socketPath := resolveDefaultSocketPath(absDataDir, baseDir)
 
@@ -78,11 +116,46 @@ func ResolvePaths(baseDir string) (Paths, error) {
 		DBPath:         filepath.Join(dbDir, "peerpolis.db"),
 		StorageDir:     storageDir,
 		ManifestsDir:   filepath.Join(storageDir, "manifests"),
-		GroupPoolDir:   filepath.Join(storageDir, "group_pool"),
-		StreamCacheDir: filepath.Join(storageDir, "stream_cache"),
+		GroupPoolDir:   groupPoolDir,
+		StreamCacheDir: streamCacheDir,
 		ConfigPath:     filepath.Join(absDataDir, "config.toml"),
 		GRPCSocketPath: socketPath,
 	}, nil
+}
+
+// resolveStorageOverride validates and normalizes one absolute storage path override.
+func resolveStorageOverride(key, value string) (string, error) {
+	if !filepath.IsAbs(value) {
+		return "", fmt.Errorf("%s %q: %w", key, value, errStoragePathNotAbsolute)
+	}
+	abs, err := filepath.Abs(value)
+	if err != nil {
+		return "", fmt.Errorf("%s %q: resolve absolute path: %w", key, value, err)
+	}
+	return abs, nil
+}
+
+// StorageOverrides reports the storage directories that differ from the default
+// locations under p.DataDir. It is the inverse of ResolvePathsWithOverrides for
+// resolved Paths values.
+func (p Paths) StorageOverrides() StoragePathOverrides {
+	var ov StoragePathOverrides
+	if p.GroupPoolDir != "" && p.GroupPoolDir != filepath.Join(p.DataDir, "storage", "group_pool") {
+		ov.GroupPoolDir = p.GroupPoolDir
+	}
+	if p.StreamCacheDir != "" && p.StreamCacheDir != filepath.Join(p.DataDir, "storage", "stream_cache") {
+		ov.StreamCacheDir = p.StreamCacheDir
+	}
+	return ov
+}
+
+// StoragePathOverrides maps the configured storage path overrides onto the
+// resolver input. Empty strings mean "use the XDG default".
+func (c Config) StoragePathOverrides() StoragePathOverrides {
+	return StoragePathOverrides{
+		GroupPoolDir:   c.Storage.PoolDir,
+		StreamCacheDir: c.Storage.CacheDir,
+	}
 }
 
 // EnsureDirs creates all required runtime directories with safe permissions.
@@ -186,6 +259,12 @@ type StorageConfig struct {
 	StreamCacheMaxBytes   uint64            `toml:"stream_cache_max_bytes"`
 	StreamCacheTTLSeconds uint64            `toml:"stream_cache_ttl_seconds"`
 	PerGroupPoolCaps      map[string]uint64 `toml:"per_group_pool_caps"`
+	// PoolDir overrides the collective storage pool directory. When empty it
+	// defaults to <data_dir>/storage/group_pool and must be an absolute path.
+	PoolDir string `toml:"pool_dir"`
+	// CacheDir overrides the ephemeral stream cache directory. When empty it
+	// defaults to <data_dir>/storage/stream_cache and must be an absolute path.
+	CacheDir string `toml:"cache_dir"`
 }
 
 // BandwidthConfig configures optional upload/download rate limits (0 = unlimited) and schedule windows.
@@ -285,6 +364,673 @@ func Save(path string, cfg Config) error {
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("chmod temp config file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp config file: %w", err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return fmt.Errorf("rename temp config to %q: %w", path, err)
+	}
+	cleanup = false
+	return nil
+}
+
+// StoragePathPatch describes an incremental edit of the [storage] table in a
+// config.toml file. A nil field leaves the corresponding key unchanged; a
+// non-nil field replaces the value with a TOML basic string.
+type StoragePathPatch struct {
+	PoolDir  *string
+	CacheDir *string
+}
+
+// ReadStoragePathsFile reads the storage path overrides from the config file at
+// path. A missing file yields the zero value and no error.
+func ReadStoragePathsFile(path string) (StoragePathOverrides, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return StoragePathOverrides{}, nil
+		}
+		return StoragePathOverrides{}, fmt.Errorf("read config %q: %w", path, err)
+	}
+
+	var doc struct {
+		Storage struct {
+			PoolDir  string `toml:"pool_dir"`
+			CacheDir string `toml:"cache_dir"`
+		} `toml:"storage"`
+	}
+	if _, err := toml.Decode(string(data), &doc); err != nil {
+		return StoragePathOverrides{}, fmt.Errorf("decode config %q: %w", path, err)
+	}
+	return StoragePathOverrides{
+		GroupPoolDir:   doc.Storage.PoolDir,
+		StreamCacheDir: doc.Storage.CacheDir,
+	}, nil
+}
+
+// PatchStoragePathsFile applies patch to the top-level [storage] table of the
+// TOML file at path without re-encoding the document. Every byte outside the
+// targeted keys (comments, blank lines, key order, unknown tables,
+// array-of-tables headers, CRLF terminators, and the presence or absence of a
+// trailing newline) is preserved verbatim.
+//
+// When the file exists the pre-image is written to path+".bak" and the patched
+// document is written to a same-mode temporary file that is fsynced and renamed
+// into place atomically; on error the original file is left untouched. When the
+// file does not exist it is created with mode 0600 and parent directories with
+// mode 0750. A patch with both fields nil is a no-op.
+func PatchStoragePathsFile(path string, patch StoragePathPatch) error {
+	if patch.PoolDir == nil && patch.CacheDir == nil {
+		return nil
+	}
+
+	preImage, mode, exists, err := readConfigFileForPatch(path)
+	if err != nil {
+		return err
+	}
+
+	patchedLines, err := patchStoragePathsLines(splitConfigLines(preImage), patch)
+	if err != nil {
+		return err
+	}
+	patched := joinConfigLines(patchedLines)
+
+	if !exists {
+		dir := filepath.Dir(path)
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return fmt.Errorf("create config dir %q: %w", dir, err)
+		}
+		if err := os.WriteFile(path, patched, 0o600); err != nil {
+			return fmt.Errorf("write config %q: %w", path, err)
+		}
+		return nil
+	}
+	return writeConfigFileAtomic(path, patched, preImage, mode)
+}
+
+// configLine is one physical line of a TOML document plus its original line
+// terminator, so byte-preserving patches can reassemble the document exactly.
+type configLine struct {
+	text string
+	eol  string
+}
+
+// splitConfigLines splits data into physical lines while retaining each line's
+// terminator ("\n", "\r\n", or "" for a final unterminated line).
+func splitConfigLines(data []byte) []configLine {
+	var lines []configLine
+	for i := 0; i < len(data); {
+		j := bytes.IndexByte(data[i:], '\n')
+		if j < 0 {
+			lines = append(lines, configLine{text: string(data[i:])})
+			break
+		}
+		text := string(data[i : i+j])
+		eol := "\n"
+		if strings.HasSuffix(text, "\r") {
+			text = strings.TrimSuffix(text, "\r")
+			eol = "\r\n"
+		}
+		lines = append(lines, configLine{text: text, eol: eol})
+		i += j + 1
+	}
+	return lines
+}
+
+// joinConfigLines reassembles lines into the original byte representation.
+func joinConfigLines(lines []configLine) []byte {
+	var buf strings.Builder
+	for _, ln := range lines {
+		buf.WriteString(ln.text)
+		buf.WriteString(ln.eol)
+	}
+	return []byte(buf.String())
+}
+
+// preferredLineEnding returns the first line terminator used by the document,
+// defaulting to "\n" for empty or unterminated files.
+func preferredLineEnding(lines []configLine) string {
+	for _, ln := range lines {
+		if ln.eol != "" {
+			return ln.eol
+		}
+	}
+	return "\n"
+}
+
+// appendLinesAtEnd appends text lines, preserving the original document's
+// trailing-newline presence: when the final existing line is unterminated the
+// appended block is separated by eol but the file still ends without a newline.
+func appendLinesAtEnd(lines []configLine, texts []string, eol string) []configLine {
+	if len(texts) == 0 {
+		return lines
+	}
+	noTrailingNewline := len(lines) > 0 && lines[len(lines)-1].eol == ""
+	if noTrailingNewline {
+		lines[len(lines)-1].eol = eol
+	}
+	for i, text := range texts {
+		ln := configLine{text: text, eol: eol}
+		if noTrailingNewline && i == len(texts)-1 {
+			ln.eol = ""
+		}
+		lines = append(lines, ln)
+	}
+	return lines
+}
+
+// quoteTOMLString renders s as a TOML basic string, escaping backslashes and
+// double quotes.
+func quoteTOMLString(s string) string {
+	escaped := strings.ReplaceAll(s, `\`, `\\`)
+	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
+	return `"` + escaped + `"`
+}
+
+// patchStoragePathsLines rewrites the [storage] table in lines, returning the
+// patched physical lines. Unrelated content is never re-encoded.
+func patchStoragePathsLines(lines []configLine, patch StoragePathPatch) ([]configLine, error) {
+	states := make([]tomlMultilineState, len(lines))
+	state := tomlMultilineNone
+	for i := range lines {
+		states[i] = state
+		state = scanMultilineState(lines[i].text, state)
+	}
+
+	eol := preferredLineEnding(lines)
+	span, found := findStorageTableSpan(lines, states)
+	if !found {
+		return appendStorageTable(lines, patch, eol), nil
+	}
+
+	type valueReplacement struct {
+		text       string
+		start, end int
+	}
+	replacements := make(map[int]valueReplacement, 2)
+	var inserts []string
+
+	requested := []struct {
+		key   string
+		value *string
+	}{
+		{key: "pool_dir", value: patch.PoolDir},
+		{key: "cache_dir", value: patch.CacheDir},
+	}
+	for _, req := range requested {
+		if req.value == nil {
+			continue
+		}
+		keyLine := -1
+		for i := span.header + 1; i < span.end; i++ {
+			if states[i] != tomlMultilineNone {
+				continue
+			}
+			if _, ok := matchStorageKeyLine(lines[i].text, req.key); ok {
+				keyLine = i
+				break
+			}
+		}
+		if keyLine < 0 {
+			inserts = append(inserts, req.key+" = "+quoteTOMLString(*req.value))
+			continue
+		}
+		eq, _ := matchStorageKeyLine(lines[keyLine].text, req.key)
+		valueStart := eq + 1
+		for valueStart < len(lines[keyLine].text) &&
+			(lines[keyLine].text[valueStart] == ' ' || lines[keyLine].text[valueStart] == '\t') {
+			valueStart++
+		}
+		endLine, endCol, err := scanTOMLValueEnd(lines, keyLine, valueStart)
+		if err != nil {
+			return nil, fmt.Errorf("storage.%s: %w", req.key, err)
+		}
+		replacements[keyLine] = valueReplacement{
+			text:  lines[keyLine].text[:valueStart] + quoteTOMLString(*req.value) + lines[endLine].text[endCol:],
+			start: keyLine,
+			end:   endLine,
+		}
+	}
+
+	out := make([]configLine, 0, len(lines)+len(inserts))
+	inserted := len(inserts) == 0
+	insertAt := len(lines)
+	if !inserted {
+		insertAt = storageInsertionPoint(lines, states, span)
+		for _, r := range replacements {
+			if insertAt > r.start && insertAt <= r.end {
+				// The insertion point fell inside a multi-line value that is being
+				// replaced; keep it after the replacement instead.
+				insertAt = r.end + 1
+			}
+		}
+	}
+	emitInserts := func() {
+		for _, text := range inserts {
+			out = append(out, configLine{text: text, eol: eol})
+		}
+		inserted = true
+	}
+
+	for i := 0; i < len(lines); i++ {
+		if i == insertAt && !inserted {
+			emitInserts()
+		}
+		if r, ok := replacements[i]; ok {
+			out = append(out, configLine{text: r.text, eol: lines[r.end].eol})
+			i = r.end
+			continue
+		}
+		out = append(out, lines[i])
+	}
+	if !inserted {
+		out = appendLinesAtEnd(out, inserts, eol)
+	}
+	return out, nil
+}
+
+// appendStorageTable appends a new [storage] table holding only the requested
+// keys to the end of the document.
+func appendStorageTable(lines []configLine, patch StoragePathPatch, eol string) []configLine {
+	texts := []string{"[storage]"}
+	if patch.PoolDir != nil {
+		texts = append(texts, "pool_dir = "+quoteTOMLString(*patch.PoolDir))
+	}
+	if patch.CacheDir != nil {
+		texts = append(texts, "cache_dir = "+quoteTOMLString(*patch.CacheDir))
+	}
+	return appendLinesAtEnd(lines, texts, eol)
+}
+
+// storageTableSpan records the physical line range of the top-level [storage]
+// table: header is the header line index and end is the exclusive index of the
+// next table header (or the document length).
+type storageTableSpan struct {
+	header int
+	end    int
+}
+
+// findStorageTableSpan locates the top-level [storage] table. Only a header
+// whose trimmed content is exactly "[storage]" (optionally followed by a
+// comment) is accepted; array-of-tables and dotted headers start or terminate
+// the span like any other header.
+func findStorageTableSpan(lines []configLine, states []tomlMultilineState) (storageTableSpan, bool) {
+	span := storageTableSpan{header: -1, end: len(lines)}
+	for i := range lines {
+		if states[i] != tomlMultilineNone {
+			continue
+		}
+		name, isArray, ok := parseTOMLTableHeader(lines[i].text)
+		if !ok {
+			continue
+		}
+		if span.header < 0 {
+			if !isArray && name == "storage" {
+				span.header = i
+				span.end = len(lines)
+			}
+			continue
+		}
+		span.end = i
+		break
+	}
+	return span, span.header >= 0
+}
+
+// storageInsertionPoint returns the line index before which absent [storage]
+// keys are inserted: directly after the last content line of the span, before
+// trailing blank or comment lines and before the next table header.
+func storageInsertionPoint(lines []configLine, states []tomlMultilineState, span storageTableSpan) int {
+	for i := span.end - 1; i > span.header; i-- {
+		if states[i] != tomlMultilineNone {
+			continue
+		}
+		trimmed := strings.TrimSpace(lines[i].text)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		next := i + 1
+		if next >= len(lines) || states[next] == tomlMultilineNone {
+			return next
+		}
+	}
+	return span.header + 1
+}
+
+// parseTOMLTableHeader parses a table header line such as "[storage]",
+// "[[bandwidth.schedules]]", or "[storage] # comment". isArray reports whether
+// the header opens an array of tables.
+func parseTOMLTableHeader(text string) (name string, isArray bool, ok bool) {
+	s := strings.TrimLeft(text, " \t")
+	if !strings.HasPrefix(s, "[") {
+		return "", false, false
+	}
+	open := 1
+	closeToken := "]"
+	if strings.HasPrefix(s, "[[") {
+		open = 2
+		closeToken = "]]"
+		isArray = true
+	}
+	end := findHeaderClose(s, open, closeToken)
+	if end < 0 {
+		return "", false, false
+	}
+	rest := strings.TrimLeft(s[end+len(closeToken):], " \t")
+	if rest != "" && rest[0] != '#' {
+		return "", false, false
+	}
+	name = strings.TrimSpace(s[open:end])
+	if name == "" {
+		return "", false, false
+	}
+	return name, isArray, true
+}
+
+// findHeaderClose returns the index of closeToken in s starting at start,
+// skipping over quoted key segments inside the header.
+func findHeaderClose(s string, start int, closeToken string) int {
+	for i := start; i < len(s); {
+		switch s[i] {
+		case '"':
+			i = skipTOMLBasicString(s, i)
+		case '\'':
+			i = skipTOMLLiteralString(s, i)
+		default:
+			if strings.HasPrefix(s[i:], closeToken) {
+				return i
+			}
+			i++
+		}
+	}
+	return -1
+}
+
+// skipTOMLBasicString returns the index just past the basic string beginning at
+// i, or len(text) when it is unterminated.
+func skipTOMLBasicString(text string, i int) int {
+	i++ // opening quote
+	for i < len(text) {
+		switch text[i] {
+		case '\\':
+			i += 2
+		case '"':
+			return i + 1
+		default:
+			i++
+		}
+	}
+	return len(text)
+}
+
+// skipTOMLLiteralString returns the index just past the literal string
+// beginning at i, or len(text) when it is unterminated.
+func skipTOMLLiteralString(text string, i int) int {
+	i++ // opening quote
+	for i < len(text) && text[i] != '\'' {
+		i++
+	}
+	if i < len(text) {
+		return i + 1
+	}
+	return len(text)
+}
+
+// matchStorageKeyLine reports whether text is a top-level assignment of key and,
+// if so, the byte offset of the '=' character.
+func matchStorageKeyLine(text, key string) (int, bool) {
+	s := strings.TrimLeft(text, " \t")
+	if !strings.HasPrefix(s, key) {
+		return 0, false
+	}
+	rest := s[len(key):]
+	trimmed := strings.TrimLeft(rest, " \t")
+	if !strings.HasPrefix(trimmed, "=") {
+		return 0, false
+	}
+	return len(text) - len(s) + len(key) + (len(rest) - len(trimmed)), true
+}
+
+// tomlMultilineState tracks whether a physical line starts inside a TOML
+// multiline string, so headers and keys embedded in string values are not
+// mistaken for document structure.
+type tomlMultilineState int
+
+const (
+	tomlMultilineNone tomlMultilineState = iota
+	tomlMultilineBasic
+	tomlMultilineLiteral
+)
+
+// scanMultilineState returns the multiline-string state at the end of text.
+func scanMultilineState(text string, state tomlMultilineState) tomlMultilineState {
+	i := 0
+	for i < len(text) {
+		switch state {
+		case tomlMultilineNone:
+			switch text[i] {
+			case '#':
+				return tomlMultilineNone
+			case '"':
+				if strings.HasPrefix(text[i:], `"""`) {
+					state = tomlMultilineBasic
+					i += 3
+					continue
+				}
+				i = skipTOMLBasicString(text, i)
+			case '\'':
+				if strings.HasPrefix(text[i:], "'''") {
+					state = tomlMultilineLiteral
+					i += 3
+					continue
+				}
+				i = skipTOMLLiteralString(text, i)
+			default:
+				i++
+			}
+		case tomlMultilineBasic:
+			if text[i] == '\\' {
+				i += 2
+				continue
+			}
+			if strings.HasPrefix(text[i:], `"""`) {
+				state = tomlMultilineNone
+				i += 3
+				continue
+			}
+			i++
+		case tomlMultilineLiteral:
+			if strings.HasPrefix(text[i:], "'''") {
+				state = tomlMultilineNone
+				i += 3
+				continue
+			}
+			i++
+		}
+	}
+	return state
+}
+
+// tomlValueScanState tracks whether the value scanner is inside a TOML string.
+type tomlValueScanState int
+
+const (
+	valueScanNone tomlValueScanState = iota
+	valueScanBasicString
+	valueScanLiteralString
+	valueScanMultilineBasic
+	valueScanMultilineLiteral
+)
+
+// scanTOMLValueEnd locates the first physical position just past the TOML value
+// that begins at line/col. It returns the line index and the byte offset within
+// that line's text (excluding its terminator). Trailing whitespace and comments
+// after the value are not part of it.
+func scanTOMLValueEnd(lines []configLine, line, col int) (int, int, error) {
+	state := valueScanNone
+	depth := 0
+	started := false
+	for line < len(lines) {
+		text := lines[line].text
+		for col < len(text) {
+			c := text[col]
+			switch state {
+			case valueScanNone:
+				if !started {
+					if c == ' ' || c == '\t' {
+						col++
+						continue
+					}
+					started = true
+				}
+				switch c {
+				case '"':
+					if strings.HasPrefix(text[col:], `"""`) {
+						state = valueScanMultilineBasic
+						col += 3
+					} else {
+						state = valueScanBasicString
+						col++
+					}
+				case '\'':
+					if strings.HasPrefix(text[col:], "'''") {
+						state = valueScanMultilineLiteral
+						col += 3
+					} else {
+						state = valueScanLiteralString
+						col++
+					}
+				case '[', '{':
+					depth++
+					col++
+				case ']', '}':
+					depth--
+					if depth < 0 {
+						depth = 0
+					}
+					col++
+				case '#':
+					if depth == 0 {
+						return line, col, nil
+					}
+					col = len(text)
+				case ' ', '\t':
+					if depth == 0 {
+						return line, col, nil
+					}
+					col++
+				default:
+					col++
+				}
+			case valueScanBasicString:
+				if c == '\\' {
+					col += 2
+					continue
+				}
+				if c == '"' {
+					state = valueScanNone
+				}
+				col++
+			case valueScanLiteralString:
+				if c == '\'' {
+					state = valueScanNone
+				}
+				col++
+			case valueScanMultilineBasic:
+				if c == '\\' {
+					col += 2
+					continue
+				}
+				if strings.HasPrefix(text[col:], `"""`) {
+					state = valueScanNone
+					col += 3
+					continue
+				}
+				col++
+			case valueScanMultilineLiteral:
+				if strings.HasPrefix(text[col:], "'''") {
+					state = valueScanNone
+					col += 3
+					continue
+				}
+				col++
+			}
+		}
+		switch state {
+		case valueScanBasicString, valueScanLiteralString:
+			return 0, 0, errors.New("unterminated TOML string in existing value")
+		case valueScanMultilineBasic, valueScanMultilineLiteral:
+			line++
+			col = 0
+			continue
+		}
+		if depth > 0 {
+			line++
+			col = 0
+			continue
+		}
+		return line, len(text), nil
+	}
+	if !started {
+		return 0, 0, errors.New("missing TOML value")
+	}
+	return 0, 0, errors.New("unterminated TOML value")
+}
+
+// readConfigFileForPatch returns the current bytes and permission bits of path.
+// A missing file is reported with exists=false and no error.
+func readConfigFileForPatch(path string) ([]byte, os.FileMode, bool, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, 0, false, nil
+		}
+		return nil, 0, false, fmt.Errorf("stat config %q: %w", path, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, 0, false, nil
+		}
+		return nil, 0, false, fmt.Errorf("read config %q: %w", path, err)
+	}
+	return data, info.Mode().Perm(), true, nil
+}
+
+// writeConfigFileAtomic saves a pre-image backup next to path, then writes data
+// to a same-mode temporary file in the same directory, fsyncs it, and renames it
+// over path. Any error leaves path untouched.
+func writeConfigFileAtomic(path string, data, preImage []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	backupPath := path + ".bak"
+	if err := os.WriteFile(backupPath, preImage, mode); err != nil {
+		return fmt.Errorf("write config backup %q: %w", backupPath, err)
+	}
+
+	tmp, err := os.CreateTemp(dir, ".config-*.toml.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp config file in %q: %w", dir, err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temp config file: %w", err)
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod temp config file: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync temp config file: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp config file: %w", err)

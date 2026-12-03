@@ -59,6 +59,8 @@ type Node struct {
 	mountWatcher     *indexer.Watcher
 	httpStreamSrv    *api.HTTPStreamServer
 	grpcSrv          *api.GRPCServer
+	globalShares     *api.GlobalShareReconciler
+	storageCfg       *storage.StorageConfigService
 
 	headlessSeedbox         bool
 	boundMetricsAddr        string
@@ -81,21 +83,36 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		logger = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	}
 
-	paths, err := config.ResolvePaths(cfg.DataDir)
+	basePaths, err := config.ResolvePaths(cfg.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve paths: %w", err)
+	}
+
+	fileCfg, err := config.Load(basePaths.ConfigPath)
+	if err != nil {
+		return nil, fmt.Errorf("load config: %w", err)
+	}
+	// Milestone 12: optional storage root overrides from config.toml and the embedder.
+	if cfg.IgnoreStorageOverrides {
+		fileCfg.Storage.PoolDir = ""
+		fileCfg.Storage.CacheDir = ""
+	}
+	if strings.TrimSpace(cfg.PoolDir) != "" {
+		fileCfg.Storage.PoolDir = strings.TrimSpace(cfg.PoolDir)
+	}
+	if strings.TrimSpace(cfg.CacheDir) != "" {
+		fileCfg.Storage.CacheDir = strings.TrimSpace(cfg.CacheDir)
+	}
+	paths, err := config.ResolvePathsWithOverrides(cfg.DataDir, fileCfg.StoragePathOverrides())
+	if err != nil {
+		return nil, fmt.Errorf("resolve storage paths: %w", err)
 	}
 	if err := paths.EnsureDirs(); err != nil {
 		return nil, fmt.Errorf("ensure directories: %w", err)
 	}
-
-	fileCfg, err := config.Load(paths.ConfigPath)
-	if err != nil {
-		return nil, fmt.Errorf("load config: %w", err)
-	}
 	if strings.TrimSpace(cfg.GRPCAddr) != "" {
 		fileCfg.Listen.GRPCAddr = strings.TrimSpace(cfg.GRPCAddr)
-	} else if _, statErr := os.Stat(paths.ConfigPath); errors.Is(statErr, os.ErrNotExist) {
+	} else if _, statErr := os.Stat(basePaths.ConfigPath); errors.Is(statErr, os.ErrNotExist) {
 		fileCfg.Listen.GRPCAddr = paths.DefaultGRPCSocketAddr()
 	}
 	if strings.TrimSpace(cfg.HTTPStreamAddr) != "" {
@@ -194,6 +211,14 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	}
 	n.db = db
 	n.repo = storage.NewRepository(db)
+
+	storeUUID, err := storage.EnsureStoreUUID(ctx, n.repo)
+	if err != nil {
+		return nil, fmt.Errorf("initialize storage ownership: %w", err)
+	}
+	if err := initializeStorageRoots(ctx, n.repo, paths, storeUUID, id.UserID(), cfg); err != nil {
+		return nil, err
+	}
 
 	initialBWPolicy := loadInitialBandwidthPolicy(ctx, n.repo, fileCfg.Bandwidth)
 	bandwidthGov, err := ppnet.NewBandwidthGovernor(ppnet.BandwidthGovernorConfig{
@@ -368,6 +393,8 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		StreamCacheMaxBytes: fileCfg.Storage.StreamCacheMaxBytes,
 		GracePeriod:         cfg.GCGracePeriod,
 		DisableGracePeriod:  cfg.DisableGCGrace,
+		StoreUUID:           storeUUID,
+		RequireMarker:       true,
 		Interval:            gcInterval,
 		Cleaner:             swarmEngine,
 		Tracker:             &activeStorageTrackerAdapter{engine: swarmEngine},
@@ -444,6 +471,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		return contractEngine.ValidatePeerDownloadAllowed(pctx, groupID, remotePeerID)
 	})
 
+	var globalReconciler *api.GlobalShareReconciler
 	mountWatcher, err := indexer.NewWatcher(func(wctx context.Context, target indexer.WatchTarget) {
 		mounts, merr := n.repo.ListShareMounts(wctx, target.GroupID)
 		if merr != nil {
@@ -452,6 +480,12 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		}
 		for _, m := range mounts {
 			if m.LocalPath != target.LocalPath {
+				continue
+			}
+			if m.GlobalShareID != "" {
+				if globalReconciler != nil {
+					globalReconciler.EnqueueGroup(m.GroupID)
+				}
 				continue
 			}
 			excludes, _ := n.repo.ListChildMountsOtherGroups(wctx, m.LocalPath, m.GroupID)
@@ -481,9 +515,32 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	}
 	n.mountWatcher = mountWatcher
 
+	globalReconciler, err = api.NewGlobalShareReconciler(api.GlobalShareReconcilerConfig{
+		Repo:           n.repo,
+		Groups:         groupMgr,
+		Swarm:          swarmEngine,
+		Watcher:        mountWatcher,
+		LocalUserID:    id.UserID(),
+		ProtectedPaths: protectedSharePaths(paths),
+		RetryInterval:  cfg.GlobalShareReconcileInterval,
+		Logger:         logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init global share reconciler: %w", err)
+	}
+	n.globalShares = globalReconciler
+	groupMgr.SetGroupLifecycleHook(globalReconciler.OnGroupJoined)
+	groupMgr.SetEventHook(func(hctx context.Context, gid string, ev *pbv1.GroupEvent) {
+		contractEngine.HandleGroupEvent(hctx, gid, ev)
+		globalReconciler.HandleGroupEvent(hctx, gid, ev)
+	})
+
 	// Restore persisted local ShareMounts so seeding resumes across restarts.
 	if savedMounts, merr := n.repo.ListShareMounts(ctx, ""); merr == nil {
 		for _, m := range savedMounts {
+			if m.GlobalShareID != "" {
+				continue
+			}
 			excludes, _ := n.repo.ListChildMountsOtherGroups(ctx, m.LocalPath, m.GroupID)
 			if _, ierr := swarmEngine.IndexAndSeed(ctx, data.IndexRequest{
 				GroupID:              m.GroupID,
@@ -565,7 +622,27 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	grpcSrv.AttachStremioBridge(stremioBridge)
 	grpcSrv.SetHTTPStreamBaseURL(httpStreamSrv.BaseURL())
 	grpcSrv.SetPrivateBTAddr(authTransport.DirectAddr())
+	grpcSrv.AttachGlobalShares(globalReconciler)
+	grpcSrv.SetProtectedPaths(protectedSharePaths(paths))
+	storageCfgSvc, err := storage.NewStorageConfigService(storage.StorageConfigServiceConfig{
+		ActivePaths: paths,
+		ConfigPath:  paths.ConfigPath,
+		StoreUUID:   storeUUID,
+		LocalUserID: id.UserID(),
+		Repo:        n.repo,
+		Logger:      logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init storage config service: %w", err)
+	}
+	n.storageCfg = storageCfgSvc
+	grpcSrv.AttachStorageConfig(storageCfgSvc)
 	n.grpcSrv = grpcSrv
+
+	// Materialize global shares best-effort before serving; failures stay visible via ListGlobalShareMounts.
+	if _, rerr := globalReconciler.ReconcileAll(ctx); rerr != nil {
+		logger.Warn("initial global share reconcile failed", "err", rerr)
+	}
 
 	cleanupOnErr = false
 	return n, nil
@@ -624,6 +701,11 @@ func (n *Node) Start(ctx context.Context) error {
 	eg.Go(func() error {
 		return n.mountWatcher.Run(gctx)
 	})
+	if n.globalShares != nil {
+		eg.Go(func() error {
+			return n.globalShares.Run(gctx)
+		})
+	}
 	eg.Go(func() error {
 		return n.ultrapeer.Run(gctx)
 	})

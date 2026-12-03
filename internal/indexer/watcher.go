@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,7 +38,11 @@ type Watcher struct {
 	mu      sync.Mutex
 	targets map[string]WatchTarget // key: groupID + "|" + cleanPath
 	timers  map[string]*time.Timer
-	closed  bool
+	// watchRefs counts how many registered targets cover each watched
+	// directory. The underlying fsnotify watch exists only while the count is
+	// positive, so overlapping mounts share a single watch.
+	watchRefs map[string]int // key: clean absolute directory path
+	closed    bool
 }
 
 // NewWatcher creates a new ShareMount filesystem watcher.
@@ -53,12 +58,13 @@ func NewWatcher(onChange ChangeCallback, debounce time.Duration, logger *slog.Lo
 		logger = slog.Default()
 	}
 	return &Watcher{
-		fsw:      fsw,
-		debounce: debounce,
-		onChange: onChange,
-		logger:   logger,
-		targets:  make(map[string]WatchTarget),
-		timers:   make(map[string]*time.Timer),
+		fsw:       fsw,
+		debounce:  debounce,
+		onChange:  onChange,
+		logger:    logger,
+		targets:   make(map[string]WatchTarget),
+		timers:    make(map[string]*time.Timer),
+		watchRefs: make(map[string]int),
 	}, nil
 }
 
@@ -67,13 +73,9 @@ func (w *Watcher) AddMount(target WatchTarget) error {
 	if target.GroupID == "" || target.LocalPath == "" {
 		return errors.New("watch mount: group_id and local_path are required")
 	}
-	absPath, err := filepath.Abs(target.LocalPath)
+	absPath, err := normalizeMountPath(target.LocalPath)
 	if err != nil {
 		return fmt.Errorf("watch mount %q: abs: %w", target.LocalPath, err)
-	}
-	absPath = filepath.Clean(absPath)
-	if resolved, rerr := filepath.EvalSymlinks(absPath); rerr == nil {
-		absPath = filepath.Clean(resolved)
 	}
 	target.LocalPath = absPath
 
@@ -94,12 +96,34 @@ func (w *Watcher) AddMount(target WatchTarget) error {
 	}
 	target.ExcludeSubpaths = normalizedExcludes
 
+	key := target.GroupID + "|" + absPath
+
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		return errors.New("watch mount: watcher closed")
+	}
+	existing, exists := w.targets[key]
+	w.mu.Unlock()
+
+	if exists {
+		if slices.Equal(existing.ExcludeSubpaths, target.ExcludeSubpaths) {
+			// Adding an identical mount again is a no-op: it must not re-walk the
+			// tree nor add refs that no RemoveMount will ever release.
+			return nil
+		}
+		// Exclusions changed for the same mount: release the previous refs and
+		// re-register below with the new exclusion set.
+		w.releaseDirRefs(absPath)
+		w.mu.Lock()
+		delete(w.targets, key)
+		w.mu.Unlock()
+	}
+
 	st, err := os.Stat(absPath)
 	if err != nil {
 		return fmt.Errorf("watch mount %q: stat: %w", absPath, err)
 	}
-
-	key := target.GroupID + "|" + absPath
 
 	w.mu.Lock()
 	if w.closed {
@@ -110,7 +134,8 @@ func (w *Watcher) AddMount(target WatchTarget) error {
 	w.mu.Unlock()
 
 	if !st.IsDir() {
-		if err := w.fsw.Add(filepath.Dir(absPath)); err != nil {
+		// Files are not watchable inotify targets: watch their parent directory.
+		if err := w.retainDir(filepath.Dir(absPath)); err != nil {
 			return fmt.Errorf("watch mount file parent %q: %w", absPath, err)
 		}
 		return nil
@@ -119,28 +144,64 @@ func (w *Watcher) AddMount(target WatchTarget) error {
 	return w.addDirRecursive(absPath, target.ExcludeSubpaths)
 }
 
-// RemoveMount unregisters a previously watched ShareMount target and stops any pending debounce timer.
-func (w *Watcher) RemoveMount(groupID, localPath string) {
+// HasMount reports whether a ShareMount target is currently registered for the
+// given group and local path. The path is normalized like AddMount does, so both
+// relative and symlinked spellings of the same path are accepted.
+func (w *Watcher) HasMount(groupID, localPath string) bool {
 	if groupID == "" || localPath == "" {
-		return
+		return false
 	}
-	absPath, err := filepath.Abs(localPath)
+	absPath, err := normalizeMountPath(localPath)
 	if err != nil {
-		absPath = localPath
-	}
-	absPath = filepath.Clean(absPath)
-	if resolved, rerr := filepath.EvalSymlinks(absPath); rerr == nil {
-		absPath = filepath.Clean(resolved)
+		return false
 	}
 	key := groupID + "|" + absPath
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	_, ok := w.targets[key]
+	return ok
+}
+
+// WatchCount returns the number of directories with a positive watch refcount.
+func (w *Watcher) WatchCount() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	count := 0
+	for _, refs := range w.watchRefs {
+		if refs > 0 {
+			count++
+		}
+	}
+	return count
+}
+
+// RemoveMount unregisters a previously watched ShareMount target, stops any
+// pending debounce timer and releases the watch refs it contributed.
+func (w *Watcher) RemoveMount(groupID, localPath string) {
+	if groupID == "" || localPath == "" {
+		return
+	}
+	absPath, err := normalizeMountPath(localPath)
+	if err != nil {
+		absPath = filepath.Clean(localPath)
+	}
+	key := groupID + "|" + absPath
+
+	w.mu.Lock()
+	_, existed := w.targets[key]
 	delete(w.targets, key)
 	if timer, ok := w.timers[key]; ok {
 		timer.Stop()
 		delete(w.timers, key)
 	}
+	w.mu.Unlock()
+
+	if !existed {
+		// Unknown target: never release refs owned by another mount.
+		return
+	}
+	w.releaseDirRefs(absPath)
 }
 
 func (w *Watcher) addDirRecursive(root string, excludes []string) error {
@@ -157,11 +218,99 @@ func (w *Watcher) addDirRecursive(root string, excludes []string) error {
 				return filepath.SkipDir
 			}
 		}
-		if err := w.fsw.Add(cleanP); err != nil {
-			return fmt.Errorf("watch dir %q: %w", cleanP, err)
+		if err := w.retainDir(cleanP); err != nil {
+			return err
 		}
 		return nil
 	})
+}
+
+// retainDir takes one reference on dir and installs the fsnotify watch only on
+// the 0 -> 1 transition, so overlapping mounts share a single watch.
+func (w *Watcher) retainDir(dir string) error {
+	dir = filepath.Clean(dir)
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return errors.New("watch mount: watcher closed")
+	}
+	if refs := w.watchRefs[dir]; refs > 0 {
+		w.watchRefs[dir] = refs + 1
+		return nil
+	}
+	if err := w.fsw.Add(dir); err != nil {
+		return fmt.Errorf("watch dir %q: %w", dir, err)
+	}
+	w.watchRefs[dir] = 1
+	return nil
+}
+
+// releaseDirRefs drops the references held by the mount rooted at root. It walks
+// the filesystem so only directories that currently exist are considered, and
+// skips walk errors (best effort). A file mount is represented by its parent
+// directory and is handled by a single parent decrement.
+func (w *Watcher) releaseDirRefs(root string) {
+	root = filepath.Clean(root)
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	st, statErr := os.Stat(root)
+	if statErr == nil && !st.IsDir() {
+		w.releaseDirRefLocked(filepath.Dir(root))
+		return
+	}
+
+	walkErr := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			// The entry vanished or is unreadable: skip it and keep releasing
+			// the rest of the tree.
+			return nil
+		}
+		if d.IsDir() {
+			w.releaseDirRefLocked(filepath.Clean(p))
+		}
+		return nil
+	})
+	if walkErr != nil {
+		w.logger.Warn("mount watcher: release dir refs", "root", root, "err", walkErr)
+	}
+}
+
+// releaseDirRefLocked drops one reference on dir. The caller must hold w.mu.
+func (w *Watcher) releaseDirRefLocked(dir string) {
+	dir = filepath.Clean(dir)
+
+	refs, ok := w.watchRefs[dir]
+	if !ok || refs <= 0 {
+		return
+	}
+	if refs > 1 {
+		w.watchRefs[dir] = refs - 1
+		return
+	}
+	delete(w.watchRefs, dir)
+	if w.closed {
+		return
+	}
+	if err := w.fsw.Remove(dir); err != nil {
+		w.logger.Warn("mount watcher: remove watch", "dir", dir, "err", err)
+	}
+}
+
+// normalizeMountPath resolves a mount path to a clean absolute path with symlinks
+// evaluated (best effort, exactly like AddMount does).
+func normalizeMountPath(localPath string) (string, error) {
+	absPath, err := filepath.Abs(localPath)
+	if err != nil {
+		return "", err
+	}
+	absPath = filepath.Clean(absPath)
+	if resolved, rerr := filepath.EvalSymlinks(absPath); rerr == nil {
+		absPath = filepath.Clean(resolved)
+	}
+	return absPath, nil
 }
 
 // Run processes fsnotify events until ctx is canceled, then closes the watcher cleanly.
@@ -233,10 +382,12 @@ func (w *Watcher) watchCreatedSubdir(dir string) {
 	}
 	w.mu.Unlock()
 
+	// Every matching mount retains its own ref for the new directory (and its
+	// descendants) so that removing one overlapping mount keeps the shared
+	// fsnotify watches alive for the others.
 	for _, t := range targets {
 		if targetMatchesPath(t, dir) {
 			_ = w.addDirRecursive(dir, t.ExcludeSubpaths)
-			return
 		}
 	}
 }
