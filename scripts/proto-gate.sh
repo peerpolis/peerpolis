@@ -59,27 +59,54 @@ protoc -I "${PROTO_DIR}" \
 generated="${tmp}/pkg/protocol/v1"
 [[ -d "${generated}" ]] || { echo "proto-gate: protoc produced no output" >&2; exit 1; }
 
+matches_tree=0
 if diff -ru "${generated}" "${GEN_DIR}" >/dev/null 2>&1; then
-  echo "proto-gate: ${GEN_DIR} matches ${PROTO_DIR}/."
-  exit 0
+  matches_tree=1
 fi
 
 if [[ "${MODE}" == "check" ]]; then
+  if [[ ${matches_tree} -eq 1 ]]; then
+    echo "proto-gate: ${GEN_DIR} matches ${PROTO_DIR}/."
+    exit 0
+  fi
   echo "proto-gate: FAIL — generated bindings are stale relative to proto sources." >&2
   diff -ru "${generated}" "${GEN_DIR}" >&2 || true
   echo "proto-gate: run 'make proto' and commit ${GEN_DIR}/." >&2
   exit 1
 fi
 
-echo "proto-gate: regenerating stale bindings (make proto)..."
-make proto >/dev/null
-git add -- "${GEN_DIR}"
-
-if diff -ru "${generated}" "${GEN_DIR}" >/dev/null 2>&1; then
-  echo "proto-gate: regenerated and staged ${GEN_DIR}."
-  exit 0
+# A commit must never carry regenerated bindings without their .proto source.
+# When the proto tree has unstaged edits and the bindings would have to change,
+# stop and ask the author to stage the contract first.
+unstaged_proto="$(git diff --name-only -- "${PROTO_DIR}/peerpolis/v1")"
+differs_from_index=0
+git diff --quiet -- "${GEN_DIR}" || differs_from_index=1
+if [[ -n "${unstaged_proto}" ]] \
+  && { [[ ${matches_tree} -eq 0 ]] || [[ ${differs_from_index} -eq 1 ]]; }; then
+  echo "proto-gate: FAIL — proto sources have unstaged changes:" >&2
+  printf '%s\n' "${unstaged_proto}" | sed 's/^/  /' >&2
+  echo "proto-gate: stage the contract first (git add ${PROTO_DIR}/peerpolis/v1) and commit again." >&2
+  exit 1
 fi
 
-echo "proto-gate: FAIL — bindings still differ from protoc output after 'make proto'." >&2
-diff -ru "${generated}" "${GEN_DIR}" >&2 || true
-exit 1
+if [[ ${matches_tree} -eq 0 ]]; then
+  echo "proto-gate: regenerating stale bindings (make proto)..."
+  make proto >/dev/null
+fi
+
+# Always stage generated output: this also covers the case where the author
+# regenerated locally but did not stage the result alongside the proto edit.
+git add -- "${GEN_DIR}"
+
+if ! diff -ru "${generated}" "${GEN_DIR}" >/dev/null 2>&1; then
+  echo "proto-gate: FAIL — bindings still differ from protoc output after 'make proto'." >&2
+  diff -ru "${generated}" "${GEN_DIR}" >&2 || true
+  exit 1
+fi
+
+if ! git diff --quiet -- "${GEN_DIR}"; then
+  echo "proto-gate: FAIL — regenerated bindings still differ from the index after staging." >&2
+  exit 1
+fi
+
+echo "proto-gate: ${GEN_DIR} matches ${PROTO_DIR}/ and is staged for commit."
