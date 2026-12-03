@@ -612,6 +612,7 @@ func (s *GRPCServer) InspectExternalTorrent(ctx context.Context, req *pbv1.Inspe
 		InfoHash:    res.InfoHash,
 		TorrentName: res.TorrentName,
 		Files:       files,
+		Trackers:    append([]string(nil), res.Trackers...),
 	}, nil
 }
 

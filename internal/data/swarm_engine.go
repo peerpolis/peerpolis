@@ -106,6 +106,13 @@ type SwarmEngineConfig struct {
 	DisablePublicUTP     bool
 	DisablePublicIPv6    bool
 
+	// ExtraTrackers is the operator-configured fallback list for external public
+	// swarms. It is applied only when an external request supplies no trackers and
+	// no locally cached metainfo is available, and only when EnablePublicTrackers
+	// is true. Values are validated and normalized by NewSwarmEngine; they are
+	// never used for group or ISOLATED swarms.
+	ExtraTrackers []string
+
 	// Dynamic token-bucket rate limiters managed by BandwidthGovernor (non-nil allows live updates
 	// without recreating SwarmEngine or dropping active swarms).
 	UploadRateLimiter   *rate.Limiter
@@ -172,6 +179,7 @@ type SwarmEngine struct {
 	privateClient  *torrent.Client
 	publicClient   *torrent.Client
 	publicNoUpload bool
+	extraTrackers  []string
 
 	mu                sync.RWMutex
 	publishPEX        PrivatePEXPublisher
@@ -218,6 +226,25 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.Default()
+	}
+
+	normalizedExtraTrackers, normErr := NormalizeExtraTrackers(cfg.ExtraTrackers)
+	if normErr != nil {
+		return nil, fmt.Errorf("new swarm engine: %w", normErr)
+	}
+	if !cfg.EnablePublicTrackers {
+		normalizedExtraTrackers = nil
+	}
+	if len(cfg.ExtraTrackers) > 0 {
+		httpCount, httpsCount, udpCount := trackerSchemeCounts(normalizedExtraTrackers)
+		logger.Debug("external tracker fallback configured",
+			"configured", len(cfg.ExtraTrackers),
+			"active", len(normalizedExtraTrackers),
+			"http", httpCount,
+			"https", httpsCount,
+			"udp", udpCount,
+			"public_trackers_enabled", cfg.EnablePublicTrackers,
+		)
 	}
 
 	if err := os.MkdirAll(cfg.ManifestsDir, 0o750); err != nil {
@@ -341,6 +368,7 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		privateClient:           privateClient,
 		publicClient:            publicClient,
 		publicNoUpload:          pubCfg.NoUpload,
+		extraTrackers:           normalizedExtraTrackers,
 		publishPEX:              cfg.PublishPEX,
 		swarms:                  make(map[string]*activeSwarm),
 		pendingPeers:            make(map[string][]PeerEndpoint),

@@ -240,6 +240,12 @@ type DataPlaneConfig struct {
 	EnablePublicDHT      bool   `toml:"enable_public_dht"`
 	EnablePublicTrackers bool   `toml:"enable_public_trackers"`
 	EnablePublicPEX      bool   `toml:"enable_public_pex"`
+	// ExtraTrackers is an optional operator-supplied fallback list for external public
+	// swarms. It is empty by default and is applied only when an external request supplies
+	// no trackers and no locally cached metainfo is available. It is never used for group
+	// or ISOLATED swarms, never returned by InspectExternalTorrent, and never logged.
+	// Userinfo is rejected; allowed schemes are http, https, and udp.
+	ExtraTrackers []string `toml:"extra_trackers,omitempty"`
 	// AllowLoopbackDebridHTTP permits plain http:// Debrid sources only for 127.0.0.1/::1/localhost.
 	// It exists for hermetic httptest-based verification; production Debrid sources must use https.
 	AllowLoopbackDebridHTTP bool `toml:"allow_loopback_debrid_http"`

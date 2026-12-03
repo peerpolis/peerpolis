@@ -5359,10 +5359,17 @@ func (x *ExternalTorrentFile) GetSizeBytes() uint64 {
 }
 
 type InspectExternalTorrentResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	InfoHash      string                 `protobuf:"bytes,1,opt,name=info_hash,json=infoHash,proto3" json:"info_hash,omitempty"`
-	TorrentName   string                 `protobuf:"bytes,2,opt,name=torrent_name,json=torrentName,proto3" json:"torrent_name,omitempty"`
-	Files         []*ExternalTorrentFile `protobuf:"bytes,3,rep,name=files,proto3" json:"files,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	InfoHash    string                 `protobuf:"bytes,1,opt,name=info_hash,json=infoHash,proto3" json:"info_hash,omitempty"`
+	TorrentName string                 `protobuf:"bytes,2,opt,name=torrent_name,json=torrentName,proto3" json:"torrent_name,omitempty"`
+	Files       []*ExternalTorrentFile `protobuf:"bytes,3,rep,name=files,proto3" json:"files,omitempty"`
+	// Deduplicated trackers attributable to this request plus locally known
+	// metainfo for this info hash, in announce priority order. BEP 9 delivers
+	// only the info dictionary, so announce-list entries are present when the
+	// daemon already has cached metainfo. Operator-configured fallback trackers
+	// and trackers contributed by other requests are not returned. Local-only
+	// metadata: never persisted into group state or manifests, and never logged.
+	Trackers      []string `protobuf:"bytes,4,rep,name=trackers,proto3" json:"trackers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5414,6 +5421,13 @@ func (x *InspectExternalTorrentResponse) GetTorrentName() string {
 func (x *InspectExternalTorrentResponse) GetFiles() []*ExternalTorrentFile {
 	if x != nil {
 		return x.Files
+	}
+	return nil
+}
+
+func (x *InspectExternalTorrentResponse) GetTrackers() []string {
+	if x != nil {
+		return x.Trackers
 	}
 	return nil
 }
@@ -10699,11 +10713,12 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"file_index\x18\x01 \x01(\x05R\tfileIndex\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1d\n" +
 	"\n" +
-	"size_bytes\x18\x03 \x01(\x04R\tsizeBytes\"\x99\x01\n" +
+	"size_bytes\x18\x03 \x01(\x04R\tsizeBytes\"\xb5\x01\n" +
 	"\x1eInspectExternalTorrentResponse\x12\x1b\n" +
 	"\tinfo_hash\x18\x01 \x01(\tR\binfoHash\x12!\n" +
 	"\ftorrent_name\x18\x02 \x01(\tR\vtorrentName\x127\n" +
-	"\x05files\x18\x03 \x03(\v2!.peerpolis.v1.ExternalTorrentFileR\x05files\"X\n" +
+	"\x05files\x18\x03 \x03(\v2!.peerpolis.v1.ExternalTorrentFileR\x05files\x12\x1a\n" +
+	"\btrackers\x18\x04 \x03(\tR\btrackers\"X\n" +
 	"\n" +
 	"SwarmStats\x12\x18\n" +
 	"\aseeders\x18\x01 \x01(\rR\aseeders\x12\x1a\n" +

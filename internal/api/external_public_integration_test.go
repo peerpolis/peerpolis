@@ -632,6 +632,9 @@ func TestExternalPublicRPCs_HybridV2ViaInfoHashAndLocalTracker(t *testing.T) {
 	if len(inspectResp.GetFiles()) != len(tracks) {
 		t.Fatalf("hybrid inspect files=%d, want %d", len(inspectResp.GetFiles()), len(tracks))
 	}
+	if got := inspectResp.GetTrackers(); len(got) != 1 || got[0] != trackerURL {
+		t.Fatalf("hybrid inspect trackers=%v, want [%q]", got, trackerURL)
+	}
 	seederStats := seederTor.Stats()
 	if written := seederStats.BytesWrittenData.Int64(); written != 0 {
 		t.Fatalf("hybrid InspectExternalTorrent downloaded %d payload bytes, want 0", written)

@@ -99,6 +99,59 @@ func TestConfigPathsAndTOMLRoundTrip(t *testing.T) {
 	}
 }
 
+func TestM13ExtraTrackersTOML(t *testing.T) {
+	t.Parallel()
+
+	if got := DefaultConfig().DataPlane.ExtraTrackers; len(got) != 0 {
+		t.Fatalf("DefaultConfig extra_trackers = %v, want empty", got)
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	const raw = `[data_plane]
+extra_trackers = [
+  "http://127.0.0.1:8080/announce",
+  "udp://tracker.invalid:6969/announce",
+]
+`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := []string{"http://127.0.0.1:8080/announce", "udp://tracker.invalid:6969/announce"}
+	if strings.Join(cfg.DataPlane.ExtraTrackers, ",") != strings.Join(want, ",") {
+		t.Fatalf("extra_trackers = %v, want %v", cfg.DataPlane.ExtraTrackers, want)
+	}
+
+	cfg.Listen.HTTPStreamAddr = "127.0.0.1:19998"
+	if err := Save(path, cfg); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	reloaded, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load saved: %v", err)
+	}
+	if strings.Join(reloaded.DataPlane.ExtraTrackers, ",") != strings.Join(want, ",") {
+		t.Fatalf("reloaded extra_trackers = %v, want %v", reloaded.DataPlane.ExtraTrackers, want)
+	}
+
+	// A config written by an older daemon without the key must load with an empty list.
+	oldPath := filepath.Join(dir, "old.toml")
+	if err := os.WriteFile(oldPath, []byte("[data_plane]\nenable_public_trackers = true\n"), 0o600); err != nil {
+		t.Fatalf("write old config: %v", err)
+	}
+	old, err := Load(oldPath)
+	if err != nil {
+		t.Fatalf("Load old: %v", err)
+	}
+	if len(old.DataPlane.ExtraTrackers) != 0 {
+		t.Fatalf("old config extra_trackers = %v, want empty", old.DataPlane.ExtraTrackers)
+	}
+}
+
 func TestResolvePathsWithOverrides(t *testing.T) {
 	base := t.TempDir()
 

@@ -175,7 +175,7 @@ func (e *SwarmEngine) OpenDebridPublicStream(ctx context.Context, req DebridStre
 	if err != nil {
 		return nil, err
 	}
-	parsed, err := parseExternalTorrentSpec(ExternalTorrentRequest{
+	parsed, err := e.parseExternalTorrentSpec(ExternalTorrentRequest{
 		MagnetURI: req.MagnetURI,
 		InfoHash:  req.InfoHash,
 		Trackers:  req.Trackers,
@@ -1257,7 +1257,7 @@ func (e *SwarmEngine) getOrCreateDebridSwarm(parsed *parsedExternalTorrent, disp
 	spec.DisallowDataDownload = true
 	spec.DisallowDataUpload = false // Public Reciprocity Principle: always upload when pieces verify.
 
-	t, isNew, err := e.publicClient.AddTorrentSpec(spec)
+	t, isNew, err := e.addExternalPublicTorrent(spec, parsed)
 	if err != nil {
 		return nil, fmt.Errorf("debrid: add torrent to publicClient: %w", err)
 	}
@@ -1330,6 +1330,14 @@ func (e *SwarmEngine) buildDebridTorrentSpec(parsed *parsedExternalTorrent, disp
 			if spec.DisplayName == "" {
 				spec.DisplayName = displayName
 			}
+			// Request-supplied trackers (and any locally cached metainfo trackers
+			// already merged into parsed.spec) take priority over the cache's own
+			// tier order. cleanTrackerTiers preserves tier structure and drops
+			// duplicates by first occurrence.
+			combined := make([][]string, 0, len(parsed.spec.Trackers)+len(spec.Trackers))
+			combined = append(combined, parsed.spec.Trackers...)
+			combined = append(combined, spec.Trackers...)
+			spec.Trackers = cleanTrackerTiers(combined)
 			return spec, nil
 		}
 	}
@@ -1403,6 +1411,12 @@ func (e *SwarmEngine) watchDebridSwarm(swarm *debridSwarm) {
 
 	// Cache raw metainfo under ManifestsDir for fast future re-opens (never a private catalog).
 	mi := t.Metainfo()
+	// Never persist tracker URLs (including request-scoped or configured fallback
+	// trackers) into the metainfo cache. The info bytes and piece layers are all
+	// that is needed for future opens; trackers are supplied by the current
+	// request or the per-process fallback list.
+	mi.Announce = ""
+	mi.AnnounceList = nil
 	var buf bytes.Buffer
 	if err := mi.Write(&buf); err == nil && buf.Len() > 0 {
 		raw := buf.Bytes()

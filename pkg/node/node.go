@@ -92,6 +92,10 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load config: %w", err)
 	}
+	extraTrackers, err := data.NormalizeExtraTrackers(fileCfg.DataPlane.ExtraTrackers)
+	if err != nil {
+		return nil, fmt.Errorf("validate data_plane.extra_trackers: %w", err)
+	}
 	// Milestone 12: optional storage root overrides from config.toml and the embedder.
 	if cfg.IgnoreStorageOverrides {
 		fileCfg.Storage.PoolDir = ""
@@ -301,6 +305,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		EnablePublicDHT:           fileCfg.DataPlane.EnablePublicDHT && !cfg.DisableDHT,
 		EnablePublicTrackers:      fileCfg.DataPlane.EnablePublicTrackers,
 		EnablePublicPEX:           fileCfg.DataPlane.EnablePublicPEX,
+		ExtraTrackers:             extraTrackers,
 		DisablePublicUTP:          cfg.DisablePublicBTNetwork,
 		DisablePublicIPv6:         cfg.DisablePublicBTNetwork,
 		UploadRateLimiter:         bandwidthGov.TorrentUploadLimiter(),

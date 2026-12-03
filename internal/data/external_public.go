@@ -59,6 +59,10 @@ type ExternalTorrentInfo struct {
 	InfoHash    string
 	TorrentName string
 	Files       []ExternalTorrentFile
+	// Trackers are the deduplicated trackers attributable to this request plus
+	// locally cached metainfo for the same info hash, in announce priority order.
+	// Operator-configured fallback trackers are never included.
+	Trackers []string
 }
 
 // ExternalSwarmStats reports connected peer telemetry for an external public torrent.
@@ -101,20 +105,25 @@ type cachedExternalInfo struct {
 }
 
 type parsedExternalTorrent struct {
-	spec          *torrent.TorrentSpec
-	shortHash     metainfo.Hash
-	hasV1         bool
-	v1Hash        metainfo.Hash
-	hasV2         bool
-	v2Hash        infohash_v2.T
-	requestedHash string
+	spec *torrent.TorrentSpec
+	// fallbackTrackerTiers is populated only when the request and locally cached
+	// metainfo supplied no trackers. It is applied to a brand-new publicClient
+	// torrent, never merged into an existing (possibly group-owned) torrent, and
+	// never returned by InspectExternalTorrent.
+	fallbackTrackerTiers [][]string
+	shortHash            metainfo.Hash
+	hasV1                bool
+	v1Hash               metainfo.Hash
+	hasV2                bool
+	v2Hash               infohash_v2.T
+	requestedHash        string
 }
 
 // InspectExternalTorrent resolves BEP 9 metainfo (v1, v2, or hybrid) exclusively through
 // publicClient without downloading payload pieces or opening disk storage.
 // NEVER touches privateClient, GroupSecret, PrivatePEX, or private group catalogs.
 func (e *SwarmEngine) InspectExternalTorrent(ctx context.Context, req ExternalTorrentRequest) (*ExternalTorrentInfo, error) {
-	parsed, err := parseExternalTorrentSpec(req)
+	parsed, err := e.parseExternalTorrentSpec(req)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +149,7 @@ func (e *SwarmEngine) InspectExternalTorrent(ctx context.Context, req ExternalTo
 		if err := waitExternalGotInfo(ctx, waitCtx, existingSwarm.torrent); err != nil {
 			return nil, err
 		}
-		infoRes := e.extractExternalTorrentInfo(existingSwarm.torrent)
+		infoRes := e.extractExternalTorrentInfo(existingSwarm.torrent, filterResponseTrackers(parsed.spec.Trackers))
 		return infoRes, nil
 	}
 
@@ -170,7 +179,7 @@ func (e *SwarmEngine) InspectExternalTorrent(ctx context.Context, req ExternalTo
 	} else {
 		e.mu.Unlock()
 		var isNew bool
-		t, isNew, err = e.publicClient.AddTorrentSpec(spec)
+		t, isNew, err = e.addExternalPublicTorrent(spec, parsed)
 		if err != nil {
 			return nil, fmt.Errorf("inspect external torrent: add torrent spec: %w", err)
 		}
@@ -228,11 +237,12 @@ func (e *SwarmEngine) InspectExternalTorrent(ctx context.Context, req ExternalTo
 		return nil, err
 	}
 
-	res := e.extractExternalTorrentInfo(t)
+	res := e.extractExternalTorrentInfo(t, filterResponseTrackers(parsed.spec.Trackers))
 	e.logger.Debug("inspected external public torrent",
 		"info_hash", res.InfoHash,
 		"name", res.TorrentName,
 		"files", len(res.Files),
+		"trackers", len(res.Trackers),
 		"plane", "public",
 	)
 	return res, nil
@@ -250,7 +260,7 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 	if fileIndex < 0 {
 		return nil, fmt.Errorf("%w: negative file_index %d", ErrInvalidFileIndex, fileIndex)
 	}
-	parsed, err := parseExternalTorrentSpec(req)
+	parsed, err := e.parseExternalTorrentSpec(req)
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +332,7 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 		spec.DisallowDataUpload = false // NON-NEGOTIABLE: Public Reciprocity Principle
 
 		var isNew bool
-		t, isNew, err = e.publicClient.AddTorrentSpec(spec)
+		t, isNew, err = e.addExternalPublicTorrent(spec, parsed)
 		if err != nil {
 			_ = store.Close()
 			_ = os.RemoveAll(cacheDir)
@@ -645,7 +655,7 @@ func (e *SwarmEngine) lookupExternalSwarmLocked(parsed *parsedExternalTorrent) *
 	return nil
 }
 
-func (e *SwarmEngine) extractExternalTorrentInfo(t *torrent.Torrent) *ExternalTorrentInfo {
+func (e *SwarmEngine) extractExternalTorrentInfo(t *torrent.Torrent, trackers []string) *ExternalTorrentInfo {
 	canonHash, _ := canonicalExternalHashes(t)
 	e.mu.Lock()
 	e.cacheExternalInfoLocked(t)
@@ -660,6 +670,7 @@ func (e *SwarmEngine) extractExternalTorrentInfo(t *torrent.Torrent) *ExternalTo
 		InfoHash:    canonHash,
 		TorrentName: name,
 		Files:       files,
+		Trackers:    trackers,
 	}
 }
 
@@ -731,6 +742,71 @@ func (e *SwarmEngine) getCachedExternalInfoLocked(parsed *parsedExternalTorrent)
 	return nil, false
 }
 
+// parseExternalTorrentSpec applies engine-level tracker context to a parsed
+// external request. Locally cached metainfo trackers are appended after the
+// request's own trackers (request order wins). Configured fallback trackers are
+// eligible only when neither the request nor cached metainfo supplied any, and
+// only when the requested short hash is not already owned by privateClient
+// (i.e. an ISOLATED swarm).
+func (e *SwarmEngine) parseExternalTorrentSpec(req ExternalTorrentRequest) (*parsedExternalTorrent, error) {
+	parsed, err := parseExternalTorrentSpec(req)
+	if err != nil {
+		return nil, err
+	}
+
+	if cachedTiers, ok := e.loadCachedMetainfoTrackerTiers(parsed); ok && len(cachedTiers) > 0 {
+		parsed.spec.Trackers = mergeTrackerLists(parsed.spec.Trackers, flattenTrackerTiers(cachedTiers))
+	}
+
+	if len(parsed.spec.Trackers) == 0 && len(e.extraTrackers) > 0 {
+		var privateOwned bool
+		if e.privateClient != nil {
+			_, privateOwned = e.privateClient.Torrent(parsed.shortHash)
+		}
+		if !privateOwned {
+			parsed.fallbackTrackerTiers = mergeTrackerLists(nil, e.extraTrackers)
+		}
+	}
+	return parsed, nil
+}
+
+// loadCachedMetainfoTrackerTiers returns tracker tiers from locally cached
+// metainfo for the parsed info hash. It never fetches anything from the network
+// and never reads trackers from a live torrent.
+func (e *SwarmEngine) loadCachedMetainfoTrackerTiers(parsed *parsedExternalTorrent) ([][]string, bool) {
+	if e == nil || parsed == nil {
+		return nil, false
+	}
+	mi, ok := e.loadDebridMetaInfo(parsed)
+	if !ok || mi == nil {
+		return nil, false
+	}
+	return cleanTrackerTiers(mi.UpvertedAnnounceList()), true
+}
+
+// addExternalPublicTorrent is the only place that applies configured fallback
+// trackers to a live torrent. AddTorrentSpec merges trackers even when the
+// torrent already exists, so applying fallback before the add would mutate
+// group-owned public torrents. Applying it only when isNew is true preserves
+// the group/ISOLATED isolation guarantee.
+func (e *SwarmEngine) addExternalPublicTorrent(spec *torrent.TorrentSpec, parsed *parsedExternalTorrent) (*torrent.Torrent, bool, error) {
+	t, isNew, err := e.publicClient.AddTorrentSpec(spec)
+	if err != nil {
+		return nil, isNew, err
+	}
+	if isNew && parsed != nil && len(parsed.fallbackTrackerTiers) > 0 {
+		t.AddTrackers(parsed.fallbackTrackerTiers)
+		if e.logger != nil {
+			e.logger.Debug("applied external tracker fallback",
+				"info_hash", parsed.requestedHash,
+				"count", len(parsed.fallbackTrackerTiers),
+				"plane", "public",
+			)
+		}
+	}
+	return t, isNew, nil
+}
+
 func parseExternalTorrentSpec(req ExternalTorrentRequest) (*parsedExternalTorrent, error) {
 	magnetURI := strings.TrimSpace(req.MagnetURI)
 	infoHashStr := strings.TrimSpace(req.InfoHash)
@@ -742,7 +818,9 @@ func parseExternalTorrentSpec(req ExternalTorrentRequest) (*parsedExternalTorren
 	if magnetURI != "" {
 		parsedSpec, err := torrent.TorrentSpecFromMagnetUri(magnetURI)
 		if err != nil {
-			return nil, fmt.Errorf("%w: parse magnet_uri: %v", ErrInvalidExternalTorrent, err)
+			// Never echo the raw magnet URI or the wrapped url.Parse error: they can
+			// contain tr= tracker URLs, passkeys, and userinfo.
+			return nil, fmt.Errorf("%w: malformed magnet_uri", ErrInvalidExternalTorrent)
 		}
 		if parsedSpec.InfoHash.IsZero() && !parsedSpec.InfoHashV2.Ok {
 			return nil, fmt.Errorf("%w: magnet_uri missing btih or btmh infohash", ErrInvalidExternalTorrent)
@@ -886,6 +964,25 @@ func cleanTrackerTiers(tiers [][]string) [][]string {
 		if len(cleaned) > 0 {
 			out = append(out, cleaned)
 		}
+	}
+	return out
+}
+
+// flattenTrackerTiers trims, deduplicates (first occurrence wins), and flattens
+// tracker tiers into the flat ordering exposed by the protobuf response. Tier
+// structure is preserved everywhere else; only the response is flat.
+func flattenTrackerTiers(tiers [][]string) []string {
+	cleaned := cleanTrackerTiers(tiers)
+	if len(cleaned) == 0 {
+		return nil
+	}
+	total := 0
+	for _, tier := range cleaned {
+		total += len(tier)
+	}
+	out := make([]string, 0, total)
+	for _, tier := range cleaned {
+		out = append(out, tier...)
 	}
 	return out
 }

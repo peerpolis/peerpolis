@@ -592,6 +592,13 @@ message InspectExternalTorrentResponse {
   string info_hash = 1;
   string torrent_name = 2;
   repeated ExternalTorrentFile files = 3;
+  // Deduplicated trackers attributable to this request plus locally known
+  // metainfo for this info hash, in announce priority order. BEP 9 delivers
+  // only the info dictionary, so announce-list entries are present when the
+  // daemon already has cached metainfo. Operator-configured fallback trackers
+  // and trackers contributed by other requests are not returned. Local-only
+  // metadata: never persisted into group state or manifests, and never logged.
+  repeated string trackers = 4;
 }
 
 message SwarmStats {
