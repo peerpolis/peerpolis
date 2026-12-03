@@ -658,6 +658,7 @@ peerpolis/
 ├── .githooks/                      # Versioned Git hooks (pre-commit proto gate, post-commit build)
 ├── scripts/
 │   ├── proto-gate.sh               # Bindings <-> .proto lock (--check / --hook)
+│   ├── build-binaries.sh           # Builds bin/ with zero-CGo (shared by make bin and hook)
 │   ├── post-commit-build.sh        # Rebuilds bin/ after every commit
 │   └── install-git-hooks.sh        # Sets core.hooksPath=.githooks
 ├── bin/                            # Local binaries rebuilt post-commit (gitignored)

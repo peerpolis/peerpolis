@@ -21,11 +21,7 @@ build:
 	CGO_ENABLED=0 go build ./...
 
 bin:
-	@mkdir -p bin
-	@for cmd in $(COMMANDS); do \
-		echo "go build -o bin/$$cmd ./cmd/$$cmd"; \
-		CGO_ENABLED=0 go build -trimpath -buildvcs=false -o bin/$$cmd ./cmd/$$cmd; \
-	done
+	./scripts/build-binaries.sh
 
 hooks-install:
 	./scripts/install-git-hooks.sh

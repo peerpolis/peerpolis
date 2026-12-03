@@ -17,28 +17,14 @@ if [[ "${PEERPOLIS_SKIP_POST_COMMIT_BUILD:-0}" == "1" ]]; then
   exit 0
 fi
 
-COMMANDS=(peerpolisd peerpolis-cli peerpolis-relay peerpolis-tui)
 BIN_DIR="bin"
 LOG="${BIN_DIR}/post-commit-build.log"
 mkdir -p "${BIN_DIR}"
 
-# Go's build cache normally lives outside the repository. Fall back to a
-# repo-local cache when it is not writable (read-only sandboxes, CI, etc.).
-go_cache="${GOCACHE:-$(go env GOCACHE 2>/dev/null || true)}"
-if [[ -z "${go_cache}" ]] || ! mkdir -p "${go_cache}" 2>/dev/null || [[ ! -w "${go_cache}" ]]; then
-  go_cache="${REPO}/.gocache"
-  mkdir -p "${go_cache}"
-fi
-export GOCACHE="${go_cache}"
-export CGO_ENABLED=0
-
 status=0
 {
   echo "post-commit build at $(git rev-parse --short HEAD) ($(git show -s --format=%s HEAD))"
-  for cmd in "${COMMANDS[@]}"; do
-    echo "==> go build -trimpath -buildvcs=false -o ${BIN_DIR}/${cmd} ./cmd/${cmd}"
-    go build -trimpath -buildvcs=false -o "${BIN_DIR}/${cmd}" "./cmd/${cmd}"
-  done
+  ./scripts/build-binaries.sh
   echo "post-commit build OK"
 } 2>&1 | tee "${LOG}" || status=${PIPESTATUS[0]}
 
