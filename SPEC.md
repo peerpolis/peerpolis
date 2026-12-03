@@ -977,3 +977,35 @@ Development is structured into seven incremental milestones. Each milestone prod
   * **Daemon Storage Path Inspection & Update (`GetStorageConfig`, `SetStorageConfig`):** Returns active `data_dir`, `pool_dir`, `cache_dir`, free/used disk bytes, ownership-marker state and `detached_lease_bytes`, and updates configured storage paths after validating directory writability and ownership (non-destructively preserving existing files and returning whether a daemon restart is required). Roots without a matching `.peerpolis-storage` marker are rejected by GC; relocation requires an explicit acceptance flag.
   * **CLI Support:** `peerpolis-cli global-share add|list|remove|override` and `peerpolis-cli storage get|set|reset` (`reset` works offline on `config.toml`).
   * **Verification:** Hermetic multi-node tests verifying global share propagation across 2 private groups, per-group exclusion revoking access in Group B while keeping Group A active, automatic exclusion of `GROUP_TIER_SELF` and `GROUP_TIER_PUBLIC`, derived mounts on `privateClient` (never `publicClient`) for locked groups, explicit mounts surviving global-share removal, and `GetStorageConfig`/`SetStorageConfig` validation (including GC refusal for unowned roots) under `CGO_ENABLED=0` and `-race`.
+
+### Milestone 13 (Core Repo): External Torrent Tracker Interoperability
+* **Goal:** Expose metainfo trackers to local clients and let headless deployments (seedbox, CLI, terminal monitor, embedded node) apply a configured tracker set to external public swarms, without weakening group isolation or public reciprocity.
+* **Packages:** `proto/peerpolis/v1/api.proto`, `internal/config/config.go`, `internal/data/` (`external_public.go`, `debrid_ingest.go`), `internal/api/grpc_server.go`.
+* **Deliverables:**
+  * **Metainfo Tracker Exposure:** `InspectExternalTorrentResponse` gains `repeated string trackers = 4`, returning the deduplicated union of `announce` and `announce-list` entries from the fetched metainfo, preserving request order. Logs remain redacted (no passkeys or credential-bearing URLs).
+  * **Configured Tracker Injection:** new `[data_plane] extra_trackers` TOML list (empty by default; no bundled or preinstalled tracker domains) applied only when a request supplies no trackers, across `InspectExternalTorrent`, `OpenExternalPublicStream`, and `OpenDebridPublicStream`.
+  * **Isolation Guarantees:** configured trackers are never applied to group or `ISOLATED` swarms, never persisted into group state or manifests, and never announced for isolated `info_hash_v2` values. Credential-bearing trackers remain scoped to the request that supplied them.
+  * **CLI/Headless Coverage:** the config path works for `peerpolisd --seedbox`, `peerpolis-cli`, and `peerpolis-tui` without requiring a desktop client.
+* **Verification:** Hermetic tests with `httptest` and a local `anacrolix/torrent` peer verifying that metainfo trackers are returned by `InspectExternalTorrent`, that configured trackers are merged with deduplication and ordering (request trackers win), that an empty config emits no trackers, and that group/`ISOLATED` swarms never receive injected trackers, under `CGO_ENABLED=0` and `-race`.
+
+### Milestone 14 (Core Repo): External Stream & Transfer Lifecycle Control
+* **Goal:** Let clients explicitly close or cancel external public and Debrid transfers instead of waiting for internal TTL/idle eviction, bounding bandwidth, disk, and seed-cache waste from abandoned warmups and prefetches.
+* **Packages:** `proto/peerpolis/v1/api.proto`, `internal/data/` (`external_public.go`, `debrid_ingest.go`, `transfers.go`), `internal/api/grpc_server.go`, `cmd/peerpolis-cli/main.go`.
+* **Deliverables:**
+  * **`CloseTransfer` RPC:** `CloseTransfer(CloseTransferRequest) returns (CloseTransferResponse)`, accepting either `transfer_id` or `info_hash` (with optional `file_index`; empty closes the whole torrent) and a `drop_cache` flag that removes `storage/stream_cache/` payload for that torrent.
+    - Idempotent: a second call returns `already_closed` instead of an error.
+    - `NotFound` for unknown transfers; `FailedPrecondition` for group and `ISOLATED` transfers whose lifecycle is owned by the contract engine.
+  * **Canceled Transfer State:** new `TRANSFER_STATE_CANCELED = 7` in `TransferState`, emitted as a final `TransferStatusEvent` with `TRANSFER_EVENT_KIND_ENDED`, so clients can release UI state deterministically.
+  * **Accounting Consistency:** closing a transfer stops seeding/leeching immediately and finalizes `peer_accounting` contributions without granting artificial upload credit after closure.
+  * **CLI Support:** `peerpolis-cli transfers list|close`.
+* **Verification:** Hermetic tests using an `httptest` Debrid source plus a local `anacrolix/torrent` peer verifying that close stops the transfer, that `drop_cache` reclaims `stream_cache` bytes, that the final `ENDED`/`CANCELED` event is delivered, that a repeated close is idempotent, and that group transfers are rejected with `FailedPrecondition`, under `CGO_ENABLED=0` and `-race`.
+
+### Milestone 15 (Core Repo): Versioning & Release Hygiene
+* **Goal:** A single version source per repository so binaries, RPC telemetry, packaging, and CI always agree, enabling clients to gate features on a trustworthy semantic version.
+* **Packages:** `VERSION`, `internal/version/version.go`, `cmd/*`, `Makefile`, `scripts/release.sh`, `packaging/arch/PKGBUILD`, `.github/workflows/`.
+* **Deliverables:**
+  * **Single Source of Truth:** a repository-root `VERSION` file consumed by `internal/version`, release linker flags, `--version` on `peerpolisd`, `peerpolis-cli`, `peerpolis-relay`, and `peerpolis-tui`, `GetNodeStatus.version`/`Ping`, archive naming, and the Arch `PKGBUILD`.
+  * **Versioning Policy:** minor bump per completed core milestone; patch releases for fixes only; development builds carry `+dev` build metadata instead of a misleading release suffix. One-time catch-up aligns the version with the highest shipped milestone at landing time (M12 or later).
+  * **Drift Guard:** `make version-check` compares `VERSION` against the Go module constant, release script, `PKGBUILD`, and CI references, failing on any divergence. `scripts/release.sh` prefers `VERSION` over the current `git describe` fallback.
+  * **Changelog:** `CHANGELOG.md` with one entry per milestone; tags and releases remain explicit human actions, and no automated `git push` is introduced.
+* **Verification:** `make version-check` fails on an intentionally drifted source and passes on a clean tree; `peerpolis-cli --version`, `GetNodeStatus.version`, release archive names, and `PKGBUILD pkgver` all report the same semantic version; `make proto-check` and the standard verification loop stay green under `CGO_ENABLED=0`.
