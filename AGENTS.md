@@ -79,8 +79,14 @@ Run these commands to validate every change before declaring a task complete.
 # Regenerate Protobuf & gRPC Go bindings (required after any edit in proto/)
 make proto
 
+# Verify generated bindings match proto/ without writing to the tree (CI/agents)
+make proto-check
+
 # Verify Zero-CGo compilation of all binaries and packages (MANDATORY)
 CGO_ENABLED=0 go build ./...
+
+# Rebuild local testable binaries in bin/ (also run automatically post-commit)
+make bin
 
 # Run full unit & integration test suite under Zero-CGo
 CGO_ENABLED=0 go test -count=1 ./...
@@ -94,6 +100,20 @@ go vet ./...
 ```
 
 > **Note on `-race` vs. `CGO_ENABLED=0`:** Go's `-race` detector requires CGo at test time. Always run **both** `CGO_ENABLED=0 go build ./...` (to guarantee zero-CGo portability) and `go test -race ./...` (to catch data races in goroutines, libp2p handlers, and swarm state).
+
+### 4.1. Automated Commit Gates (Git Hooks)
+
+The repository ships versioned Git hooks in `.githooks/`. Install them once per clone:
+
+```bash
+./scripts/install-git-hooks.sh    # sets core.hooksPath=.githooks
+```
+
+* **`pre-commit` → `scripts/proto-gate.sh --hook`:** guarantees `pkg/protocol/v1/` is always generated from `proto/peerpolis/v1/`. If the bindings are stale, the gate runs `make proto` and stages the regenerated files, so a protocol edit can never land without its generated code.
+* **`post-commit` → `scripts/post-commit-build.sh`:** rebuilds `bin/peerpolisd`, `bin/peerpolis-cli`, `bin/peerpolis-relay`, and `bin/peerpolis-tui` with `CGO_ENABLED=0` after every commit, so the newest commit is immediately runnable. The log is `bin/post-commit-build.log`.
+* **`make proto-check`** runs the same bindings/source comparison hermetically (temporary `protoc` output diffed against the tree) without writing. Use it in CI and during agent self-verification.
+* **Never bypass the gates** with `git commit --no-verify` unless a human explicitly asks; fix the root cause instead. `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` is reserved for emergencies (e.g., a host without the toolchain) and must be reported.
+* If `GOCACHE` is not writable (sandbox/CI), the build script falls back to the repo-local `.gocache/` directory; `bin/` and `.gocache/` are gitignored.
 
 ---
 
@@ -134,6 +154,7 @@ Follow this disciplined loop for every task or milestone:
 5. **Git Staging & Local Milestone Commit:**
    * Once all tests and linters in Section 4 pass, run `git status` and `git diff --stat` to verify that no untracked temporary artifacts (`.db`, `.db-wal`, keys, or compiled binaries) are present.
    * Stage all milestone files (`git add -A`) and create a clean local commit using Conventional Commits scoped to the milestone (e.g., `feat(m2): ...`), summarizing the implemented components and verified tests.
+   * Commit normally; the installed hooks run automatically (pre-commit proto gate, post-commit build). Inspect their output and never pass `--no-verify` to skip them.
    * Never run `git push` automatically; leave remote pushes to the human maintainer after manual diff inspection.
 
 ---
@@ -154,6 +175,7 @@ Follow this disciplined loop for every task or milestone:
 ## 8. Hard Guardrails (Do Not Violate)
 
 * **DO NOT** hand-edit generated files under `pkg/protocol/v1/`. Always edit `proto/peerpolis/v1/*.proto` and run `make proto`.
+* **DO NOT** bypass the commit gates (`git commit --no-verify`) or leave a failing post-commit build unaddressed without explicit human approval.
 * **DO NOT** introduce CGo dependencies.
 * **DO NOT** weaken or bypass `SwarmAuthToken`, signature checks, `allow_public_swarm_bridge` enforcement, or `GroupSecret` encryption—even temporarily in production code paths (use test fixtures with real generated keys instead).
 * **DO NOT** implement a "public leech-only" mode or disable reciprocal uploading on `publicClient`.

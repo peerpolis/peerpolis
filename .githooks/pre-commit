@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# PeerPolis core proto gate.
+# Installed by scripts/install-git-hooks.sh (git config core.hooksPath .githooks).
+# Keeps the generated Go bindings in pkg/protocol/v1/ in lockstep with proto/.
+set -euo pipefail
+
+repo="$(git rev-parse --show-toplevel)"
+exec "${repo}/scripts/proto-gate.sh" --hook

@@ -655,6 +655,12 @@ peerpolis/
 ├── go.mod
 ├── go.sum
 ├── Makefile                        # Protobuf codegen, build, test, lint
+├── .githooks/                      # Versioned Git hooks (pre-commit proto gate, post-commit build)
+├── scripts/
+│   ├── proto-gate.sh               # Bindings <-> .proto lock (--check / --hook)
+│   ├── post-commit-build.sh        # Rebuilds bin/ after every commit
+│   └── install-git-hooks.sh        # Sets core.hooksPath=.githooks
+├── bin/                            # Local binaries rebuilt post-commit (gitignored)
 ├── proto/
 │   └── peerpolis/v1/
 │       ├── core.proto              # Wire schemas (Identity, Groups, Contracts, Channels)
@@ -800,6 +806,23 @@ type SearchIndex interface {
 }
 ```
 
+### 6.3. Automated Contract & Build Gates
+
+Local commits are guarded by two versioned Git hooks, installed once per clone with
+`./scripts/install-git-hooks.sh` (sets `core.hooksPath = .githooks`):
+
+| Hook | Script | Guarantee |
+| :--- | :--- | :--- |
+| `pre-commit` | `scripts/proto-gate.sh --hook` | `pkg/protocol/v1/` is always generated from `proto/peerpolis/v1/`; stale bindings are regenerated and staged before the commit is created. |
+| `post-commit` | `scripts/post-commit-build.sh` | `bin/peerpolisd`, `bin/peerpolis-cli`, `bin/peerpolis-relay`, and `bin/peerpolis-tui` are rebuilt with `CGO_ENABLED=0` from the commit that just landed, so the newest version is immediately testable. |
+
+`scripts/proto-gate.sh --check` (exposed as `make proto-check`) performs the same
+bindings/source comparison hermetically, without writing to the tree, and is the mode
+used by CI and agents. The gate fails closed when the `protoc` toolchain is missing
+and never permits hand-edited generated files to survive a commit. Post-commit builds
+write `bin/post-commit-build.log`; `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` is an
+emergency-only escape hatch.
+
 ---
 
 ## 7. Reference Application PoC: Social P2P Audio Streaming ("PeerPolis Music")
@@ -828,6 +851,7 @@ Development is structured into seven incremental milestones. Each milestone prod
 * **Packages:** `proto/`, `pkg/protocol/v1`, `internal/config`, `internal/crypto`, `internal/storage` (SQLite schema + migrations).
 * **Deliverables:**
   * `Makefile` generating Go code from `core.proto` and `api.proto`.
+  * Versioned commit gates (`.githooks/`, `scripts/proto-gate.sh`, `scripts/post-commit-build.sh`) so generated bindings cannot drift and local `bin/` binaries always match the newest commit.
   * Key generation (`UserKey`, `NodeKey`, `DeviceCertificate` signing/verification).
   * `XChaCha20-Poly1305` group envelope encryption, `SwarmAuthToken` derivation, and deterministic Rendezvous Hashing (HRW).
   * Unit tests covering key derivation, envelope encryption, HRW peer selection, and SQLite FTS5 triggers.

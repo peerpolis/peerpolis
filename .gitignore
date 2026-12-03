@@ -8,6 +8,9 @@
 *.out
 *.test
 
+# Repo-local Go build cache (fallback when the default GOCACHE is unwritable)
+/.gocache/
+
 # Coverage & profiling artifacts
 *.prof
 coverage.txt

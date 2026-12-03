@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# PeerPolis core post-commit build.
+# Rebuilds bin/* from the commit that was just created so it is immediately testable.
+set -euo pipefail
+
+repo="$(git rev-parse --show-toplevel)"
+exec "${repo}/scripts/post-commit-build.sh"
