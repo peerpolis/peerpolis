@@ -1,8 +1,16 @@
 package version
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
 
-func TestShortAndStringDefaultsAndOverrides(t *testing.T) {
+var semverRE = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z.-]+)?$`)
+
+func TestVersionShortAndStringDefaultsAndOverrides(t *testing.T) {
 	origVersion, origCommit, origBuildDate := Version, Commit, BuildDate
 	t.Cleanup(func() {
 		Version, Commit, BuildDate = origVersion, origCommit, origBuildDate
@@ -17,20 +25,20 @@ func TestShortAndStringDefaultsAndOverrides(t *testing.T) {
 		wantFull  string
 	}{
 		{
-			name:      "defaults",
-			version:   "0.10.0-dev",
+			name:      "development default",
+			version:   releaseVersion + "+dev",
 			commit:    "unknown",
 			buildDate: "unknown",
-			wantShort: "0.10.0-dev",
-			wantFull:  "0.10.0-dev (commit unknown, built unknown)",
+			wantShort: releaseVersion + "+dev",
+			wantFull:  releaseVersion + "+dev (commit unknown, built unknown)",
 		},
 		{
 			name:      "release build",
-			version:   "0.10.0",
+			version:   releaseVersion,
 			commit:    "8c4a866",
 			buildDate: "2026-12-01T22:20:55Z",
-			wantShort: "0.10.0",
-			wantFull:  "0.10.0 (commit 8c4a866, built 2026-12-01T22:20:55Z)",
+			wantShort: releaseVersion,
+			wantFull:  releaseVersion + " (commit 8c4a866, built 2026-12-01T22:20:55Z)",
 		},
 		{
 			name:      "empty metadata preserved",
@@ -52,5 +60,37 @@ func TestShortAndStringDefaultsAndOverrides(t *testing.T) {
 				t.Fatalf("String()=%q, want %q", got, tc.wantFull)
 			}
 		})
+	}
+}
+
+func TestM15VersionDefaultIsDev(t *testing.T) {
+	if Version != releaseVersion+"+dev" {
+		t.Fatalf("Version=%q, want %q", Version, releaseVersion+"+dev")
+	}
+	if !semverRE.MatchString(Short()) {
+		t.Fatalf("Short()=%q is not valid SemVer", Short())
+	}
+	if !strings.HasSuffix(Short(), "+dev") {
+		t.Fatalf("Short()=%q does not carry +dev build metadata", Short())
+	}
+	if strings.Contains(Short(), "-dev") {
+		t.Fatalf("Short()=%q uses the rejected -dev prerelease suffix", Short())
+	}
+}
+
+func TestM15VersionFileMatchesGenerated(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "VERSION"))
+	if err != nil {
+		t.Fatalf("read VERSION: %v", err)
+	}
+	version := strings.TrimSuffix(string(data), "\n")
+	if !semverRE.MatchString(version) {
+		t.Fatalf("VERSION=%q is not valid SemVer", version)
+	}
+	if strings.Contains(version, "+") || strings.Contains(version, "-") {
+		t.Fatalf("VERSION=%q must be a bare release version", version)
+	}
+	if version != releaseVersion {
+		t.Fatalf("VERSION=%q but generated releaseVersion=%q; run 'make version'", version, releaseVersion)
 	}
 }

@@ -23,11 +23,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Version drift guard
+        run: make version-check
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Version generator is current
+        run: make version && git diff --exit-code -- internal/version/version_gen.go
 
       - name: gofmt
         run: test -z "$(gofmt -s -l .)"
@@ -37,6 +43,11 @@ jobs:
 
       - name: Build (CGO_ENABLED=0)
         run: CGO_ENABLED=0 go build ./...
+
+      - name: Version surfaces
+        run: |
+          make bin
+          ./scripts/verify-version-surfaces.sh --bin-dir bin --no-build
 
       - name: Unit and integration tests (CGO_ENABLED=0)
         run: CGO_ENABLED=0 go test -count=1 ./...
@@ -95,10 +106,13 @@ jobs:
           cache: true
 
       - name: bash -n
-        run: bash -n scripts/release.sh testbed/run-chaos.sh testbed/scripts/impair.sh packaging/arch/PKGBUILD
+        run: bash -n scripts/release.sh scripts/version-check.sh scripts/version-check-test.sh scripts/verify-version-surfaces.sh testbed/run-chaos.sh testbed/scripts/impair.sh packaging/arch/PKGBUILD
 
       - name: shellcheck
-        run: shellcheck scripts/release.sh testbed/run-chaos.sh testbed/scripts/impair.sh
+        run: shellcheck scripts/release.sh scripts/version-check.sh scripts/version-check-test.sh scripts/verify-version-surfaces.sh testbed/run-chaos.sh testbed/scripts/impair.sh
+
+      - name: Version-check drift fixtures
+        run: bash scripts/version-check-test.sh
 
       - name: Validate YAML
         run: |

@@ -12,13 +12,12 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 
-ARG VERSION=0.10.0-dev
 ARG COMMIT=unknown
 ARG BUILD_DATE=unknown
 
 RUN set -eux; \
     mkdir -p /out; \
-    LDFLAGS="-s -w -buildid= -X github.com/peerpolis/peerpolis/internal/version.Version=${VERSION} -X github.com/peerpolis/peerpolis/internal/version.Commit=${COMMIT} -X github.com/peerpolis/peerpolis/internal/version.BuildDate=${BUILD_DATE}"; \
+    LDFLAGS="-s -w -buildid= -X github.com/peerpolis/peerpolis/internal/version.Commit=${COMMIT} -X github.com/peerpolis/peerpolis/internal/version.BuildDate=${BUILD_DATE}"; \
     for cmd in peerpolisd peerpolis-cli peerpolis-relay peerpolis-tui; do \
         CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o "/out/${cmd}" "./cmd/${cmd}"; \
     done; \

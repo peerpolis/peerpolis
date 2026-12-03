@@ -5,7 +5,7 @@ PROTO_FILES := $(PROTO_DIR)/peerpolis/v1/core.proto $(PROTO_DIR)/peerpolis/v1/ap
 COMMANDS := peerpolisd peerpolis-cli peerpolis-relay peerpolis-tui
 PLATFORMS := linux/amd64 linux/arm64 windows/amd64 darwin/arm64
 
-.PHONY: proto proto-check build bin test test-race fmt vet check clean cross-check chaos-test chaos-docker release-build hooks-install
+.PHONY: proto proto-check version version-check version-check-test version-surfaces build bin test test-race fmt vet check clean cross-check chaos-test chaos-docker release-build hooks-install
 
 proto:
 	@mkdir -p pkg/protocol/v1
@@ -16,6 +16,18 @@ proto:
 
 proto-check:
 	./scripts/proto-gate.sh --check
+
+version:
+	CGO_ENABLED=0 go run ./internal/version/versiongen
+
+version-check:
+	./scripts/version-check.sh
+
+version-check-test:
+	./scripts/version-check-test.sh
+
+version-surfaces:
+	./scripts/verify-version-surfaces.sh
 
 build:
 	CGO_ENABLED=0 go build ./...
@@ -38,7 +50,7 @@ fmt:
 vet:
 	go vet ./...
 
-check: proto build test test-race vet
+check: proto version-check build test test-race vet
 
 cross-check:
 	@set -eu; \

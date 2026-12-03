@@ -1,0 +1,7 @@
+# Keep the version source and release tooling byte-stable across platforms.
+VERSION text eol=lf
+CHANGELOG.md text eol=lf
+PKGBUILD text eol=lf
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

@@ -5,11 +5,6 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
-    inputs:
-      dry_run:
-        description: "Build and sign artifacts without publishing a GitHub Release"
-        type: boolean
-        default: true
 
 permissions:
   contents: write
@@ -29,11 +24,21 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Version drift guard
+        run: make version-check
+
+      - name: Tag matches VERSION
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: ./scripts/version-check.sh --tag "${GITHUB_REF_NAME}"
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Version generator is current
+        run: make version && git diff --exit-code -- internal/version/version_gen.go
 
       - name: gofmt
         run: test -z "$(gofmt -s -l .)"
@@ -84,10 +89,45 @@ jobs:
           SIGN_COSIGN: "1"
           SIGN_GPG: ${{ secrets.GPG_PRIVATE_KEY != '' && '1' || '0' }}
           OUT_DIR: ${{ github.workspace }}/dist
-        run: ./scripts/release.sh
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            ./scripts/release.sh --require-tag
+          else
+            ./scripts/release.sh
+          fi
 
       - name: Verify SHA256SUMS
         run: cd dist && sha256sum -c SHA256SUMS
+
+      - name: Verify release archives and binaries
+        run: |
+          set -euo pipefail
+          VERSION="$(./scripts/release.sh --print-version)"
+          archives=(dist/peerpolis_"${VERSION}"_*.tar.gz dist/peerpolis_"${VERSION}"_*.zip)
+          count=0
+          for archive in "${archives[@]}"; do
+            if [[ -e "$archive" ]]; then
+              count=$((count + 1))
+            fi
+          done
+          if [[ "$count" -ne 4 ]]; then
+            echo "release: expected 4 archives for ${VERSION}, found ${count}" >&2
+            exit 1
+          fi
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          tar -xzf "dist/peerpolis_${VERSION}_linux_amd64.tar.gz" -C "$tmp"
+          for cmd in peerpolisd peerpolis-cli peerpolis-relay peerpolis-tui; do
+            got="$("$tmp/$cmd" --version)"
+            case "$got" in
+              "$cmd $VERSION (commit "*) ;;
+              *)
+                echo "release: ${cmd} reports '${got}', expected '${cmd} ${VERSION} (commit ...)'" >&2
+                exit 1
+                ;;
+            esac
+          done
 
       - name: Upload dry-run artifacts
         if: github.event_name == 'workflow_dispatch'
@@ -96,8 +136,12 @@ jobs:
           name: peerpolis-release-dry-run
           path: dist/*
 
-      - name: Publish GitHub Release
+      - name: Verify tag matches VERSION before publish
         if: startsWith(github.ref, 'refs/tags/v')
+        run: ./scripts/version-check.sh --tag "${GITHUB_REF_NAME}"
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "${GITHUB_REF_NAME}" dist/* --generate-notes --verify-tag

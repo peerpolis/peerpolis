@@ -1,7 +1,8 @@
 # Maintainer: PeerPolis maintainers <maintainers@peerpolis.org>
 # Arch Linux / AUR package template for the PeerPolis core repository.
 pkgname=peerpolis
-pkgver=0.10.0
+# pkgver is validated against the repository-root VERSION by `make version-check`.
+pkgver=0.15.0
 pkgrel=1
 pkgdesc="PeerPolis pure-Go P2P collective storage, streaming daemon, CLI, relay, and TUI"
 arch=('x86_64' 'aarch64')
@@ -15,6 +16,12 @@ sha256sums=('SKIP')
 
 prepare() {
 	cd "${srcdir}/${pkgname}-${pkgver}"
+	local src_version
+	src_version="$(< VERSION)"
+	if [[ "${src_version}" != "${pkgver}" ]]; then
+		echo "PKGBUILD: source VERSION '${src_version}' does not match pkgver '${pkgver}'" >&2
+		return 1
+	fi
 }
 
 build() {
@@ -28,6 +35,21 @@ build() {
 	for cmd in peerpolisd peerpolis-cli peerpolis-relay peerpolis-tui; do
 		go build -trimpath -buildvcs=false -ldflags "${ldflags}" \
 			-o "${srcdir}/${cmd}" "./cmd/${cmd}"
+	done
+}
+
+check() {
+	cd "${srcdir}"
+	local cmd got
+	for cmd in peerpolisd peerpolis-cli peerpolis-relay peerpolis-tui; do
+		got="$("${srcdir}/${cmd}" --version 2>&1)" || {
+			echo "PKGBUILD: ${cmd} --version failed" >&2
+			return 1
+		}
+		if [[ "${got}" != "${cmd} ${pkgver} "* ]]; then
+			echo "PKGBUILD: ${cmd} reports '${got}', expected '${cmd} ${pkgver} '" >&2
+			return 1
+		fi
 	done
 }
 

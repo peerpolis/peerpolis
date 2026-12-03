@@ -82,6 +82,12 @@ make proto
 # Verify generated bindings match proto/ without writing to the tree (CI/agents)
 make proto-check
 
+# Verify the single version source and all version-bearing files agree
+make version-check
+
+# Regenerate internal/version/version_gen.go after editing VERSION
+make version
+
 # Verify Zero-CGo compilation of all binaries and packages (MANDATORY)
 CGO_ENABLED=0 go build ./...
 
@@ -114,6 +120,13 @@ The repository ships versioned Git hooks in `.githooks/`. Install them once per 
 * **`make proto-check`** runs the same bindings/source comparison hermetically (temporary `protoc` output diffed against the tree) without writing. Use it in CI and during agent self-verification.
 * **Never bypass the gates** with `git commit --no-verify` unless a human explicitly asks; fix the root cause instead. `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` is reserved for emergencies (e.g., a host without the toolchain) and must be reported.
 * If `GOCACHE` is not writable (sandbox/CI), the build script falls back to the repo-local `.gocache/` directory; `bin/` and `.gocache/` are gitignored.
+
+### 4.2. Versioning & Release Hygiene (M15)
+
+* **Single source:** `VERSION` at the repository root is the only program-version source. `internal/version/version_gen.go` is generated from it; never hand-edit that file.
+* **Bump procedure:** edit `VERSION`, run `make version`, update `packaging/arch/PKGBUILD` `pkgver` and `CHANGELOG.md`, then run `make version-check`. All of those changes belong in the milestone/fix commit.
+* **Development vs release:** plain `go build`/`make bin` report `<version>+dev`; only `scripts/release.sh` (and the Arch package) inject the bare release version. Release artifacts require a human-created tag matching `VERSION`.
+* **Tags are human-only:** agents never create, move, delete, or push tags, and never publish releases. `scripts/release.sh --require-tag` is the release-workflow guard, not an agent action.
 
 ---
 
@@ -153,6 +166,7 @@ Follow this disciplined loop for every task or milestone:
    * A milestone is **not done** until its specific **Verification** scenario in `SPEC.md` passes via an automated Go test (not just manual reasoning).
 5. **Git Staging & Local Milestone Commit:**
    * Once all tests and linters in Section 4 pass, run `git status` and `git diff --stat` to verify that no untracked temporary artifacts (`.db`, `.db-wal`, keys, or compiled binaries) are present.
+   * If the change touches the program version, include `VERSION`, `internal/version/version_gen.go`, `packaging/arch/PKGBUILD`, and `CHANGELOG.md` in the same commit and run `make version-check` before staging.
    * Stage all milestone files (`git add -A`) and create a clean local commit using Conventional Commits scoped to the milestone (e.g., `feat(m2): ...`), summarizing the implemented components and verified tests.
    * Commit normally; the installed hooks run automatically (pre-commit proto gate, post-commit build). Inspect their output and never pass `--no-verify` to skip them.
    * Never run `git push` automatically; leave remote pushes to the human maintainer after manual diff inspection.
