@@ -989,6 +989,10 @@ func (s *GRPCServer) GetNodeStatus(ctx context.Context, _ *pbv1.GetNodeStatusReq
 		GroupCount:          uint32(len(groups)),
 		ActivePrivateSwarms: privSwarmCount,
 		ActivePublicSwarms:  pubSwarmCount,
+		// G6 (M14 Option B): this daemon applies request-supplied trackers only to
+		// newly created external public swarms, never to existing public/hybrid
+		// swarms such as group shares.
+		TrackerGroupMergeGuard: true,
 	}, nil
 }
 

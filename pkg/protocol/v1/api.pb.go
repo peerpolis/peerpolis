@@ -4344,8 +4344,13 @@ type GetNodeStatusResponse struct {
 	GroupCount          uint32                 `protobuf:"varint,11,opt,name=group_count,json=groupCount,proto3" json:"group_count,omitempty"`
 	ActivePrivateSwarms uint32                 `protobuf:"varint,12,opt,name=active_private_swarms,json=activePrivateSwarms,proto3" json:"active_private_swarms,omitempty"`
 	ActivePublicSwarms  uint32                 `protobuf:"varint,13,opt,name=active_public_swarms,json=activePublicSwarms,proto3" json:"active_public_swarms,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Milestone 14 G6: when true, request-supplied trackers are applied only to a
+	// newly created external public swarm and are never merged into an existing
+	// public/hybrid swarm (e.g. a group share). Clients must keep managed tracker
+	// injection disabled against a daemon that does not report this guard.
+	TrackerGroupMergeGuard bool `protobuf:"varint,14,opt,name=tracker_group_merge_guard,json=trackerGroupMergeGuard,proto3" json:"tracker_group_merge_guard,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *GetNodeStatusResponse) Reset() {
@@ -4467,6 +4472,13 @@ func (x *GetNodeStatusResponse) GetActivePublicSwarms() uint32 {
 		return x.ActivePublicSwarms
 	}
 	return 0
+}
+
+func (x *GetNodeStatusResponse) GetTrackerGroupMergeGuard() bool {
+	if x != nil {
+		return x.TrackerGroupMergeGuard
+	}
+	return false
 }
 
 type GetGroupRequest struct {
@@ -10803,7 +10815,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\x11challenges_failed\x18\x04 \x01(\rR\x10challengesFailed\x12'\n" +
 	"\x0fcredits_revoked\x18\x05 \x01(\rR\x0ecreditsRevoked\x12%\n" +
 	"\x0eleases_flagged\x18\x06 \x01(\rR\rleasesFlagged\"\x16\n" +
-	"\x14GetNodeStatusRequest\"\xfa\x03\n" +
+	"\x14GetNodeStatusRequest\"\xb5\x04\n" +
 	"\x15GetNodeStatusResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12%\n" +
 	"\x0euptime_seconds\x18\x02 \x01(\x03R\ruptimeSeconds\x12\x17\n" +
@@ -10821,7 +10833,8 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\vgroup_count\x18\v \x01(\rR\n" +
 	"groupCount\x122\n" +
 	"\x15active_private_swarms\x18\f \x01(\rR\x13activePrivateSwarms\x120\n" +
-	"\x14active_public_swarms\x18\r \x01(\rR\x12activePublicSwarms\",\n" +
+	"\x14active_public_swarms\x18\r \x01(\rR\x12activePublicSwarms\x129\n" +
+	"\x19tracker_group_merge_guard\x18\x0e \x01(\bR\x16trackerGroupMergeGuard\",\n" +
 	"\x0fGetGroupRequest\x12\x19\n" +
 	"\bgroup_id\x18\x01 \x01(\tR\agroupId\"}\n" +
 	"\x10GetGroupResponse\x120\n" +

@@ -61,7 +61,9 @@ type ExternalTorrentInfo struct {
 	Files       []ExternalTorrentFile
 	// Trackers are the deduplicated trackers attributable to this request plus
 	// locally cached metainfo for the same info hash, in announce priority order.
-	// Operator-configured fallback trackers are never included.
+	// Request-supplied trackers are included for client attribution even when
+	// they were not merged into an existing live torrent. Operator-configured
+	// fallback trackers are never included.
 	Trackers []string
 }
 
@@ -113,6 +115,13 @@ type cachedExternalInfo struct {
 
 type parsedExternalTorrent struct {
 	spec *torrent.TorrentSpec
+	// requestTrackers holds trackers supplied by the RPC request (`trackers`
+	// field) after trimming and deduplication. They are deliberately kept out of
+	// spec.Trackers: AddTorrentSpec merges spec trackers even when the torrent
+	// already exists, so request trackers are applied only to a brand-new
+	// external public swarm (see addExternalPublicTorrent). They are still
+	// echoed in inspect responses so clients can attribute returned trackers.
+	requestTrackers []string
 	// fallbackTrackerTiers is populated only when the request and locally cached
 	// metainfo supplied no trackers. It is applied to a brand-new publicClient
 	// torrent, never merged into an existing (possibly group-owned) torrent, and
@@ -160,7 +169,7 @@ func (e *SwarmEngine) InspectExternalTorrent(ctx context.Context, req ExternalTo
 		if err := waitExternalGotInfo(ctx, waitCtx, existingSwarm.torrent); err != nil {
 			return nil, err
 		}
-		infoRes := e.extractExternalTorrentInfo(existingSwarm.torrent, filterResponseTrackers(parsed.spec.Trackers))
+		infoRes := e.extractExternalTorrentInfo(existingSwarm.torrent, filterResponseTrackers(responseTrackerTiers(parsed)))
 		return infoRes, nil
 	}
 
@@ -248,7 +257,7 @@ func (e *SwarmEngine) InspectExternalTorrent(ctx context.Context, req ExternalTo
 		return nil, err
 	}
 
-	res := e.extractExternalTorrentInfo(t, filterResponseTrackers(parsed.spec.Trackers))
+	res := e.extractExternalTorrentInfo(t, filterResponseTrackers(responseTrackerTiers(parsed)))
 	e.logger.Debug("inspected external public torrent",
 		"info_hash", res.InfoHash,
 		"name", res.TorrentName,
@@ -816,10 +825,11 @@ func (e *SwarmEngine) getCachedExternalInfoLocked(parsed *parsedExternalTorrent)
 
 // parseExternalTorrentSpec applies engine-level tracker context to a parsed
 // external request. Locally cached metainfo trackers are appended after the
-// request's own trackers (request order wins). Configured fallback trackers are
-// eligible only when neither the request nor cached metainfo supplied any, and
-// only when the requested short hash is not already owned by privateClient
-// (i.e. an ISOLATED swarm).
+// source/magnet trackers already present in parsed.spec (source order wins).
+// Request-supplied trackers stay in parsed.requestTrackers and are never merged
+// here. Configured fallback trackers are eligible only when neither the request
+// nor cached metainfo supplied any, and only when the requested short hash is
+// not already owned by privateClient (i.e. an ISOLATED swarm).
 func (e *SwarmEngine) parseExternalTorrentSpec(req ExternalTorrentRequest) (*parsedExternalTorrent, error) {
 	parsed, err := parseExternalTorrentSpec(req, e.extraTrackers)
 	if err != nil {
@@ -859,17 +869,30 @@ func (e *SwarmEngine) loadCachedMetainfoTrackerTiers(parsed *parsedExternalTorre
 	return cleanTrackerTiers(mi.UpvertedAnnounceList()), true
 }
 
-// addExternalPublicTorrent is the only place that applies configured fallback
-// trackers to a live torrent. AddTorrentSpec merges trackers even when the
-// torrent already exists, so applying fallback before the add would mutate
-// group-owned public torrents. Applying it only when isNew is true preserves
-// the group/ISOLATED isolation guarantee.
+// addExternalPublicTorrent is the only place that applies request-supplied and
+// configured fallback trackers to a live torrent. AddTorrentSpec merges trackers
+// even when the torrent already exists, so applying either before the add would
+// mutate group-owned public torrents. Applying them only when isNew is true
+// preserves the group/ISOLATED isolation guarantee.
 func (e *SwarmEngine) addExternalPublicTorrent(spec *torrent.TorrentSpec, parsed *parsedExternalTorrent) (*torrent.Torrent, bool, error) {
 	t, isNew, err := e.publicClient.AddTorrentSpec(spec)
 	if err != nil {
 		return nil, isNew, err
 	}
-	if isNew && parsed != nil && len(parsed.fallbackTrackerTiers) > 0 {
+	if !isNew || parsed == nil {
+		return t, isNew, nil
+	}
+	if tiers := requestTrackerTiers(parsed); len(tiers) > 0 {
+		t.AddTrackers(tiers)
+		if e.logger != nil {
+			e.logger.Debug("applied external request trackers",
+				"info_hash", parsed.requestedHash,
+				"count", len(tiers),
+				"plane", "public",
+			)
+		}
+	}
+	if len(parsed.fallbackTrackerTiers) > 0 {
 		t.AddTrackers(parsed.fallbackTrackerTiers)
 		if e.logger != nil {
 			e.logger.Debug("applied external tracker fallback",
@@ -939,10 +962,13 @@ func parseExternalTorrentSpec(req ExternalTorrentRequest, fallbackTrackers ...[]
 		return nil, fmt.Errorf("%w: no valid infohash provided", ErrInvalidExternalTorrent)
 	}
 
-	spec.Trackers = mergeTrackerLists(spec.Trackers, req.Trackers)
-
+	// Request-supplied trackers stay out of spec.Trackers so that
+	// AddTorrentSpec/MergeSpec can never merge them into an existing (possibly
+	// group-owned) public swarm. They are applied only when a brand-new external
+	// swarm is created and are still echoed in inspect responses.
 	res := &parsedExternalTorrent{
-		spec: spec,
+		spec:            spec,
+		requestTrackers: cleanRequestTrackers(req.Trackers),
 	}
 	if !spec.InfoHash.IsZero() {
 		res.hasV1 = true
@@ -959,7 +985,7 @@ func parseExternalTorrentSpec(req ExternalTorrentRequest, fallbackTrackers ...[]
 	} else {
 		res.requestedHash = res.v1Hash.HexString()
 	}
-	if len(spec.Trackers) == 0 && len(fallbackTrackers) > 0 && len(fallbackTrackers[0]) > 0 {
+	if len(spec.Trackers) == 0 && len(res.requestTrackers) == 0 && len(fallbackTrackers) > 0 && len(fallbackTrackers[0]) > 0 {
 		res.fallbackTrackerTiers = mergeTrackerLists(nil, fallbackTrackers[0])
 	}
 	return res, nil
@@ -1089,6 +1115,38 @@ func mergeTrackerLists(existing [][]string, extra []string) [][]string {
 		out = append(out, []string{tr})
 	}
 	return out
+}
+
+// cleanRequestTrackers trims and deduplicates request-supplied tracker URLs,
+// preserving request order. The result is kept out of torrent specs; it is
+// applied only to newly created external swarms and echoed in inspect
+// responses.
+func cleanRequestTrackers(in []string) []string {
+	cleaned := cleanTrackerTiers([][]string{in})
+	if len(cleaned) == 0 {
+		return nil
+	}
+	return append([]string(nil), cleaned[0]...)
+}
+
+// responseTrackerTiers returns the trackers attributable to an inspect response
+// for one request: source/magnet and locally cached metainfo trackers followed
+// by request-supplied trackers. It never includes operator fallback trackers.
+func responseTrackerTiers(parsed *parsedExternalTorrent) [][]string {
+	if parsed == nil {
+		return nil
+	}
+	return mergeTrackerLists(parsed.spec.Trackers, parsed.requestTrackers)
+}
+
+// requestTrackerTiers flattens request-supplied trackers into announce tiers for
+// application to a brand-new external public swarm. It returns nil when the
+// request supplied no trackers.
+func requestTrackerTiers(parsed *parsedExternalTorrent) [][]string {
+	if parsed == nil || len(parsed.requestTrackers) == 0 {
+		return nil
+	}
+	return mergeTrackerLists(nil, parsed.requestTrackers)
 }
 
 func cloneExternalSpec(src *torrent.TorrentSpec) *torrent.TorrentSpec {

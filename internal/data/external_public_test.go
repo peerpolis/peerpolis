@@ -40,14 +40,17 @@ func TestParseExternalTorrentSpec(t *testing.T) {
 	otherV1Hex := hex.EncodeToString(otherV1[:])
 
 	tests := []struct {
-		name         string
-		req          ExternalTorrentRequest
-		wantErr      bool
-		wantHasV1    bool
-		wantHasV2    bool
-		wantReqHash  string
-		wantTrackers int
-		wantPeers    int
+		name        string
+		req         ExternalTorrentRequest
+		wantErr     bool
+		wantHasV1   bool
+		wantHasV2   bool
+		wantReqHash string
+		// wantSpecTrackers counts source/magnet trackers parsed into spec.Trackers.
+		wantSpecTrackers int
+		// wantReqTrackers counts request-supplied trackers kept separately.
+		wantReqTrackers int
+		wantPeers       int
 	}{
 		{
 			name: "v1 40-char hex with deduplicated trackers",
@@ -55,9 +58,9 @@ func TestParseExternalTorrentSpec(t *testing.T) {
 				InfoHash: strings.ToUpper(v1Hex),
 				Trackers: []string{"http://t1.local/announce", " ", "http://t1.local/announce", "http://t2.local/announce"},
 			},
-			wantHasV1:    true,
-			wantReqHash:  v1Hex,
-			wantTrackers: 2,
+			wantHasV1:       true,
+			wantReqHash:     v1Hex,
+			wantReqTrackers: 2,
 		},
 		{
 			name: "v1 32-char base32",
@@ -81,10 +84,11 @@ func TestParseExternalTorrentSpec(t *testing.T) {
 				MagnetURI: fmt.Sprintf("magnet:?xt=urn:btih:%s&dn=Test&tr=http://t1.local/announce&x.pe=127.0.0.1:41234", v1Hex),
 				Trackers:  []string{"http://t1.local/announce", "http://t2.local/announce"},
 			},
-			wantHasV1:    true,
-			wantReqHash:  v1Hex,
-			wantTrackers: 2,
-			wantPeers:    1,
+			wantHasV1:        true,
+			wantReqHash:      v1Hex,
+			wantSpecTrackers: 1,
+			wantReqTrackers:  2,
+			wantPeers:        1,
 		},
 		{
 			name: "hybrid magnet with matching v1 info_hash",
@@ -175,12 +179,15 @@ func TestParseExternalTorrentSpec(t *testing.T) {
 			if got.requestedHash != tc.wantReqHash {
 				t.Fatalf("requestedHash=%q, want %q", got.requestedHash, tc.wantReqHash)
 			}
-			var trCount int
+			var specTrackerCount int
 			for _, tier := range got.spec.Trackers {
-				trCount += len(tier)
+				specTrackerCount += len(tier)
 			}
-			if trCount != tc.wantTrackers {
-				t.Fatalf("trackers=%d, want %d", trCount, tc.wantTrackers)
+			if specTrackerCount != tc.wantSpecTrackers {
+				t.Fatalf("spec trackers=%d, want %d", specTrackerCount, tc.wantSpecTrackers)
+			}
+			if len(got.requestTrackers) != tc.wantReqTrackers {
+				t.Fatalf("request trackers=%d, want %d", len(got.requestTrackers), tc.wantReqTrackers)
 			}
 			if len(got.spec.PeerAddrs) != tc.wantPeers {
 				t.Fatalf("peerAddrs=%d, want %d", len(got.spec.PeerAddrs), tc.wantPeers)

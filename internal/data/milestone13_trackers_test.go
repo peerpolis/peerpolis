@@ -333,7 +333,8 @@ func TestM13InspectResponseUsesRequestAndCachedMetainfoOnly(t *testing.T) {
 		t.Fatalf("inspect response exposed configured fallback: %v", inspect.Trackers)
 	}
 
-	// A tracker supplied by a different request must not leak to a later caller.
+	// Request-supplied trackers are applied to a brand-new external swarm but
+	// must never leak to a later inspect response that did not ask for them.
 	hash2, magnet2, _, _ := seed("m13-track2.flac", 32*1024)
 	if _, err := engine.OpenExternalPublicStream(ctx, ExternalTorrentRequest{
 		MagnetURI: magnet2,
@@ -341,13 +342,28 @@ func TestM13InspectResponseUsesRequestAndCachedMetainfoOnly(t *testing.T) {
 	}, 0); err != nil {
 		t.Fatalf("OpenExternalPublicStream request tracker: %v", err)
 	}
+	foundRequest := false
+	for _, tor := range engine.publicClient.Torrents() {
+		if tor.InfoHash().HexString() == hash2 {
+			mi := tor.Metainfo()
+			live := flattenTrackerTiers(mi.UpvertedAnnounceList())
+			for _, tr := range live {
+				if tr == "http://127.0.0.1:1/request" {
+					foundRequest = true
+				}
+			}
+		}
+	}
+	if !foundRequest {
+		t.Fatal("request tracker was not applied to the brand-new external swarm")
+	}
 	inspect2, err := engine.InspectExternalTorrent(ctx, ExternalTorrentRequest{MagnetURI: magnet2, Timeout: 10 * time.Second})
 	if err != nil {
 		t.Fatalf("InspectExternalTorrent second: %v", err)
 	}
 	for _, tr := range inspect2.Trackers {
 		if tr == "http://127.0.0.1:1/request" {
-			t.Fatalf("cross-request tracker leaked to later inspect: %v", inspect2.Trackers)
+			t.Fatalf("prior request tracker leaked into a later inspect response: %v", inspect2.Trackers)
 		}
 	}
 	_ = hash2
@@ -383,7 +399,7 @@ func TestM13InspectReturnsCachedMetainfoTrackers(t *testing.T) {
 	}
 }
 
-func TestM13DebridSpecRequestTrackersPrecedeCachedManifest(t *testing.T) {
+func TestM13DebridSpecExcludesRequestTrackers(t *testing.T) {
 	t.Parallel()
 	engine := newM13Engine(t, nil, true)
 	mi := buildM13Metainfo(t, [][]string{{"https://manifest.invalid/announce"}})
@@ -397,22 +413,23 @@ func TestM13DebridSpecRequestTrackersPrecedeCachedManifest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
+	if len(parsed.requestTrackers) != 1 || parsed.requestTrackers[0] != "https://request.invalid/announce" {
+		t.Fatalf("request trackers = %v, want the request-supplied tracker kept separate", parsed.requestTrackers)
+	}
 	spec, err := engine.buildDebridTorrentSpec(parsed, "fixture")
 	if err != nil {
 		t.Fatalf("buildDebridTorrentSpec: %v", err)
 	}
 	got := flattenTrackerTiers(spec.Trackers)
-	if len(got) < 2 || got[0] != "https://request.invalid/announce" {
-		t.Fatalf("trackers = %v, want request first then manifest", got)
-	}
-	foundManifest := false
+	// Request-supplied trackers are applied only by addExternalPublicTorrent to a
+	// brand-new external swarm, never by the Debrid spec builder.
 	for _, tr := range got {
-		if tr == "https://manifest.invalid/announce" {
-			foundManifest = true
+		if tr == "https://request.invalid/announce" {
+			t.Fatalf("request tracker leaked into Debrid torrent spec: %v", got)
 		}
 	}
-	if !foundManifest {
-		t.Fatalf("manifest tracker missing from %v", got)
+	if len(got) != 1 || got[0] != "https://manifest.invalid/announce" {
+		t.Fatalf("Debrid spec trackers = %v, want only the cached manifest tracker", got)
 	}
 }
 

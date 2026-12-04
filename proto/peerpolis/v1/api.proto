@@ -491,6 +491,11 @@ message GetNodeStatusResponse {
   uint32 group_count = 11;
   uint32 active_private_swarms = 12;
   uint32 active_public_swarms = 13;
+  // Milestone 14 G6: when true, request-supplied trackers are applied only to a
+  // newly created external public swarm and are never merged into an existing
+  // public/hybrid swarm (e.g. a group share). Clients must keep managed tracker
+  // injection disabled against a daemon that does not report this guard.
+  bool tracker_group_merge_guard = 14;
 }
 
 message GetGroupRequest {

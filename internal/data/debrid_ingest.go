@@ -1351,10 +1351,13 @@ func (e *SwarmEngine) buildDebridTorrentSpec(parsed *parsedExternalTorrent, disp
 			if spec.DisplayName == "" {
 				spec.DisplayName = displayName
 			}
-			// Request-supplied trackers (and any locally cached metainfo trackers
-			// already merged into parsed.spec) take priority over the cache's own
-			// tier order. cleanTrackerTiers preserves tier structure and drops
-			// duplicates by first occurrence.
+			// Source/magnet and locally cached metainfo trackers (already merged
+			// into parsed.spec) take priority over the cache's own tier order.
+			// Request-supplied trackers are deliberately excluded here: they are
+			// applied by addExternalPublicTorrent only after a brand-new external
+			// swarm is created, so a Debrid conflict against an existing
+			// group/public torrent can never merge them. cleanTrackerTiers
+			// preserves tier structure and drops duplicates by first occurrence.
 			combined := make([][]string, 0, len(parsed.spec.Trackers)+len(spec.Trackers))
 			combined = append(combined, parsed.spec.Trackers...)
 			combined = append(combined, spec.Trackers...)
