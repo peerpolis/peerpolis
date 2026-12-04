@@ -809,20 +809,15 @@ type SearchIndex interface {
 
 ### 6.3. Automated Contract & Build Gates
 
-Local commits are guarded by two versioned Git hooks, installed once per clone with
-`./scripts/install-git-hooks.sh` (sets `core.hooksPath = .githooks`):
+Local commits, parallel milestone worktrees, and fast-forward landings onto `main` are guarded by three versioned Git hooks plus `scripts/milestone.sh`, installed once per clone with `./scripts/install-git-hooks.sh` (sets `core.hooksPath = .githooks`, inherited automatically by every linked worktree):
 
 | Hook | Script | Guarantee |
 | :--- | :--- | :--- |
-| `pre-commit` | `scripts/proto-gate.sh --hook` | `pkg/protocol/v1/` is always generated from `proto/peerpolis/v1/`; stale bindings are regenerated and staged before the commit is created. |
-| `post-commit` | `scripts/post-commit-build.sh` | `bin/peerpolisd`, `bin/peerpolis-cli`, `bin/peerpolis-relay`, and `bin/peerpolis-tui` are rebuilt with `CGO_ENABLED=0` from the commit that just landed, so the newest version is immediately testable. |
+| `pre-commit` | `scripts/branch-guard.sh` + `scripts/proto-gate.sh --hook` | Blocks accidental direct non-doc commits onto `main` (override: `PEERPOLIS_ALLOW_MAIN_COMMIT=1`) and guarantees `pkg/protocol/v1/` is always generated from `proto/peerpolis/v1/`; stale bindings are regenerated and staged before the commit is created. |
+| `post-commit` | `scripts/post-commit-build.sh` | `bin/peerpolisd`, `bin/peerpolis-cli`, `bin/peerpolis-relay`, and `bin/peerpolis-tui` are rebuilt with `CGO_ENABLED=0` from the commit that just landed in the active worktree. |
+| `post-merge` | `scripts/post-commit-build.sh` | Rebuilds `bin/*` with `CGO_ENABLED=0` on `main` after a fast-forward milestone landing (`scripts/milestone.sh finish <id>` / `git merge --ff-only`), since Git does not run `post-commit` on fast-forward merges. |
 
-`scripts/proto-gate.sh --check` (exposed as `make proto-check`) performs the same
-bindings/source comparison hermetically, without writing to the tree, and is the mode
-used by CI and agents. The gate fails closed when the `protoc` toolchain is missing
-and never permits hand-edited generated files to survive a commit. Post-commit builds
-write `bin/post-commit-build.log`; `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` is an
-emergency-only escape hatch.
+`scripts/milestone.sh` (`start`, `status`, `finish`, `abort`) manages one isolated milestone branch (`milestone/<id>[-<slug>]`) in a direct sibling `git worktree` (`../peerpolis-<id>`) so multiple milestones can run in parallel without polluting `main`. `scripts/proto-gate.sh --check` (exposed as `make proto-check`) performs the bindings/source comparison hermetically, without writing to the tree, and is the mode used by CI and agents. The gate fails closed when the `protoc` toolchain is missing and never permits hand-edited generated files to survive a commit. Post-commit/post-merge builds write `bin/post-commit-build.log`; `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` is an emergency-only escape hatch.
 
 ---
 

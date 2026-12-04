@@ -103,20 +103,31 @@ go test -race -count=1 ./internal/... ./cmd/...
 # Static analysis & formatting check
 gofmt -s -w .
 go vet ./...
+
+# Verify parallel milestone branch/worktree automation & hooks offline
+make workflow-test
+
+# Milestone branch + sibling worktree lifecycle
+make milestone-start ID=m16 SLUG=short-slug
+make milestone-status
+make milestone-finish ID=m16
 ```
 
 > **Note on `-race` vs. `CGO_ENABLED=0`:** Go's `-race` detector requires CGo at test time. Always run **both** `CGO_ENABLED=0 go build ./...` (to guarantee zero-CGo portability) and `go test -race ./...` (to catch data races in goroutines, libp2p handlers, and swarm state).
 
-### 4.1. Automated Commit Gates (Git Hooks)
+### 4.1. Automated Commit & Merge Gates (Git Hooks)
 
-The repository ships versioned Git hooks in `.githooks/`. Install them once per clone:
+The repository ships versioned Git hooks in `.githooks/`. Install them once per clone (every linked `git worktree` inherits `core.hooksPath` automatically):
 
 ```bash
 ./scripts/install-git-hooks.sh    # sets core.hooksPath=.githooks
 ```
 
-* **`pre-commit` → `scripts/proto-gate.sh --hook`:** guarantees `pkg/protocol/v1/` is always generated from `proto/peerpolis/v1/`. If the bindings are stale, the gate runs `make proto` and stages the regenerated files, so a protocol edit can never land without its generated code.
-* **`post-commit` → `scripts/post-commit-build.sh`:** rebuilds `bin/peerpolisd`, `bin/peerpolis-cli`, `bin/peerpolis-relay`, and `bin/peerpolis-tui` with `CGO_ENABLED=0` after every commit, so the newest commit is immediately runnable. The log is `bin/post-commit-build.log`.
+* **`pre-commit` → `scripts/branch-guard.sh` + `scripts/proto-gate.sh --hook`:**
+  * `branch-guard.sh` blocks accidental direct non-doc commits onto `main` so `main` stays permanently clean as the integration branch for parallel milestone worktrees (doc-only commits `*.md`, real merges, and explicit human override `PEERPOLIS_ALLOW_MAIN_COMMIT=1` are allowed).
+  * `proto-gate.sh --hook` guarantees `pkg/protocol/v1/` is always generated from `proto/peerpolis/v1/`. If the bindings are stale, the gate runs `make proto` and stages the regenerated files, so a protocol edit can never land without its generated code.
+* **`post-commit` → `scripts/post-commit-build.sh`:** rebuilds `bin/peerpolisd`, `bin/peerpolis-cli`, `bin/peerpolis-relay`, and `bin/peerpolis-tui` with `CGO_ENABLED=0` after every commit in the active worktree, so the newest commit is immediately runnable. The log is `bin/post-commit-build.log`.
+* **`post-merge` → `scripts/post-commit-build.sh`:** rebuilds `bin/*` with `CGO_ENABLED=0` on `main` immediately after a fast-forward milestone landing (`./scripts/milestone.sh finish <id>` / `git merge --ff-only`), since Git does not invoke `post-commit` on fast-forward merges.
 * **`make proto-check`** runs the same bindings/source comparison hermetically (temporary `protoc` output diffed against the tree) without writing. Use it in CI and during agent self-verification.
 * **Never bypass the gates** with `git commit --no-verify` unless a human explicitly asks; fix the root cause instead. `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` is reserved for emergencies (e.g., a host without the toolchain) and must be reported.
 * If `GOCACHE` is not writable (sandbox/CI), the build script falls back to the repo-local `.gocache/` directory; `bin/` and `.gocache/` are gitignored.
@@ -146,29 +157,34 @@ The repository ships versioned Git hooks in `.githooks/`. Install them once per 
 
 ---
 
-## 6. Agent Execution Workflow (Milestone-Driven)
+## 6. Agent Execution Workflow (Milestone-Driven, Branch + Worktree Isolated)
 
-Follow this disciplined loop for every task or milestone:
+Follow this disciplined loop for every task or milestone so multiple milestones can execute in parallel without file collisions or dirty `main` checkouts:
 
-1. **Scope to One Milestone at a Time:**
-   * Work strictly in order through `SPEC.md` Section 8 (**Milestone 0 → Milestone 6**).
+1. **Start Every Milestone in an Isolated Branch + Direct Sibling Worktree:**
+   * Keep the primary `peerpolis/` checkout **permanently clean on `main`** (the integration branch). Never develop milestone code directly inside `peerpolis/` on `main`.
+   * Start each milestone from clean `main` using `./scripts/milestone.sh start <id> [slug]` (or `make milestone-start ID=<id> SLUG=<slug>`), which creates branch `milestone/<id>[-<slug>]` checked out in the direct sibling directory `../peerpolis-<id>` and ensures `.githooks` are installed.
+   * Run all edits, builds, tests, and milestone commits exclusively inside `../peerpolis-<id>`.
+   * Inspect active worktrees anytime with `./scripts/milestone.sh status` (`make milestone-status`).
+2. **Scope to One Milestone at a Time:**
+   * Work strictly within the active milestone defined in `SPEC.md` Section 8.
    * Do not prematurely implement future milestones or leave speculative dead code behind.
-2. **Plan Before Coding:**
+3. **Plan Before Coding:**
    * Before writing code for a milestone or multi-file refactor, output a concise implementation plan listing:
      * Exact files to create or modify.
      * Interfaces and Protobuf/SQLite touchpoints.
      * Concrete unit and multi-node integration tests that will prove the milestone's verification criteria.
    * Keep changes modular and reviewable.
-3. **Implement & Self-Verify:**
-   * After writing code, run `go mod tidy` (if dependencies changed) and execute all verification commands from Section 4 in the shell.
+4. **Implement & Self-Verify Inside the Worktree:**
+   * After writing code, run `go mod tidy` (if dependencies changed) and execute all verification commands from Section 4 inside the milestone worktree.
    * Fix every compiler error, `go vet` warning, race condition, or failing test before concluding.
-4. **Milestone Exit Gate:**
+5. **Milestone Exit Gate:**
    * A milestone is **not done** until its specific **Verification** scenario in `SPEC.md` passes via an automated Go test (not just manual reasoning).
-5. **Git Staging & Local Milestone Commit:**
-   * Once all tests and linters in Section 4 pass, run `git status` and `git diff --stat` to verify that no untracked temporary artifacts (`.db`, `.db-wal`, keys, or compiled binaries) are present.
-   * If the change touches the program version, include `VERSION`, `internal/version/version_gen.go`, `packaging/arch/PKGBUILD`, and `CHANGELOG.md` in the same commit and run `make version-check` before staging.
-   * Stage all milestone files (`git add -A`) and create a clean local commit using Conventional Commits scoped to the milestone (e.g., `feat(m2): ...`), summarizing the implemented components and verified tests.
-   * Commit normally; the installed hooks run automatically (pre-commit proto gate, post-commit build). Inspect their output and never pass `--no-verify` to skip them.
+6. **Parallel Hotspot Discipline, Rebase & Fast-Forward Landing:**
+   * When multiple milestones run concurrently, defer `VERSION` / `internal/version/version_gen.go` / `packaging/arch/PKGBUILD` / `CHANGELOG.md` bumps and reconcile sequential SQLite migration numbering (`internal/storage/migrations/`) during the final rebase onto `main` inside the worktree so parallel branches never collide on shared counters.
+   * Inside the milestone worktree, verify `git status` and `git diff --stat` contain no untracked temporary artifacts (`.db`, `.db-wal`, keys, or compiled binaries), run `make version-check` if version-bearing files changed, stage all milestone files (`git add -A`), and commit using Conventional Commits (e.g., `feat(m16): ...`). The installed hooks (`pre-commit`, `post-commit`) run automatically; never pass `--no-verify`.
+   * If `main` advanced while you worked, rebase inside the worktree (`git rebase main`), resolve any conflicts/migrations/version bumps there, and **re-run the Section 4 verification suite** before landing.
+   * Land onto `main` via `./scripts/milestone.sh finish <id>` (or `make milestone-finish ID=<id>`). This verifies clean worktree & clean `main`, requires fast-forward eligibility (`git merge --ff-only`), triggers `.githooks/post-merge` to rebuild fresh `bin/*` binaries on `main`, removes the sibling worktree, and safely deletes the merged branch (`git branch -d`).
    * Never run `git push` automatically; leave remote pushes to the human maintainer after manual diff inspection.
 
 ---
@@ -188,6 +204,7 @@ Follow this disciplined loop for every task or milestone:
 
 ## 8. Hard Guardrails (Do Not Violate)
 
+* **DO NOT** develop or commit milestone code directly on `main`; always create an isolated branch and direct sibling worktree via `./scripts/milestone.sh start <id> [slug]` and land via `./scripts/milestone.sh finish <id>`.
 * **DO NOT** hand-edit generated files under `pkg/protocol/v1/`. Always edit `proto/peerpolis/v1/*.proto` and run `make proto`.
 * **DO NOT** bypass the commit gates (`git commit --no-verify`) or leave a failing post-commit build unaddressed without explicit human approval.
 * **DO NOT** introduce CGo dependencies.

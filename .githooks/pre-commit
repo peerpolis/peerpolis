@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# PeerPolis core proto gate.
+# PeerPolis core pre-commit gate.
 # Installed by scripts/install-git-hooks.sh (git config core.hooksPath .githooks).
-# Keeps the generated Go bindings in pkg/protocol/v1/ in lockstep with proto/.
+# 1. Blocks accidental direct non-doc commits to `main` (use a milestone worktree).
+# 2. Keeps generated Go bindings in pkg/protocol/v1/ in lockstep with proto/.
 set -euo pipefail
 
 repo="$(git rev-parse --show-toplevel)"
+"${repo}/scripts/branch-guard.sh"
 exec "${repo}/scripts/proto-gate.sh" --hook

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# PeerPolis core post-merge build.
+# Rebuilds bin/* after a merge (including --ff-only milestone landings) onto main.
+set -euo pipefail
+
+repo="$(git rev-parse --show-toplevel)"
+exec "${repo}/scripts/post-commit-build.sh"

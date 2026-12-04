@@ -12,9 +12,13 @@ git config core.hooksPath .githooks
 
 cat <<EOF
 Installed versioned Git hooks from ${REPO}/.githooks (core.hooksPath=.githooks):
-  pre-commit  -> scripts/proto-gate.sh --hook
+  pre-commit  -> scripts/branch-guard.sh + scripts/proto-gate.sh --hook
   post-commit -> scripts/post-commit-build.sh
+  post-merge  -> scripts/post-commit-build.sh
 
-Disable the post-commit build temporarily with:
+Start isolated milestone branches/worktrees with:
+  ./scripts/milestone.sh start <id> [slug]   (or: make milestone-start ID=<id>)
+
+Disable the post-commit/post-merge build temporarily with:
   PEERPOLIS_SKIP_POST_COMMIT_BUILD=1 git commit ...
 EOF

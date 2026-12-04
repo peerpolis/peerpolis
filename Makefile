@@ -5,7 +5,7 @@ PROTO_FILES := $(PROTO_DIR)/peerpolis/v1/core.proto $(PROTO_DIR)/peerpolis/v1/ap
 COMMANDS := peerpolisd peerpolis-cli peerpolis-relay peerpolis-tui
 PLATFORMS := linux/amd64 linux/arm64 windows/amd64 darwin/arm64
 
-.PHONY: proto proto-check version version-check version-check-test version-surfaces build bin test test-race fmt vet check clean cross-check chaos-test chaos-docker release-build hooks-install
+.PHONY: proto proto-check version version-check version-check-test version-surfaces build bin test test-race fmt vet check clean cross-check chaos-test chaos-docker release-build hooks-install milestone-start milestone-status milestone-finish milestone-abort workflow-test
 
 proto:
 	@mkdir -p pkg/protocol/v1
@@ -37,6 +37,24 @@ bin:
 
 hooks-install:
 	./scripts/install-git-hooks.sh
+
+milestone-start:
+	@if [ -z "$(ID)" ]; then echo "usage: make milestone-start ID=<id> [SLUG=<slug>]" >&2; exit 2; fi
+	./scripts/milestone.sh start "$(ID)" $(if $(SLUG),"$(SLUG)",)
+
+milestone-status:
+	./scripts/milestone.sh status
+
+milestone-finish:
+	@if [ -z "$(ID)" ]; then echo "usage: make milestone-finish ID=<id>" >&2; exit 2; fi
+	./scripts/milestone.sh finish "$(ID)"
+
+milestone-abort:
+	@if [ -z "$(ID)" ]; then echo "usage: make milestone-abort ID=<id> [FORCE=1]" >&2; exit 2; fi
+	./scripts/milestone.sh abort "$(ID)" $(if $(filter 1,$(FORCE)),--force,)
+
+workflow-test:
+	./scripts/milestone-workflow-test.sh
 
 test:
 	CGO_ENABLED=0 go test -count=1 ./...
