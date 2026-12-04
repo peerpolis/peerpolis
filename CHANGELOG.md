@@ -6,6 +6,46 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-04
+
+### Milestone
+
+Milestone 16 — UPnP / NAT-PMP Port Mapping & Internet Reachability
+([SPEC.md §8 M16](SPEC.md#milestone-16-core-repo-upnp--nat-pmp-port-mapping--internet-reachability)).
+
+### Added
+
+- Unified port-mapping supervisor in `internal/network` that maps libp2p TCP,
+  libp2p QUIC/UDP, and the public BitTorrent TCP listener through UPnP-IGD and
+  NAT-PMP, with injectable gateways/discovery for hermetic tests.
+- `[network] port_mapping` (`auto|upnp|natpmp|off`, default `auto`) and
+  `[network] port_mapping_lease_seconds` (default 3600), plus
+  `--port-mapping` / `--port-mapping-lease-seconds` daemon flags. Mapping is
+  forced off by `--disable-nat` and forced-private reachability before any
+  gateway traffic.
+- Gateway-reported lease renewal, bounded retry/backoff, rediscovery after
+  gateway loss, WAN IP change re-add, port-conflict ownership handling, and
+  bounded release on shutdown.
+- Diagnostics fields 18–21 (`internet_reachability`, `internet_reachable`,
+  `port_mapping`, `nat_reachability_forced`), five new enums, deterministic
+  `peerpolis-cli diag` output, and Prometheus mapping/reachability metrics.
+- Conservative `internet_reachable` verdict: mapping-only evidence is
+  `mapped_unverified`; only genuine AutoNAT public reachability yields
+  `reachable_direct`.
+
+### Changed
+
+- `goupnp`, `go-nat-pmp`, and `go-netroute` are promoted from indirect to
+  direct dependencies (versions unchanged, pure Go).
+- Hermetic tests use a loopback NAT-PMP UDP fixture and an injected UPnP IGD
+  HTTP/SOAP fixture; no SSDP multicast or real gateway is used.
+
+### Verification
+
+`CGO_ENABLED=0 go build ./...`, the full test suite, `-race` over
+`./pkg/... ./internal/... ./cmd/... ./testbed/...`, `make proto-check`, and
+`make version-check` pass.
+
 ## [0.15.0] - 2026-12-03
 
 ### Milestone

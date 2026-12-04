@@ -78,13 +78,18 @@ type NATConfig struct {
 	Logger            *slog.Logger
 }
 
-// NATTelemetry captures live NAT reachability, active Circuit Relay v2 addresses, and DCUtR metrics.
+// NATTelemetry captures live NAT reachability, active Circuit Relay v2 addresses,
+// DCUtR metrics, and Milestone 16 port-mapping/reachability diagnostics.
 type NATTelemetry struct {
-	Reachability       pbv1.NATReachability
-	ActiveRelayAddrs   []string
-	DCUtRUpgradesTotal uint64
-	DCUtRAttemptsTotal uint64
-	DCUtRFailuresTotal uint64
+	Reachability         pbv1.NATReachability
+	ActiveRelayAddrs     []string
+	DCUtRUpgradesTotal   uint64
+	DCUtRAttemptsTotal   uint64
+	DCUtRFailuresTotal   uint64
+	PortMapping          PortMappingSnapshot
+	InternetReachability InternetReachability
+	InternetReachable    bool
+	ReachabilityForced   bool
 }
 
 // HolePunchTracker implements holepunch.EventTracer to count DCUtR direct-connection upgrades.
@@ -187,6 +192,10 @@ func ParsePeerAddrInfos(addrs []string, logger *slog.Logger) []peer.AddrInfo {
 
 // BuildLibp2pNATOptions constructs go-libp2p options for Circuit Relay v2, AutoNAT v2,
 // AutoRelay with static relays, and DCUtR hole punching.
+//
+// Do not add libp2p.NATPortMap() or libp2p.NATManager() here: the unified
+// portmapping supervisor owns every mapping (libp2p TCP/QUIC + public BT) so
+// there is exactly one renewal, status, and release authority.
 func BuildLibp2pNATOptions(cfg NATConfig) ([]libp2p.Option, *HolePunchTracker, []peer.AddrInfo) {
 	tracker := NewHolePunchTracker()
 	staticRelays := ParsePeerAddrInfos(cfg.RelayAddrs, cfg.Logger)

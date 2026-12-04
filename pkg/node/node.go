@@ -46,6 +46,7 @@ type Node struct {
 	authTransport    *data.AuthTransport
 	dedupStore       *data.DedupStore
 	swarmEngine      *data.SwarmEngine
+	portMapper       *ppnet.Supervisor
 	searchIdx        *search.LocalFTSIndex
 	ultrapeer        *search.UltrapeerRouter
 	channelMgr       *control.ChannelManager
@@ -73,6 +74,12 @@ type Node struct {
 	eg        *errgroup.Group
 	waitDone  chan struct{}
 	waitErr   error
+}
+
+// newPortMappingSupervisor is an unexported test seam so pkg/node tests can
+// inject fake gateways/targets without real routers.
+var newPortMappingSupervisor = func(cfg ppnet.SupervisorConfig) (*ppnet.Supervisor, error) {
+	return ppnet.NewSupervisor(cfg)
 }
 
 // New initializes all PeerPolis daemon subsystems and binds the local gRPC and HTTP streaming listeners.
@@ -170,6 +177,26 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	if trimmed := strings.TrimSpace(cfg.MetricsAddr); trimmed != "" {
 		metricsAddr = trimmed
 	}
+
+	// Milestone 16: resolve, normalize, and validate port-mapping configuration.
+	portMappingCfg := fileCfg.Network
+	if trimmed := strings.TrimSpace(cfg.PortMapping); trimmed != "" {
+		portMappingCfg.PortMapping = trimmed
+	}
+	if cfg.PortMappingLeaseSeconds > 0 {
+		portMappingCfg.PortMappingLeaseSeconds = cfg.PortMappingLeaseSeconds
+	}
+	portMappingCfg.Normalize()
+	if err := portMappingCfg.Validate(); err != nil {
+		return nil, fmt.Errorf("port mapping config: %w", err)
+	}
+	effectivePortMappingMode, portMappingDisabledReason, err := ppnet.ResolvePortMappingMode(
+		portMappingCfg.PortMapping, cfg.DisableNAT, cfg.ForceReachability,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("port mapping config: %w", err)
+	}
+	fileCfg.Network = portMappingCfg
 
 	// Headless seedbox profile disables desktop-centric defaults (LAN mDNS, CORS origins)
 	// and tunes storage/DHT defaults for 24/7 server/NAS/VPS operation.
@@ -317,6 +344,22 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		return nil, fmt.Errorf("start swarm engine: %w", err)
 	}
 	n.swarmEngine = swarmEngine
+
+	// Milestone 16: construct the unified port-mapping supervisor (no network
+	// I/O here; it starts with the rest of the daemon in Start).
+	portMapper, err := newPortMappingSupervisor(ppnet.SupervisorConfig{
+		Mode:           effectivePortMappingMode,
+		DisabledReason: portMappingDisabledReason,
+		Lease:          time.Duration(portMappingCfg.PortMappingLeaseSeconds) * time.Second,
+		Targets:        newPortMappingTargetSource(host, swarmEngine, !cfg.DisablePublicBTNetwork),
+		Discoverers:    ppnet.DefaultDiscoverers(effectivePortMappingMode, nil, nil, 0, 0),
+		Logger:         logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init port mapping supervisor: %w", err)
+	}
+	n.portMapper = portMapper
+	host.AttachPortMapping(portMapper)
 
 	groupMgr.SetPrivatePEXHandler(func(pctx context.Context, ann *pbv1.PrivatePEXAnnouncement) {
 		if perr := swarmEngine.AddGroupPeer(pctx, ann.GroupId, ann.InfoHashV2, data.PeerEndpoint{
@@ -728,6 +771,11 @@ func (n *Node) Start(ctx context.Context) error {
 			return n.bandwidthGov.Run(gctx)
 		})
 	}
+	if n.portMapper != nil {
+		eg.Go(func() error {
+			return n.portMapper.Run(gctx)
+		})
+	}
 	if n.storageGC != nil {
 		eg.Go(func() error {
 			return n.storageGC.Run(gctx)
@@ -782,6 +830,7 @@ func (n *Node) Start(ctx context.Context) error {
 		"http_stream_url", n.httpStreamSrv.BaseURL(),
 		"metrics_addr", n.MetricsAddr(),
 		"headless_seedbox", n.headlessSeedbox,
+		"port_mapping", string(n.cfg.Network.PortMapping),
 		"p2p_addrs", n.host.FullAddrs(),
 		"private_bt_addr", n.authTransport.DirectAddr(),
 		"public_bt_addr", n.swarmEngine.PublicListenAddr(),
@@ -889,6 +938,12 @@ func (n *Node) closeResources(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("close ultrapeer router: %w", err))
 		}
 		n.ultrapeer = nil
+	}
+	if n.portMapper != nil {
+		if err := n.portMapper.Close(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("close port mapping supervisor: %w", err))
+		}
+		n.portMapper = nil
 	}
 	if n.swarmEngine != nil {
 		// SwarmEngine.Close also closes AuthTransport cleanly.

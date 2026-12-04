@@ -206,6 +206,28 @@ func RenderNodeMetrics(snap *DiagnosticsSnapshot) string {
 		{"private", pbv1.NATReachability_NAT_REACHABILITY_PRIVATE},
 		{"relayed", pbv1.NATReachability_NAT_REACHABILITY_RELAYED},
 	}
+	portMappingStates := []struct {
+		label string
+		val   pbv1.PortMappingState
+	}{
+		{"unknown", pbv1.PortMappingState_PORT_MAPPING_STATE_UNKNOWN},
+		{"disabled", pbv1.PortMappingState_PORT_MAPPING_STATE_DISABLED},
+		{"discovering", pbv1.PortMappingState_PORT_MAPPING_STATE_DISCOVERING},
+		{"active", pbv1.PortMappingState_PORT_MAPPING_STATE_ACTIVE},
+		{"partial", pbv1.PortMappingState_PORT_MAPPING_STATE_PARTIAL},
+		{"unavailable", pbv1.PortMappingState_PORT_MAPPING_STATE_UNAVAILABLE},
+		{"error", pbv1.PortMappingState_PORT_MAPPING_STATE_ERROR},
+	}
+	internetReachabilityStates := []struct {
+		label string
+		val   pbv1.InternetReachability
+	}{
+		{"unknown", pbv1.InternetReachability_INTERNET_REACHABILITY_UNKNOWN},
+		{"mapped_unverified", pbv1.InternetReachability_INTERNET_REACHABILITY_MAPPED_UNVERIFIED},
+		{"reachable_direct", pbv1.InternetReachability_INTERNET_REACHABILITY_REACHABLE_DIRECT},
+		{"relayed_only", pbv1.InternetReachability_INTERNET_REACHABILITY_RELAYED_ONLY},
+		{"cgnat_suspected", pbv1.InternetReachability_INTERNET_REACHABILITY_CGNAT_SUSPECTED},
+	}
 	b.WriteString("# HELP peerpolis_nat_reachability Current NAT reachability state (1 for active state).\n")
 	b.WriteString("# TYPE peerpolis_nat_reachability gauge\n")
 	for _, st := range reachStates {
@@ -214,6 +236,48 @@ func RenderNodeMetrics(snap *DiagnosticsSnapshot) string {
 			v = 1
 		}
 		fmt.Fprintf(&b, "peerpolis_nat_reachability{state=%q} %d\n", st.label, v)
+	}
+
+	b.WriteString("# HELP peerpolis_port_mapping_state Current port-mapping supervisor state (1 for active state).\n")
+	b.WriteString("# TYPE peerpolis_port_mapping_state gauge\n")
+	for _, st := range portMappingStates {
+		v := 0
+		if snap.PortMapping != nil && snap.PortMapping.GetState() == st.val {
+			v = 1
+		}
+		fmt.Fprintf(&b, "peerpolis_port_mapping_state{state=%q} %d\n", st.label, v)
+	}
+
+	activeMappings := 0
+	for _, m := range snap.PortMapping.GetMappings() {
+		if m.GetState() == pbv1.PortMappingEntryState_PORT_MAPPING_ENTRY_STATE_ACTIVE {
+			activeMappings++
+		}
+	}
+	b.WriteString("# HELP peerpolis_port_mapping_active_mappings Number of active port mappings.\n")
+	b.WriteString("# TYPE peerpolis_port_mapping_active_mappings gauge\n")
+	fmt.Fprintf(&b, "peerpolis_port_mapping_active_mappings %d\n", activeMappings)
+
+	b.WriteString("# HELP peerpolis_port_mapping_failures_total Total port-mapping failures since start.\n")
+	b.WriteString("# TYPE peerpolis_port_mapping_failures_total counter\n")
+	fmt.Fprintf(&b, "peerpolis_port_mapping_failures_total %d\n", snap.PortMapping.GetFailuresTotal())
+
+	b.WriteString("# HELP peerpolis_internet_reachable Conservative direct inbound reachability verdict (1 = AutoNAT-confirmed).\n")
+	b.WriteString("# TYPE peerpolis_internet_reachable gauge\n")
+	v := 0
+	if snap.InternetReachable {
+		v = 1
+	}
+	fmt.Fprintf(&b, "peerpolis_internet_reachable %d\n", v)
+
+	b.WriteString("# HELP peerpolis_internet_reachability Current internet reachability verdict (1 for active verdict).\n")
+	b.WriteString("# TYPE peerpolis_internet_reachability gauge\n")
+	for _, rv := range internetReachabilityStates {
+		v := 0
+		if snap.InternetReachability == rv.val {
+			v = 1
+		}
+		fmt.Fprintf(&b, "peerpolis_internet_reachability{verdict=%q} %d\n", rv.label, v)
 	}
 
 	b.WriteString("# HELP peerpolis_active_relays Number of active Circuit Relay v2 addresses.\n")

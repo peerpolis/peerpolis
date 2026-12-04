@@ -74,6 +74,14 @@ type Config struct {
 	LargeGroupPeerThreshold int
 	QueryTTL                uint32
 
+	// Milestone 16: optional UPnP-IGD / NAT-PMP port mapping. PortMapping
+	// overrides config.toml network.port_mapping (auto|upnp|natpmp|off; empty =
+	// config file/default). PortMappingLeaseSeconds overrides the requested
+	// lease (0 = config file/default). Both are forced off by DisableNAT and by
+	// ForceReachabilityPrivate. Embedders can pass "off" as an escape hatch.
+	PortMapping             string
+	PortMappingLeaseSeconds int
+
 	// Production NAT Traversal, Headless Seedbox, Storage Hygiene & Diagnostics (Milestone 8).
 	HeadlessSeedbox   bool
 	RelayAddrs        []string

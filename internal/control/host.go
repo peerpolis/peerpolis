@@ -58,15 +58,17 @@ type HostConfig struct {
 
 // Host encapsulates the single go-libp2p host, Kademlia DHT, mDNS, NAT/Relay manager, and GossipSub instance per daemon.
 type Host struct {
-	identity    *ppcrypto.Identity
-	raw         host.Host
-	kadDHT      *dht.IpfsDHT
-	routingDisc *routing.RoutingDiscovery
-	pubsub      *pubsub.PubSub
-	mdnsSvc     mdns.Service
-	natMgr      *ppnet.NATRelayManager
-	bwCounter   *libp2pmetrics.BandwidthCounter
-	logger      *slog.Logger
+	identity          *ppcrypto.Identity
+	raw               host.Host
+	kadDHT            *dht.IpfsDHT
+	routingDisc       *routing.RoutingDiscovery
+	pubsub            *pubsub.PubSub
+	mdnsSvc           mdns.Service
+	natMgr            *ppnet.NATRelayManager
+	portMapping       ppnet.PortMappingProvider
+	forceReachability ppnet.ReachabilityMode
+	bwCounter         *libp2pmetrics.BandwidthCounter
+	logger            *slog.Logger
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -166,14 +168,15 @@ func NewHost(ctx context.Context, id *ppcrypto.Identity, cfg HostConfig) (*Host,
 	}
 
 	h := &Host{
-		identity:  id,
-		raw:       rawHost,
-		pubsub:    ps,
-		natMgr:    natMgr,
-		bwCounter: bwCounter,
-		logger:    logger,
-		ctx:       hostCtx,
-		cancel:    cancel,
+		identity:          id,
+		raw:               rawHost,
+		pubsub:            ps,
+		natMgr:            natMgr,
+		forceReachability: cfg.ForceReachability,
+		bwCounter:         bwCounter,
+		logger:            logger,
+		ctx:               hostCtx,
+		cancel:            cancel,
 	}
 
 	rawHost.Network().Notify(&network.NotifyBundle{
@@ -396,12 +399,40 @@ func (h *Host) DHTAvgLookupMS() float64 {
 	return float64(totalNanos) / float64(count) / float64(time.Millisecond)
 }
 
-// NATTelemetry returns live NAT reachability, active relay circuit multiaddrs, and DCUtR upgrade counts.
+// AttachPortMapping wires the Milestone 16 port-mapping supervisor into host telemetry.
+func (h *Host) AttachPortMapping(provider ppnet.PortMappingProvider) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.portMapping = provider
+	h.mu.Unlock()
+}
+
+// NATTelemetry returns live NAT reachability, active relay circuit multiaddrs,
+// DCUtR upgrade counts, and Milestone 16 port-mapping/reachability diagnostics.
 func (h *Host) NATTelemetry() ppnet.NATTelemetry {
-	if h == nil || h.natMgr == nil {
+	if h == nil {
 		return ppnet.NATTelemetry{Reachability: pbv1.NATReachability_NAT_REACHABILITY_UNKNOWN}
 	}
-	return h.natMgr.Snapshot()
+	telemetry := ppnet.NATTelemetry{Reachability: pbv1.NATReachability_NAT_REACHABILITY_UNKNOWN}
+	if h.natMgr != nil {
+		telemetry = h.natMgr.Snapshot()
+	}
+	h.mu.RLock()
+	provider := h.portMapping
+	force := h.forceReachability
+	h.mu.RUnlock()
+	if provider != nil {
+		telemetry.PortMapping = provider.PortMappingSnapshot()
+	}
+	verdict, reachable, forced := ppnet.DeriveReachability(
+		telemetry.Reachability, force, len(telemetry.ActiveRelayAddrs), telemetry.PortMapping,
+	)
+	telemetry.InternetReachability = verdict
+	telemetry.InternetReachable = reachable
+	telemetry.ReachabilityForced = forced
+	return telemetry
 }
 
 // NATRelayManager returns the underlying NATRelayManager, if enabled.

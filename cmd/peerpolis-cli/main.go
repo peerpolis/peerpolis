@@ -1746,6 +1746,33 @@ func runDiagCommand(ctx context.Context, client pbv1.DaemonServiceClient, args [
 			return err
 		}
 	}
+	if pm := resp.GetPortMapping(); pm != nil {
+		if _, err := fmt.Fprintf(out,
+			"port_mapping enabled=%t mode=%s protocol=%s state=%s external_ip=%s mappings=%d renewals_total=%d failures_total=%d attempt_count=%d last_success_at=%d updated_at=%d cgnat_suspected=%t disabled_reason=%s last_error=%s\n",
+			pm.GetEnabled(), enumLabel(pm.GetMode().String(), "port_mapping_mode_"),
+			enumLabel(pm.GetProtocol().String(), "port_mapping_protocol_"),
+			enumLabel(pm.GetState().String(), "port_mapping_state_"),
+			pm.GetExternalIp(), len(pm.GetMappings()), pm.GetRenewalsTotal(), pm.GetFailuresTotal(),
+			pm.GetAttemptCount(), pm.GetLastSuccessAt(), pm.GetUpdatedAt(), pm.GetCgnatSuspected(),
+			pm.GetDisabledReason(), pm.GetLastError()); err != nil {
+			return err
+		}
+		for _, m := range pm.GetMappings() {
+			if _, err := fmt.Fprintf(out,
+				"mapping purpose=%s transport=%s protocol=%s internal_port=%d external_port=%d external_ip=%s lease_expires_at=%d state=%s attempt_count=%d updated_at=%d last_error=%s\n",
+				m.GetPurpose(), m.GetTransport(), enumLabel(m.GetProtocol().String(), "port_mapping_protocol_"),
+				m.GetInternalPort(), m.GetExternalPort(), m.GetExternalIp(), m.GetLeaseExpiresAt(),
+				enumLabel(m.GetState().String(), "port_mapping_entry_state_"),
+				m.GetAttemptCount(), m.GetUpdatedAt(), m.GetLastError()); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := fmt.Fprintf(out, "internet_reachability=%s internet_reachable=%t nat_reachability_forced=%t\n",
+		enumLabel(resp.GetInternetReachability().String(), "internet_reachability_"),
+		resp.GetInternetReachable(), resp.GetNatReachabilityForced()); err != nil {
+		return err
+	}
 	if _, err := fmt.Fprintf(out, "dht_routing_table_size=%d dht_avg_lookup_ms=%.2f ultrapeer_hit_rate=%.4f\n",
 		resp.GetDhtRoutingTableSize(), resp.GetDhtAvgLookupMs(), resp.GetUltrapeerHitRate()); err != nil {
 		return err
@@ -2920,4 +2947,15 @@ func runStorageResetCommand(args []string, asJSON bool, out io.Writer) error {
 	}
 	_, err = fmt.Fprintf(out, "config=%s pool_dir=%q cache_dir=%q\n", configPath, overrides.GroupPoolDir, overrides.StreamCacheDir)
 	return err
+}
+
+// enumLabel converts generated protobuf enum names (e.g.
+// PORT_MAPPING_STATE_ACTIVE) into stable lowercase diagnostics labels.
+func enumLabel(name, prefix string) string {
+	lower := strings.ToLower(name)
+	lower = strings.TrimPrefix(lower, prefix)
+	if lower == "" {
+		return "unspecified"
+	}
+	return lower
 }

@@ -808,6 +808,79 @@ enum NATReachability {
   NAT_REACHABILITY_RELAYED = 3;
 }
 
+// Milestone 16: optional UPnP-IGD / NAT-PMP port mapping and reachability diagnostics.
+
+enum PortMappingMode {
+  PORT_MAPPING_MODE_UNSPECIFIED = 0;
+  PORT_MAPPING_MODE_AUTO = 1;
+  PORT_MAPPING_MODE_UPNP = 2;
+  PORT_MAPPING_MODE_NATPMP = 3;
+  PORT_MAPPING_MODE_OFF = 4;
+}
+
+enum PortMappingProtocol {
+  PORT_MAPPING_PROTOCOL_UNSPECIFIED = 0;
+  PORT_MAPPING_PROTOCOL_UPNP = 1;
+  PORT_MAPPING_PROTOCOL_NATPMP = 2;
+}
+
+enum PortMappingState {
+  PORT_MAPPING_STATE_UNKNOWN = 0;
+  PORT_MAPPING_STATE_DISABLED = 1;
+  PORT_MAPPING_STATE_DISCOVERING = 2;
+  PORT_MAPPING_STATE_ACTIVE = 3;
+  PORT_MAPPING_STATE_PARTIAL = 4;
+  PORT_MAPPING_STATE_UNAVAILABLE = 5;
+  PORT_MAPPING_STATE_ERROR = 6;
+}
+
+enum PortMappingEntryState {
+  PORT_MAPPING_ENTRY_STATE_UNKNOWN = 0;
+  PORT_MAPPING_ENTRY_STATE_PENDING = 1;
+  PORT_MAPPING_ENTRY_STATE_ACTIVE = 2;
+  PORT_MAPPING_ENTRY_STATE_CONFLICT = 3;
+  PORT_MAPPING_ENTRY_STATE_ERROR = 4;
+}
+
+enum InternetReachability {
+  INTERNET_REACHABILITY_UNKNOWN = 0;
+  INTERNET_REACHABILITY_MAPPED_UNVERIFIED = 1;
+  INTERNET_REACHABILITY_REACHABLE_DIRECT = 2;
+  INTERNET_REACHABILITY_RELAYED_ONLY = 3;
+  INTERNET_REACHABILITY_CGNAT_SUSPECTED = 4;
+}
+
+message PortMappingInfo {
+  PortMappingProtocol protocol = 1;
+  string transport = 2;
+  string purpose = 3;
+  uint32 internal_port = 4;
+  uint32 external_port = 5;
+  string external_ip = 6;
+  int64 lease_expires_at = 7;
+  PortMappingEntryState state = 8;
+  string last_error = 9;
+  uint32 attempt_count = 10;
+  int64 updated_at = 11;
+}
+
+message PortMappingStatus {
+  bool enabled = 1;
+  PortMappingMode mode = 2;
+  PortMappingProtocol protocol = 3;
+  PortMappingState state = 4;
+  string external_ip = 5;
+  repeated PortMappingInfo mappings = 6;
+  uint64 renewals_total = 7;
+  uint64 failures_total = 8;
+  int64 last_success_at = 9;
+  string last_error = 10;
+  bool cgnat_suspected = 11;
+  string disabled_reason = 12;
+  uint32 attempt_count = 13;
+  int64 updated_at = 14;
+}
+
 message SwarmBottleneckSummary {
   string group_id = 1;
   string info_hash_v2_hex = 2;
@@ -844,6 +917,10 @@ message GetDiagnosticsResponse {
   BandwidthPolicy bandwidth_policy = 15;
   bool headless_seedbox = 16;
   string metrics_addr = 17;
+  InternetReachability internet_reachability = 18;
+  bool internet_reachable = 19;
+  PortMappingStatus port_mapping = 20;
+  bool nat_reachability_forced = 21;
 }
 
 message RunStorageGCRequest {

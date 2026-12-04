@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sync"
@@ -741,6 +742,36 @@ func (e *SwarmEngine) SetPrivatePEXPublisher(fn PrivatePEXPublisher) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.publishPEX = fn
+}
+
+// PublicTCPAddr returns the bound publicClient TCP listener endpoint used by the
+// Milestone 16 port-mapping supervisor. Only the TCP endpoint is exposed: the
+// public BT uTP/UDP sockets are intentionally not mapped in M16 (a
+// PublicBTAddrs extension is the follow-up). The address may be the IPv4
+// wildcard 0.0.0.0 when public_listen_addr is ":0".
+func (e *SwarmEngine) PublicTCPAddr() (netip.AddrPort, bool) {
+	if e == nil || e.publicClient == nil {
+		return netip.AddrPort{}, false
+	}
+	var fallback netip.AddrPort
+	for _, a := range e.publicClient.ListenAddrs() {
+		tcpAddr, ok := a.(*net.TCPAddr)
+		if !ok || tcpAddr == nil || tcpAddr.Port <= 0 {
+			continue
+		}
+		addr, ok := netip.AddrFromSlice(tcpAddr.IP)
+		if !ok {
+			addr = netip.IPv4Unspecified()
+		}
+		candidate := netip.AddrPortFrom(addr.Unmap(), uint16(tcpAddr.Port))
+		if addr.Unmap().Is4() && !addr.Unmap().IsUnspecified() && !addr.Unmap().IsLoopback() {
+			return candidate, true
+		}
+		if !fallback.IsValid() {
+			fallback = candidate
+		}
+	}
+	return fallback, fallback.IsValid()
 }
 
 // PublicListenAddr returns the bound host:port of publicClient (standard BitTorrent endpoint).

@@ -85,6 +85,10 @@ type DiagnosticsSnapshot struct {
 	BandwidthPolicy          *pbv1.BandwidthPolicy
 	HeadlessSeedbox          bool
 	MetricsAddr              string
+	InternetReachability     pbv1.InternetReachability
+	InternetReachable        bool
+	PortMapping              *pbv1.PortMappingStatus
+	NATReachabilityForced    bool
 }
 
 // Collector aggregates live telemetry across network, search, data, bandwidth, and storage subsystems.
@@ -126,6 +130,10 @@ func (c *Collector) Snapshot(ctx context.Context) (*DiagnosticsSnapshot, error) 
 		snap.NATReachability = nat.Reachability
 		snap.ActiveRelayAddrs = append([]string(nil), nat.ActiveRelayAddrs...)
 		snap.DCUtRUpgradesTotal = nat.DCUtRUpgradesTotal
+		snap.InternetReachability = ppnet.InternetReachabilityToProto(nat.InternetReachability)
+		snap.InternetReachable = nat.InternetReachable
+		snap.NATReachabilityForced = nat.ReachabilityForced
+		snap.PortMapping = ppnet.PortMappingSnapshotToProto(nat.PortMapping)
 		if sz := c.network.DHTRoutingTableSize(); sz > 0 {
 			snap.DHTRoutingTableSize = uint32(sz)
 		}
@@ -212,6 +220,10 @@ func (s *DiagnosticsSnapshot) ToProto() *pbv1.GetDiagnosticsResponse {
 		BandwidthPolicy:          s.BandwidthPolicy,
 		HeadlessSeedbox:          s.HeadlessSeedbox,
 		MetricsAddr:              s.MetricsAddr,
+		InternetReachability:     s.InternetReachability,
+		InternetReachable:        s.InternetReachable,
+		PortMapping:              s.PortMapping,
+		NatReachabilityForced:    s.NATReachabilityForced,
 	}
 }
 

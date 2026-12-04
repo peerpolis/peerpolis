@@ -199,11 +199,57 @@ type StremioConfig struct {
 	Token   string `toml:"token"`
 }
 
-// NetworkConfig configures NAT traversal relays, DHT bootstrap peers, and optional loopback metrics.
+// NetworkConfig configures NAT traversal relays, DHT bootstrap peers, optional
+// loopback metrics, and Milestone 16 port mapping.
 type NetworkConfig struct {
 	RelayAddrs     []string `toml:"relay_addrs"`
 	BootstrapPeers []string `toml:"bootstrap_peers"`
 	MetricsAddr    string   `toml:"metrics_addr"`
+	// PortMapping selects the optional UPnP-IGD / NAT-PMP mapping strategy:
+	// "auto" (default), "upnp", "natpmp", or "off". It is forced off by
+	// --disable-nat and by forced-private reachability.
+	PortMapping string `toml:"port_mapping"`
+	// PortMappingLeaseSeconds is the requested mapping lease (default 3600,
+	// valid 60..86400; 0 = default). Gateways may report a shorter lifetime.
+	PortMappingLeaseSeconds int `toml:"port_mapping_lease_seconds"`
+}
+
+const (
+	// DefaultPortMappingMode is the baseline mapping strategy.
+	DefaultPortMappingMode = "auto"
+	// DefaultPortMappingLeaseSeconds is the baseline requested lease.
+	DefaultPortMappingLeaseSeconds = 3600
+	// MinPortMappingLeaseSeconds is the smallest accepted configured lease.
+	MinPortMappingLeaseSeconds = 60
+	// MaxPortMappingLeaseSeconds is the largest accepted configured lease.
+	MaxPortMappingLeaseSeconds = 86400
+)
+
+// Normalize trims and lowercases the mapping mode (empty = auto) and maps a
+// zero lease to the default.
+func (c *NetworkConfig) Normalize() {
+	mode := strings.ToLower(strings.TrimSpace(c.PortMapping))
+	if mode == "" {
+		mode = DefaultPortMappingMode
+	}
+	c.PortMapping = mode
+	if c.PortMappingLeaseSeconds == 0 {
+		c.PortMappingLeaseSeconds = DefaultPortMappingLeaseSeconds
+	}
+}
+
+// Validate checks the normalized network settings.
+func (c NetworkConfig) Validate() error {
+	switch c.PortMapping {
+	case "auto", "upnp", "natpmp", "off":
+	default:
+		return fmt.Errorf("network.port_mapping: invalid value %q (expected auto, upnp, natpmp, or off)", c.PortMapping)
+	}
+	if c.PortMappingLeaseSeconds < MinPortMappingLeaseSeconds || c.PortMappingLeaseSeconds > MaxPortMappingLeaseSeconds {
+		return fmt.Errorf("network.port_mapping_lease_seconds: %d out of range (expected 0 or %d..%d)",
+			c.PortMappingLeaseSeconds, MinPortMappingLeaseSeconds, MaxPortMappingLeaseSeconds)
+	}
+	return nil
 }
 
 // SeedboxConfig configures 24/7 headless seedbox defaults and background storage hygiene cadences.
@@ -301,6 +347,10 @@ func DefaultConfig() Config {
 			MaxUploadBytesPerSec:   0,
 			MaxDownloadBytesPerSec: 0,
 		},
+		Network: NetworkConfig{
+			PortMapping:             DefaultPortMappingMode,
+			PortMappingLeaseSeconds: DefaultPortMappingLeaseSeconds,
+		},
 		DataPlane: DataPlaneConfig{
 			PrivateDirectAddr:    "0.0.0.0:0",
 			PublicListenAddr:     ":0",
@@ -335,6 +385,10 @@ func Load(path string) (Config, error) {
 	}
 	if cfg.Storage.PerGroupPoolCaps == nil {
 		cfg.Storage.PerGroupPoolCaps = map[string]uint64{}
+	}
+	cfg.Network.Normalize()
+	if err := cfg.Network.Validate(); err != nil {
+		return Config{}, fmt.Errorf("decode config %q: %w", path, err)
 	}
 	return cfg, nil
 }

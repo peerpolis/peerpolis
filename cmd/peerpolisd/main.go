@@ -41,6 +41,8 @@ func run(args []string) error {
 		relayAddrsCSV       string
 		bootstrapPeersCSV   string
 		metricsAddr         string
+		portMapping         string
+		portMappingLease    int
 		enableStremioBridge bool
 		stremioToken        string
 		showVersion         bool
@@ -53,7 +55,7 @@ func run(args []string) error {
 	fs.StringVar(&passphrase, "passphrase", "", "Passphrase for user.key.enc (or set PEERPOLIS_PASSPHRASE)")
 	fs.BoolVar(&disableMDNS, "disable-mdns", false, "Disable LAN mDNS discovery")
 	fs.BoolVar(&disableDHT, "disable-dht", false, "Disable Kademlia DHT discovery")
-	fs.BoolVar(&disableNAT, "disable-nat", false, "Disable AutoNAT/Relay/HolePunching")
+	fs.BoolVar(&disableNAT, "disable-nat", false, "Disable NAT traversal (AutoNAT/Relay/HolePunching) and UPnP/NAT-PMP port mapping")
 	fs.BoolVar(&isUltrapeer, "ultrapeer", false, "Act as a federated search Ultrapeer for Public and large groups")
 	fs.StringVar(&ultrapeerPeersCSV, "ultrapeer-peers", "", "Comma-separated Ultrapeer /p2p/<PeerID> multiaddrs")
 	fs.BoolVar(&headless, "headless", false, "Run in headless seedbox profile (24/7 server/NAS/VPS mode)")
@@ -61,6 +63,8 @@ func run(args []string) error {
 	fs.StringVar(&relayAddrsCSV, "relay-addrs", "", "Comma-separated static Circuit Relay v2 /p2p/<PeerID> multiaddrs")
 	fs.StringVar(&bootstrapPeersCSV, "bootstrap-peers", "", "Comma-separated Kademlia DHT bootstrap /p2p/<PeerID> multiaddrs")
 	fs.StringVar(&metricsAddr, "metrics-addr", "", "Optional loopback-only Prometheus /metrics listen address (e.g. 127.0.0.1:17422)")
+	fs.StringVar(&portMapping, "port-mapping", "", "Port mapping strategy: auto, upnp, natpmp, or off (default: config.toml/auto)")
+	fs.IntVar(&portMappingLease, "port-mapping-lease-seconds", 0, "Requested UPnP/NAT-PMP mapping lease in seconds (default: config.toml/3600, valid 60-86400)")
 	fs.BoolVar(&enableStremioBridge, "enable-stremio-bridge", false, "Enable opt-in loopback-only Stremio Addon Protocol v3 HTTP bridge")
 	fs.StringVar(&stremioToken, "stremio-token", "", "Optional high-entropy token for Stremio bridge (auto-generated if empty)")
 	fs.BoolVar(&showVersion, "version", false, "Print build version and exit")
@@ -94,6 +98,8 @@ func run(args []string) error {
 		RelayAddrs:              splitCSV(relayAddrsCSV),
 		BootstrapPeers:          splitCSV(bootstrapPeersCSV),
 		MetricsAddr:             metricsAddr,
+		PortMapping:             portMapping,
+		PortMappingLeaseSeconds: portMappingLease,
 		EnableStremioBridge:     enableStremioBridge,
 		StremioToken:            stremioToken,
 		Logger:                  logger,
