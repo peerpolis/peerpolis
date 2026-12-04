@@ -108,9 +108,9 @@ go vet ./...
 make workflow-test
 
 # Milestone branch + sibling worktree lifecycle
-make milestone-start ID=m16 SLUG=short-slug
+make milestone-start ID=<id> SLUG=<slug>
 make milestone-status
-make milestone-finish ID=m16
+make milestone-finish ID=<id>
 ```
 
 > **Note on `-race` vs. `CGO_ENABLED=0`:** Go's `-race` detector requires CGo at test time. Always run **both** `CGO_ENABLED=0 go build ./...` (to guarantee zero-CGo portability) and `go test -race ./...` (to catch data races in goroutines, libp2p handlers, and swarm state).
@@ -182,7 +182,7 @@ Follow this disciplined loop for every task or milestone so multiple milestones 
    * A milestone is **not done** until its specific **Verification** scenario in `SPEC.md` passes via an automated Go test (not just manual reasoning).
 6. **Parallel Hotspot Discipline, Rebase & Fast-Forward Landing:**
    * When multiple milestones run concurrently, defer `VERSION` / `internal/version/version_gen.go` / `packaging/arch/PKGBUILD` / `CHANGELOG.md` bumps and reconcile sequential SQLite migration numbering (`internal/storage/migrations/`) during the final rebase onto `main` inside the worktree so parallel branches never collide on shared counters.
-   * Inside the milestone worktree, verify `git status` and `git diff --stat` contain no untracked temporary artifacts (`.db`, `.db-wal`, keys, or compiled binaries), run `make version-check` if version-bearing files changed, stage all milestone files (`git add -A`), and commit using Conventional Commits (e.g., `feat(m16): ...`). The installed hooks (`pre-commit`, `post-commit`) run automatically; never pass `--no-verify`.
+   * Inside the milestone worktree, verify `git status` and `git diff --stat` contain no untracked temporary artifacts (`.db`, `.db-wal`, keys, or compiled binaries), run `make version-check` if version-bearing files changed, stage all milestone files (`git add -A`), and commit using Conventional Commits (e.g., `feat(<id>): ...`). The installed hooks (`pre-commit`, `post-commit`) run automatically; never pass `--no-verify`.
    * If `main` advanced while you worked, rebase inside the worktree (`git rebase main`), resolve any conflicts/migrations/version bumps there, and **re-run the Section 4 verification suite** before landing.
    * Land onto `main` via `./scripts/milestone.sh finish <id>` (or `make milestone-finish ID=<id>`). This verifies clean worktree & clean `main`, requires fast-forward eligibility (`git merge --ff-only`), triggers `.githooks/post-merge` to rebuild fresh `bin/*` binaries on `main`, removes the sibling worktree, and safely deletes the merged branch (`git branch -d`).
    * Never run `git push` automatically; leave remote pushes to the human maintainer after manual diff inspection.
