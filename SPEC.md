@@ -1004,3 +1004,35 @@ Development is structured into seven incremental milestones. Each milestone prod
   * **Drift Guard:** `make version-check` compares `VERSION` against the Go module constant, release script, `PKGBUILD`, and CI references, failing on any divergence. `scripts/release.sh` prefers `VERSION` over the current `git describe` fallback.
   * **Changelog:** `CHANGELOG.md` with one entry per milestone; tags and releases remain explicit human actions, and no automated `git push` is introduced.
 * **Verification:** `make version-check` fails on an intentionally drifted source and passes on a clean tree; `peerpolis-cli --version`, `GetNodeStatus.version`, release archive names, and `PKGBUILD pkgver` all report the same semantic version; `make proto-check` and the standard verification loop stay green under `CGO_ENABLED=0`.
+
+### Milestone 16 (Core Repo): UPnP / NAT-PMP Port Mapping & Internet Reachability
+* **Goal:** Let peers behind consumer routers accept inbound connections without manual port forwarding by optionally mapping libp2p and public data-plane ports, and expose trustworthy mapping/reachability status for diagnostics.
+* **Packages:** `proto/peerpolis/v1/api.proto`, `internal/network/` (`portmapping.go`, `portmapping_test.go`), `internal/control/host.go`, `internal/data/swarm_engine.go`, `internal/config/config.go`, `internal/diag/`, `internal/api/grpc_server.go`.
+* **Deliverables:**
+  * **Mapping Engine:** optional UPnP-IGD (`goupnp`) and NAT-PMP (`go-nat-pmp`) mappers behind an injectable interface, with lease renewal, release on shutdown, and zero CGo.
+  * **Configuration:** `[network] port_mapping = "auto" | "upnp" | "natpmp" | "off"` (default `auto`) plus lease duration; disabled when `--disable-nat` or forced-private reachability is active.
+  * **Ports Covered:** libp2p TCP and QUIC/UDP listeners plus the public BitTorrent listener; map only actually bound ports and rebind when configuration changes.
+  * **Diagnostics Telemetry:** mapping status (active protocol, external IP, mapped ports, lease expiry, last error, attempt count) and an `internet_reachable` derivation combining AutoNAT, observed addresses, and mapping state.
+  * **Safety:** never map when the user disabled NAT traversal; never expose mappings for `ISOLATED`/private content; release mappings on clean shutdown and on lease failure.
+* **Verification:** Hermetic tests with fake UPnP-IGD and NAT-PMP gateways (SSDP/HTTP and UDP fixtures) covering discovery, mapping, renewal, expiry, release, disabled/private modes, and diagnostics JSON, under `CGO_ENABLED=0` and `-race`.
+
+### Milestone 17 (Core Repo): Connection & Tracker Diagnostics Telemetry
+* **Goal:** Make the daemon disclose who is connected, in which direction, over which transport, and what trackers are doing, so clients can render actionable network diagnostics without exposing secrets.
+* **Packages:** `proto/peerpolis/v1/api.proto` (new `PeerConnectionInfo`, `TrackerStatusInfo`, extended `GetDiagnosticsResponse`), `internal/control/` (connection snapshot), `internal/data/` (tracker status for external swarms), `internal/diag/`, `internal/api/grpc_server.go`.
+* **Deliverables:**
+  * **Connection Inventory:** per-peer entry with short peer ID, direction (`inbound`/`outbound`), transport (TCP/QUIC), relay vs direct, opened/last-activity timestamps, active streams/protocols, and bytes transferred; bounded and paginated.
+  * **Direction & Protocol Counters:** inbound and outbound totals split by libp2p protocol and data-plane plane (private/public), plus counts of peers discovered via PrivatePEX, DHT, and mDNS.
+  * **Tracker Telemetry:** for external public swarms, sanitized tracker host/state, last announce result or categorized error, next announce estimate, and peer/seeder counts; full URLs and passkeys are never returned or logged.
+  * **Limits:** cap entries and payload sizes, deduplicate, and make output deterministic for tests.
+* **Verification:** Hermetic tests using fake libp2p connections and tracker fixtures covering direction classification, protocol counts, sanitization, pagination/limits, and empty states, under `CGO_ENABLED=0` and `-race`.
+
+### Milestone 18 (Core Repo): Debrid Gateway Role — Proposal & Protocol Design (Phase 0)
+* **Goal:** Evaluate and specify an optional "Debrid gateway" role in which a peer with provider credentials caches content and serves it (and search results) to other authorized peers, without violating reciprocity, privacy, or provider terms.
+* **Packages:** `SPEC.md` (new design section), `proto/peerpolis/v1/` (draft messages only if approved), `internal/data/` (analysis of existing external/Debrid handoff), `docs/` (threat model).
+* **Deliverables:**
+  * **Problem & Options Analysis:** compare (a) provider clients inside the daemon, (b) a gateway sidecar, and (c) client-mediated gateway; document that the daemon currently has no provider clients or secure secret store and that clients hold the credentials.
+  * **Role & Protocol Design:** authenticated `/peerpolis/debrid/1.0.0` flows for remote search proxy, cache-on-request, relayed streaming (bytes, never a provider URL), job status, and cancellation; request authorization (explicit allowlist and/or group membership), quotas, backpressure, and abuse/DoS limits.
+  * **Economics & Policy:** bandwidth/storage accounting between peers, reciprocity implications, provider ToS/legal constraints, cache retention, and failure modes (provider down, quota exhausted, requester disconnects).
+  * **Privacy & Threat Model:** IP/usage correlation, credential isolation, search-result leakage, malicious gateway behavior, and sybil/abuse scenarios with mitigations.
+  * **Phased Plan:** Phase 1 protocol skeleton + authorized search; Phase 2 cache-on-request; Phase 3 relayed streaming; explicit approval gate before implementation.
+* **Verification:** Design review against the no-leech-only, collective-benefit, isolation, and secret-hygiene invariants, with a checklist confirming every proposed flow preserves public reciprocity and never exposes provider credentials or signed URLs to requesters. No production code lands in this milestone.
