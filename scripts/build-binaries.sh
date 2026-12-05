@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the local PeerPolis binaries into bin/ with CGO_ENABLED=0.
 #
-# Shared by `make bin` and the post-commit hook. Local binaries intentionally
+# Shared by `make bin` and the landing build. Local binaries intentionally
 # keep the development version (releaseVersion + "+dev"); only Commit and
 # BuildDate are injected here. Release artifacts use scripts/release.sh.
 #

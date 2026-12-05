@@ -159,7 +159,8 @@ Useful targets:
 | `make cross-check` | Cross-compile all binaries for linux/amd64, linux/arm64, windows/amd64, darwin/arm64 |
 | `make release-build` | Reproducible archives in `dist/` (see `RELEASING.md`) |
 | `make chaos-test` / `make chaos-docker` | Network-chaos testbed |
-| `make hooks-install` | Install the versioned pre-commit/post-commit hooks |
+| `make verify` | Full verification loop + artifacts (`make check` + `make bin`); writes the marker `milestone.sh finish` requires (clean committed tree) |
+| `make hooks-install` | Install the versioned pre-commit/post-merge hooks |
 
 ---
 

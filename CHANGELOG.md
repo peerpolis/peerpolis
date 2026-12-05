@@ -6,6 +6,10 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Artifact builds are deferred to milestone readiness and landing: `make verify` runs the full verification loop and writes a tree-keyed marker, `scripts/milestone.sh finish` refuses to land without it, and the `post-merge` landing build refreshes `bin/*`. The per-commit `post-commit` hook is removed because a rebase replays it once per commit (and `git commit --amend` fires it too); `PEERPOLIS_SKIP_VERIFY_GATE=1` and `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` remain emergency-only escape hatches.
+
 ## [0.16.0] - 2026-12-04
 
 ### Milestone

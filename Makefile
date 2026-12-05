@@ -5,7 +5,7 @@ PROTO_FILES := $(PROTO_DIR)/peerpolis/v1/core.proto $(PROTO_DIR)/peerpolis/v1/ap
 COMMANDS := peerpolisd peerpolis-cli peerpolis-relay peerpolis-tui
 PLATFORMS := linux/amd64 linux/arm64 windows/amd64 darwin/arm64
 
-.PHONY: proto proto-check version version-check version-check-test version-surfaces build bin test test-race fmt vet check clean cross-check chaos-test chaos-docker release-build hooks-install milestone-start milestone-status milestone-finish milestone-abort workflow-test
+.PHONY: proto proto-check version version-check version-check-test version-surfaces build bin test test-race fmt vet check clean cross-check chaos-test chaos-docker release-build verify hooks-install milestone-start milestone-status milestone-finish milestone-abort workflow-test
 
 proto:
 	@mkdir -p pkg/protocol/v1
@@ -69,6 +69,9 @@ vet:
 	go vet ./...
 
 check: proto version-check build test test-race vet
+
+verify: check bin
+	./scripts/verify-state.sh write bin
 
 cross-check:
 	@set -eu; \

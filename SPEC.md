@@ -655,13 +655,14 @@ peerpolis/
 ├── go.mod
 ├── go.sum
 ├── Makefile                        # Protobuf codegen, build, test, lint
-├── .githooks/                      # Versioned Git hooks (pre-commit proto gate, post-commit build)
+├── .githooks/                      # Versioned Git hooks (pre-commit proto gate, post-merge landing build)
 ├── scripts/
 │   ├── proto-gate.sh               # Bindings <-> .proto lock (--check / --hook)
-│   ├── build-binaries.sh           # Builds bin/ with zero-CGo (shared by make bin and hook)
-│   ├── post-commit-build.sh        # Rebuilds bin/ after every commit
+│   ├── build-binaries.sh           # Builds bin/ with zero-CGo (shared by make bin and landing build)
+│   ├── post-commit-build.sh        # Landing build: rebuilds bin/ after a fast-forward landing
+│   ├── verify-state.sh             # Verification marker for make verify (write/check/show)
 │   └── install-git-hooks.sh        # Sets core.hooksPath=.githooks
-├── bin/                            # Local binaries rebuilt post-commit (gitignored)
+├── bin/                            # Local binaries rebuilt by make verify / landing (gitignored)
 ├── proto/
 │   └── peerpolis/v1/
 │       ├── core.proto              # Wire schemas (Identity, Groups, Contracts, Channels)
@@ -809,15 +810,14 @@ type SearchIndex interface {
 
 ### 6.3. Automated Contract & Build Gates
 
-Local commits, parallel milestone worktrees, and fast-forward landings onto `main` are guarded by three versioned Git hooks plus `scripts/milestone.sh`, installed once per clone with `./scripts/install-git-hooks.sh` (sets `core.hooksPath = .githooks`, inherited automatically by every linked worktree):
+Local commits, parallel milestone worktrees, and fast-forward landings onto `main` are guarded by two versioned Git hooks plus `scripts/milestone.sh`, installed once per clone with `./scripts/install-git-hooks.sh` (sets `core.hooksPath = .githooks`, inherited automatically by every linked worktree):
 
 | Hook | Script | Guarantee |
 | :--- | :--- | :--- |
 | `pre-commit` | `scripts/branch-guard.sh` + `scripts/proto-gate.sh --hook` | Blocks accidental direct non-doc commits onto `main` (override: `PEERPOLIS_ALLOW_MAIN_COMMIT=1`) and guarantees `pkg/protocol/v1/` is always generated from `proto/peerpolis/v1/`; stale bindings are regenerated and staged before the commit is created. |
-| `post-commit` | `scripts/post-commit-build.sh` | `bin/peerpolisd`, `bin/peerpolis-cli`, `bin/peerpolis-relay`, and `bin/peerpolis-tui` are rebuilt with `CGO_ENABLED=0` from the commit that just landed in the active worktree. |
-| `post-merge` | `scripts/post-commit-build.sh` | Rebuilds `bin/*` with `CGO_ENABLED=0` on `main` after a fast-forward milestone landing (`scripts/milestone.sh finish <id>` / `git merge --ff-only`), since Git does not run `post-commit` on fast-forward merges. |
+| `post-merge` | `scripts/post-commit-build.sh` | The only automatic build: rebuilds `bin/*` with `CGO_ENABLED=0` on `main` after a fast-forward milestone landing (`scripts/milestone.sh finish <id>` / `git merge --ff-only`) and appends to `bin/post-commit-build.log`. |
 
-`scripts/milestone.sh` (`start`, `status`, `finish`, `abort`) manages one isolated milestone branch (`milestone/<id>[-<slug>]`) in a direct sibling `git worktree` (`../peerpolis-<id>`) so multiple milestones can run in parallel without polluting `main`. `scripts/proto-gate.sh --check` (exposed as `make proto-check`) performs the bindings/source comparison hermetically, without writing to the tree, and is the mode used by CI and agents. The gate fails closed when the `protoc` toolchain is missing and never permits hand-edited generated files to survive a commit. Post-commit/post-merge builds write `bin/post-commit-build.log`; `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` is an emergency-only escape hatch.
+`scripts/milestone.sh` (`start`, `status`, `finish`, `abort`) manages one isolated milestone branch (`milestone/<id>[-<slug>]`) in a direct sibling `git worktree` (`../peerpolis-<id>`) so multiple milestones can run in parallel without polluting `main`. `scripts/proto-gate.sh --check` (exposed as `make proto-check`) performs the bindings/source comparison hermetically, without writing to the tree, and is the mode used by CI and agents. The gate fails closed when the `protoc` toolchain is missing and never permits hand-edited generated files to survive a commit. `scripts/milestone.sh finish` refuses to land a branch whose tip tree has no matching `make verify` marker (emergency override: `PEERPOLIS_SKIP_VERIFY_GATE=1`). Artifacts are built at exactly two points: `make verify` at milestone readiness (full check + `bin/`, writes the marker) and the `post-merge` landing build on `main` (writes `bin/post-commit-build.log`). There is no `post-commit` build, because `git rebase` fires it once per replayed commit and `git commit --amend` fires it too. `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` remains the emergency-only escape hatch for the landing build.
 
 ---
 
@@ -847,7 +847,7 @@ Development is structured into seven incremental milestones. Each milestone prod
 * **Packages:** `proto/`, `pkg/protocol/v1`, `internal/config`, `internal/crypto`, `internal/storage` (SQLite schema + migrations).
 * **Deliverables:**
   * `Makefile` generating Go code from `core.proto` and `api.proto`.
-  * Versioned commit gates (`.githooks/`, `scripts/proto-gate.sh`, `scripts/post-commit-build.sh`) so generated bindings cannot drift and local `bin/` binaries always match the newest commit.
+  * Versioned commit gates (`.githooks/`, `scripts/proto-gate.sh`, `scripts/post-commit-build.sh`) so generated bindings cannot drift and local `bin/` binaries always match the last verified or landed commit.
   * Key generation (`UserKey`, `NodeKey`, `DeviceCertificate` signing/verification).
   * `XChaCha20-Poly1305` group envelope encryption, `SwarmAuthToken` derivation, and deterministic Rendezvous Hashing (HRW).
   * Unit tests covering key derivation, envelope encryption, HRW peer selection, and SQLite FTS5 triggers.

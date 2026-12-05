@@ -251,6 +251,22 @@ cmd_finish() {
     exit 1
   fi
 
+  # Verification gate: never merge a tree that was not verified.
+  if [[ "${PEERPOLIS_SKIP_VERIFY_GATE:-0}" == "1" ]]; then
+    echo "milestone: WARNING: verification gate bypassed (PEERPOLIS_SKIP_VERIFY_GATE=1)." >&2
+  else
+    if ! "${wt_dir}/scripts/verify-state.sh" check --dir "${wt_dir}"; then
+      die "VERIFICATION GATE FAILED — no fresh verification for the tree being landed.
+  Run inside the worktree, on the committed tree:
+    cd \"${wt_dir}\" && make verify
+  Verification must run after the final commit, and again after any rebase that changed content.
+  Emergency override (human-approved only): PEERPOLIS_SKIP_VERIFY_GATE=1"
+    fi
+    local marker_line
+    marker_line="$("${wt_dir}/scripts/verify-state.sh" show --dir "${wt_dir}")"
+    echo "milestone: verification ok (${marker_line})"
+  fi
+
   local caller_pwd="${PWD}"
   cd "${PRIMARY_REPO}"
 

@@ -1,19 +1,25 @@
 #!/usr/bin/env bash
-# Post-commit build for the PeerPolis core repository.
+# Landing build for the PeerPolis core repository.
 #
-# Rebuilds every local binary into bin/ after a commit lands, so the newest
-# commit is always directly testable without a manual build step. The build
-# stays zero-CGo and writes a log to bin/post-commit-build.log.
+# Runs from the `post-merge` hook after a fast-forward milestone landing onto
+# `main` (scripts/milestone.sh finish) and rebuilds every local binary into
+# bin/, so the checkout that keeps the artifacts always matches the landed
+# commit. The build stays zero-CGo and writes bin/post-commit-build.log.
+#
+# There is deliberately no per-commit build: `git rebase` fires `post-commit`
+# once per replayed commit and `git commit --amend` fires it too, so a
+# per-commit build multiplies rebuilds for content that is already identical.
+# Verification builds happen on demand via `make verify`.
 #
 # Environment:
-#   PEERPOLIS_SKIP_POST_COMMIT_BUILD=1   Skip the build (emergency only).
+#   PEERPOLIS_SKIP_POST_COMMIT_BUILD=1   Skip the landing build (emergency only).
 set -euo pipefail
 
 REPO="$(git rev-parse --show-toplevel)"
 cd "${REPO}"
 
 if [[ "${PEERPOLIS_SKIP_POST_COMMIT_BUILD:-0}" == "1" ]]; then
-  echo "post-commit: build skipped (PEERPOLIS_SKIP_POST_COMMIT_BUILD=1)."
+  echo "landing build: skipped (PEERPOLIS_SKIP_POST_COMMIT_BUILD=1)."
   exit 0
 fi
 
@@ -23,14 +29,14 @@ mkdir -p "${BIN_DIR}"
 
 status=0
 {
-  echo "post-commit build at $(git rev-parse --short HEAD) ($(git show -s --format=%s HEAD))"
+  echo "landing build at $(git rev-parse --short HEAD) ($(git show -s --format=%s HEAD))"
   ./scripts/build-binaries.sh
-  echo "post-commit build OK"
+  echo "landing build OK"
 } 2>&1 | tee "${LOG}" || status=${PIPESTATUS[0]}
 
 if [[ ${status} -ne 0 ]]; then
-  echo "post-commit: BUILD FAILED (log: ${REPO}/${LOG})" >&2
+  echo "landing build: BUILD FAILED (log: ${REPO}/${LOG})" >&2
   exit "${status}"
 fi
 
-echo "post-commit: fresh binaries in ${REPO}/${BIN_DIR}/ (log: ${REPO}/${LOG})"
+echo "landing build: fresh binaries in ${REPO}/${BIN_DIR}/ (log: ${REPO}/${LOG})"
