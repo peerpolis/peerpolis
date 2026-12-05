@@ -378,22 +378,32 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	}
 	n.swarmEngine = swarmEngine
 
+	// Milestone 18.1: durable lifecycle store (migration 009). It backs
+	// ListDebridSourceRequests and makes restart recovery truthful.
+	sourceStore, err := source.NewSQLStore(db.SQL())
+	if err != nil {
+		return nil, fmt.Errorf("init debrid source store: %w", err)
+	}
+
 	// Milestone 18: optional owner-account Debrid source role. The role is inert
 	// unless [source].enabled is true; the provider key never enters the daemon.
 	sourceSvc, err := source.New(source.Config{
-		Enabled:            fileCfg.Source.Enabled,
-		Policy:             fileCfg.Source.Policy,
-		Allowlist:          append([]string(nil), fileCfg.Source.Allowlist...),
-		MaxFileBytes:       fileCfg.Source.MaxFileBytes,
-		MaxConcurrentFills: fileCfg.Source.MaxConcurrentFills,
-		QueueSize:          fileCfg.Source.QueueSize,
-		RequestsPerMinute:  fileCfg.Source.RequestsPerMinute,
-		MaxRequestsPerDay:  fileCfg.Source.MaxRequestsPerDay,
-		DailyBudgetBytes:   fileCfg.Source.DailyBudgetBytes,
-		DailyMaxFills:      fileCfg.Source.DailyMaxFills,
-		RetentionSeconds:   fileCfg.Source.RetentionSeconds,
-		MaxCacheBytes:      fileCfg.Source.MaxCacheBytes,
-		FillTimeoutSeconds: fileCfg.Source.FillTimeoutSeconds,
+		Enabled:                  fileCfg.Source.Enabled,
+		Policy:                   fileCfg.Source.Policy,
+		Allowlist:                append([]string(nil), fileCfg.Source.Allowlist...),
+		MaxFileBytes:             fileCfg.Source.MaxFileBytes,
+		MaxConcurrentFills:       fileCfg.Source.MaxConcurrentFills,
+		QueueSize:                fileCfg.Source.QueueSize,
+		RequestsPerMinute:        fileCfg.Source.RequestsPerMinute,
+		MaxRequestsPerDay:        fileCfg.Source.MaxRequestsPerDay,
+		DailyBudgetBytes:         fileCfg.Source.DailyBudgetBytes,
+		DailyMaxFills:            fileCfg.Source.DailyMaxFills,
+		RetentionSeconds:         fileCfg.Source.RetentionSeconds,
+		MaxCacheBytes:            fileCfg.Source.MaxCacheBytes,
+		FillTimeoutSeconds:       fileCfg.Source.FillTimeoutSeconds,
+		VerificationGraceSeconds: fileCfg.Source.VerificationGraceSeconds,
+		HistoryRetentionSeconds:  fileCfg.Source.HistoryRetentionSeconds,
+		HistoryMaxEntries:        fileCfg.Source.HistoryMaxEntries,
 	}, source.Deps{
 		Host:         host,
 		Identity:     id,
@@ -403,7 +413,10 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		PublicBTAddrs: func() []string {
 			return sourceHintAddrs(swarmEngine.PublicListenAddr())
 		},
-		Logger: logger,
+		Logger:        logger,
+		MetaInfo:      swarmEngine,
+		CloseTransfer: swarmEngine.CloseTransfer,
+		Store:         sourceStore,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("init debrid source role: %w", err)

@@ -42,7 +42,9 @@ func sanitizeReason(reason string) string {
 	case errUnauthorized, errPolicyDenied, errQuotaExceeded, errBudgetExhausted,
 		errInvalidHash, errInvalidMetainfo, errFileTooLarge, errQueueFull,
 		errOwnerOffline, errProviderUnavail, errProviderRateLimit, errProviderNoCache,
-		errTimeout, errCancelled, errInternal:
+		errTimeout, errCancelled, errInternal,
+		errMetaInfoUnavailable, errUnverified, errInterrupted,
+		errAlreadyTerminal, errNotCancellable, errUnsupported:
 		return reason
 	default:
 		return errInternal

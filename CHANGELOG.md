@@ -10,6 +10,63 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 - Artifact builds are deferred to milestone readiness and landing: `make verify` runs the full verification loop and writes a tree-keyed marker, `scripts/milestone.sh finish` refuses to land without it, and the `post-merge` landing build refreshes `bin/*`. The per-commit `post-commit` hook is removed because a rebase replays it once per commit (and `git commit --amend` fires it too); `PEERPOLIS_SKIP_VERIFY_GATE=1` and `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` remain emergency-only escape hatches.
 
+## [0.20.0] - 2026-12-05
+
+### Milestone
+
+Milestone 18.1 — Debrid Source Completion: Dead-Torrent Fills & Request Lifecycle
+([SPEC.md §8 M18.1](SPEC.md#milestone-181-core-repo-debrid-source-completion--dead-torrent-fills--request-lifecycle)).
+
+### Added
+
+- `DebridSourceFillEvent` carries the daemon-resolved `file_path`, `file_size`,
+  `mime_type`, `metadata_source` and a bounded `files[]` summary, so an owner
+  client can mint a provider link for metadata-cached or requester-supplied
+  torrents without a public-swarm lookup.
+- `InspectExternalTorrentRequest.metainfo` (hash-verified, <= 2 MiB) resolves a
+  torrent the owner client obtained elsewhere; only verified metainfo is
+  write-through cached in the manifests directory.
+- Local RPCs `CancelDebridSource` and `ListDebridSourceRequests`; requester-side
+  `wireCancel`; owner-side cancel that stops the daemon-side fetch through the
+  existing `CloseTransfer` path.
+- Persisted Debrid source request/fill lifecycle (migration
+  `009_debrid_source_requests.sql`), bounded history, role-scoped listing and
+  deterministic keyset pagination.
+- CLI `source info|status|requests|cancel|request`.
+- Error categories `METAINFO_UNAVAILABLE`, `UNVERIFIED`, `INTERRUPTED`,
+  `ALREADY_TERMINAL`, `NOT_CANCELLABLE`, `UNSUPPORTED`.
+- Configuration `[source] verification_grace_seconds`, `history_retention_seconds`
+  and `history_max_entries`.
+
+### Changed
+
+- A fill is reported `VERIFIED` only after `TRANSFER_STATE_SEEDING`; a transfer
+  that merely completed is reported `FAILED`/`UNVERIFIED` after the verification
+  grace period.
+- Provider budget is charged with the bytes actually fetched for every
+  provider-linked fill (verified, failed, timed out, cancelled), not only for
+  verified fills; counters are never decremented.
+- A last-requester disconnect cancels a queued/fetching fill; a retained
+  `VERIFIED` fill still follows the owner retention policy.
+- Restart marks every non-terminal request/fill `FAILED`/`INTERRUPTED`, releases
+  retention markers, and never resumes provider spend.
+
+### Fixed
+
+- Requester cancellation no longer leaves an already-dispatched owner fill
+  running silently.
+- The documented “decoder rejects unknown fields” claim in
+  `docs/debrid-gateway/README.md` was incorrect and has been corrected.
+
+### Verification
+
+- Hermetic Go tests under `CGO_ENABLED=0` and `-race` covering metainfo trust
+  (size, v1/v2 hash, piece layers, path safety, no unverified persistence),
+  fill-event path resolution, the six-row cancellation matrix, idempotency and
+  races, budget charging, restart recovery, list ordering/pagination/privacy,
+  and the adversarial rows.
+- `make verify`, `make proto-check` and `make version-check` pass.
+
 ## [0.19.0] - 2026-12-05
 
 ### Milestone

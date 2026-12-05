@@ -113,8 +113,12 @@ func mapDebridSourceError(op string, err error) error {
 		return status.Errorf(codes.PermissionDenied, "%s: %s", op, category)
 	case "QUOTA_EXCEEDED", "BUDGET_EXHAUSTED", "QUEUE_FULL":
 		return status.Errorf(codes.ResourceExhausted, "%s: %s", op, category)
-	case "INVALID_HASH", "INVALID_METAINFO", "FILE_TOO_LARGE":
+	case "INVALID_HASH", "INVALID_METAINFO", "FILE_TOO_LARGE", "METAINFO_UNAVAILABLE":
 		return status.Errorf(codes.InvalidArgument, "%s: %s", op, category)
+	case "UNVERIFIED", "INTERRUPTED", "ALREADY_TERMINAL", "NOT_CANCELLABLE":
+		return status.Errorf(codes.FailedPrecondition, "%s: %s", op, category)
+	case "UNSUPPORTED":
+		return status.Errorf(codes.Unimplemented, "%s: %s", op, category)
 	case "TIMEOUT":
 		return status.Errorf(codes.DeadlineExceeded, "%s: %s", op, category)
 	case "CANCELLED":
@@ -123,5 +127,102 @@ func mapDebridSourceError(op string, err error) error {
 		return status.Errorf(codes.Unavailable, "%s: %s", op, category)
 	default:
 		return status.Errorf(codes.Internal, "%s: %s", op, category)
+	}
+}
+
+// CancelDebridSource cancels the local requester request and/or owner fill for
+// an id. The response is always built from the post-transition state; it never
+// claims the owner stopped a fill that is still running.
+func (s *GRPCServer) CancelDebridSource(ctx context.Context, req *pbv1.CancelDebridSourceRequest) (*pbv1.CancelDebridSourceResponse, error) {
+	if s.debridSource == nil {
+		return nil, status.Error(codes.FailedPrecondition, "debrid source role is not configured")
+	}
+	requestID := strings.TrimSpace(req.GetRequestId())
+	if requestID == "" {
+		return nil, status.Error(codes.InvalidArgument, "cancel debrid source: request_id is required")
+	}
+	role := req.GetRole()
+	switch role {
+	case pbv1.DebridSourceRole_DEBRID_SOURCE_ROLE_UNSPECIFIED,
+		pbv1.DebridSourceRole_DEBRID_SOURCE_ROLE_REQUESTER,
+		pbv1.DebridSourceRole_DEBRID_SOURCE_ROLE_OWNER:
+	default:
+		return nil, status.Error(codes.InvalidArgument, "cancel debrid source: invalid role")
+	}
+	outcomes, err := s.debridSource.CancelRequest(ctx, requestID, role)
+	if err != nil {
+		if errors.Is(err, source.ErrRequestNotFound) {
+			return nil, status.Error(codes.NotFound, "cancel debrid source: request not found")
+		}
+		return nil, mapDebridSourceError("cancel debrid source", err)
+	}
+	return &pbv1.CancelDebridSourceResponse{Outcomes: outcomes}, nil
+}
+
+// ListDebridSourceRequests returns persisted requester requests and/or owner
+// fills with deterministic keyset pagination.
+func (s *GRPCServer) ListDebridSourceRequests(ctx context.Context, req *pbv1.ListDebridSourceRequestsRequest) (*pbv1.ListDebridSourceRequestsResponse, error) {
+	if s.debridSource == nil {
+		return nil, status.Error(codes.FailedPrecondition, "debrid source role is not configured")
+	}
+	role := req.GetRole()
+	var filterRole source.Role
+	switch role {
+	case pbv1.DebridSourceRole_DEBRID_SOURCE_ROLE_UNSPECIFIED:
+	case pbv1.DebridSourceRole_DEBRID_SOURCE_ROLE_REQUESTER:
+		filterRole = source.RoleRequester
+	case pbv1.DebridSourceRole_DEBRID_SOURCE_ROLE_OWNER:
+		filterRole = source.RoleOwner
+	default:
+		return nil, status.Error(codes.InvalidArgument, "list debrid source requests: invalid role")
+	}
+	states := make([]string, 0, len(req.GetStates()))
+	for _, st := range req.GetStates() {
+		name, ok := sourceStateName(st)
+		if !ok {
+			return nil, status.Error(codes.InvalidArgument, "list debrid source requests: invalid state")
+		}
+		states = append(states, name)
+	}
+	filter := source.ListFilter{
+		Role:      filterRole,
+		States:    states,
+		Limit:     int(req.GetLimit()),
+		PageToken: strings.TrimSpace(req.GetPageToken()),
+	}
+	if ms := req.GetUpdatedSinceMs(); ms > 0 {
+		filter.UpdatedSince = time.UnixMilli(ms).UTC()
+	}
+	rows, next, err := s.debridSource.ListRequests(ctx, filter)
+	if err != nil {
+		if strings.Contains(err.Error(), "page token") {
+			return nil, status.Error(codes.InvalidArgument, "list debrid source requests: invalid page_token")
+		}
+		return nil, mapDebridSourceError("list debrid source requests", err)
+	}
+	return &pbv1.ListDebridSourceRequestsResponse{Requests: rows, NextPageToken: next}, nil
+}
+
+// sourceStateName maps the wire enum to the canonical persisted state string.
+func sourceStateName(st pbv1.DebridSourceState) (string, bool) {
+	switch st {
+	case pbv1.DebridSourceState_DEBRID_SOURCE_STATE_QUEUED:
+		return "QUEUED", true
+	case pbv1.DebridSourceState_DEBRID_SOURCE_STATE_FETCHING:
+		return "FETCHING", true
+	case pbv1.DebridSourceState_DEBRID_SOURCE_STATE_VERIFIED:
+		return "VERIFIED", true
+	case pbv1.DebridSourceState_DEBRID_SOURCE_STATE_SEEDING:
+		return "SEEDING", true
+	case pbv1.DebridSourceState_DEBRID_SOURCE_STATE_EXPIRED:
+		return "EXPIRED", true
+	case pbv1.DebridSourceState_DEBRID_SOURCE_STATE_FAILED:
+		return "FAILED", true
+	case pbv1.DebridSourceState_DEBRID_SOURCE_STATE_CANCELLED:
+		return "CANCELLED", true
+	case pbv1.DebridSourceState_DEBRID_SOURCE_STATE_REJECTED:
+		return "REJECTED", true
+	default:
+		return "", false
 	}
 }

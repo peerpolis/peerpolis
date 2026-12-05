@@ -33,6 +33,23 @@ const (
 	maxMetainfoBytes = 2 * 1024 * 1024
 	// maxControlBytes bounds ordinary control messages.
 	maxControlBytes = 64 * 1024
+	// maxFillFiles bounds the fill-event file summary sent to the owner client.
+	maxFillFiles = 2000
+	// maxFillFileBytes bounds the serialized fill-event file summary.
+	maxFillFileBytes = 512 * 1024
+)
+
+// Wire capabilities are additive strings exchanged in hello/hello_ack. Unknown
+// values are ignored and the absence of a value means "not supported".
+const (
+	capabilityCancelFillV1 = "cancel_fill_v1"
+)
+
+// Cancel outcomes carried by wireStatus.cancel_outcome (Milestone 18.1).
+const (
+	cancelOutcomeStopped            = "STOPPED"
+	cancelOutcomeContinuesRetention = "CONTINUES_RETENTION"
+	cancelOutcomeAlreadyTerminal    = "ALREADY_TERMINAL"
 )
 
 // Wire message types.
@@ -76,6 +93,13 @@ const (
 	errTimeout           = "TIMEOUT"
 	errCancelled         = "CANCELLED"
 	errInternal          = "INTERNAL"
+	// Milestone 18.1 additive categories.
+	errMetaInfoUnavailable = "METAINFO_UNAVAILABLE"
+	errUnverified          = "UNVERIFIED"
+	errInterrupted         = "INTERRUPTED"
+	errAlreadyTerminal     = "ALREADY_TERMINAL"
+	errNotCancellable      = "NOT_CANCELLABLE"
+	errUnsupported         = "UNSUPPORTED"
 )
 
 // wireEnvelope is the JSON body inside one uvarint length-prefixed frame.
@@ -85,10 +109,11 @@ type wireEnvelope struct {
 }
 
 type wireHello struct {
-	Versions    []uint32 `json:"versions"`
-	DeviceCert  []byte   `json:"device_cert"`
-	ClientNonce []byte   `json:"client_nonce"`
-	IssuedAtMS  int64    `json:"issued_at_ms"`
+	Versions     []uint32 `json:"versions"`
+	DeviceCert   []byte   `json:"device_cert"`
+	ClientNonce  []byte   `json:"client_nonce"`
+	IssuedAtMS   int64    `json:"issued_at_ms"`
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 type wireHelloAck struct {
@@ -100,6 +125,7 @@ type wireHelloAck struct {
 	MaxConcurrent        uint32   `json:"max_concurrent"`
 	MaxRequestsPerMinute uint32   `json:"max_requests_per_minute"`
 	PeerAddrs            []string `json:"peer_addrs,omitempty"`
+	Capabilities         []string `json:"capabilities,omitempty"`
 }
 
 type wireRequest struct {
@@ -129,6 +155,7 @@ type wireStatus struct {
 	PeerAddrs     []string `json:"peer_addrs,omitempty"`
 	Metainfo      []byte   `json:"metainfo,omitempty"`
 	ErrorCode     string   `json:"error_code,omitempty"`
+	CancelOutcome string   `json:"cancel_outcome,omitempty"`
 }
 
 type wireCancel struct {
@@ -270,7 +297,14 @@ var (
 	errSourceBudgetErr    = errors.New("debrid source daily budget exhausted")
 	errSourceQueueErr     = errors.New("debrid source queue full")
 	errSourceNotFoundErr  = errors.New("debrid source request not found")
+	errMetaInfoUnavailErr = errors.New("debrid source metainfo unavailable")
+	errNotCancellableErr  = errors.New("debrid source request is not cancellable")
+	errAlreadyTerminalErr = errors.New("debrid source request is already terminal")
 )
+
+// ErrRequestNotFound is returned by the lifecycle API when no local row matches
+// the requested id and role. It is distinct from a terminal-but-existing row.
+var ErrRequestNotFound = errors.New("debrid source request not found")
 
 // CategoryOf maps internal source errors to the public error vocabulary used on
 // the wire and by the local gRPC API. It never returns provider detail.
@@ -299,6 +333,12 @@ func CategoryOf(err error) string {
 		return errQueueFull
 	case errors.Is(err, errSourceNotFoundErr):
 		return errInternal
+	case errors.Is(err, errMetaInfoUnavailErr):
+		return errMetaInfoUnavailable
+	case errors.Is(err, errNotCancellableErr):
+		return errNotCancellable
+	case errors.Is(err, errAlreadyTerminalErr):
+		return errAlreadyTerminal
 	default:
 		return errInternal
 	}

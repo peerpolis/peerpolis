@@ -37,6 +37,24 @@ type fillState struct {
 	transferID    string
 	terminal      bool
 
+	// Milestone 18.1: daemon-resolved file identity and lifecycle bookkeeping.
+	filePath       string
+	fileSize       uint64
+	mimeType       string
+	metadataSource pbv1.DebridSourceMetadataSource
+	files          []*pbv1.DebridSourceFile
+	filesTruncated bool
+
+	cancelRequested bool
+	cancelSource    string
+	cancelledCh     chan struct{}
+	cancelledOnce   sync.Once
+	bytesFetched    uint64
+	charged         bool
+	counted         bool
+	queuedCounted   bool
+	retainedUntil   time.Time
+
 	sessions      map[*ownerSession]struct{}
 	observedCh    chan struct{}
 	observedOnce  sync.Once
@@ -49,7 +67,7 @@ func fillKey(hash string, fileIndex int32) string {
 	return strings.ToLower(strings.TrimSpace(hash)) + "|" + fmt.Sprintf("%d", fileIndex)
 }
 
-func newFillState(requestID, hash string, fileIndex int32, expectedSize uint64, metainfo []byte, userID, peerID string, now time.Time) *fillState {
+func newFillState(requestID, hash string, fileIndex int32, expectedSize uint64, metainfo []byte, userID, peerID string, now time.Time, meta fillMeta) *fillState {
 	return &fillState{
 		requestID:       requestID,
 		key:             fillKey(hash, fileIndex),
@@ -62,10 +80,70 @@ func newFillState(requestID, hash string, fileIndex int32, expectedSize uint64, 
 		createdAt:       now,
 		updatedAt:       now,
 		state:           stateQueued,
+		filePath:        meta.FilePath,
+		fileSize:        meta.FileSize,
+		mimeType:        meta.MimeType,
+		metadataSource:  meta.Source,
+		files:           meta.Files,
+		filesTruncated:  meta.FilesTruncated,
 		sessions:        make(map[*ownerSession]struct{}),
 		observedCh:      make(chan struct{}),
 		declinedCh:      make(chan struct{}),
+		cancelledCh:     make(chan struct{}),
 	}
+}
+
+// applyMeta upgrades a deduped fill with metainfo resolved from a later
+// requester, so a hash-only first request does not pin the fill to "no
+// metadata" when another requester supplies it.
+func (f *fillState) applyMeta(meta fillMeta) {
+	if meta.Source == pbv1.DebridSourceMetadataSource_DEBRID_SOURCE_METADATA_SOURCE_NONE {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.terminal || f.metadataSource != pbv1.DebridSourceMetadataSource_DEBRID_SOURCE_METADATA_SOURCE_NONE {
+		return
+	}
+	f.filePath = meta.FilePath
+	f.fileSize = meta.FileSize
+	f.mimeType = meta.MimeType
+	f.metadataSource = meta.Source
+	f.files = meta.Files
+	f.filesTruncated = meta.FilesTruncated
+}
+
+func (f *fillState) isCancelled() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.cancelRequested
+}
+
+func (f *fillState) isTerminal() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.terminal
+}
+
+func (f *fillState) requestCancel(source string) bool {
+	f.mu.Lock()
+	if f.terminal || f.cancelRequested {
+		f.mu.Unlock()
+		return false
+	}
+	f.cancelRequested = true
+	if f.cancelSource == "" {
+		f.cancelSource = source
+	}
+	f.mu.Unlock()
+	f.cancelledOnce.Do(func() { close(f.cancelledCh) })
+	return true
+}
+
+func (f *fillState) snapshotBytes() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.bytesFetched
 }
 
 func (f *fillState) addSession(sess *ownerSession) {
@@ -148,6 +226,10 @@ type ownerSession struct {
 	stream network.Stream
 	userID string
 	peerID string
+	// requestID is the id the client supplied; fillRequestID is the deduped fill
+	// that actually serves it (they differ for attached duplicate requests).
+	requestID     string
+	fillRequestID string
 
 	mu     sync.Mutex
 	closed bool
@@ -225,6 +307,7 @@ func (s *Service) handleStream(st network.Stream) {
 		MaxConcurrent:        uint32(s.cfg.MaxConcurrentFills),
 		MaxRequestsPerMinute: uint32(s.cfg.RequestsPerMinute),
 		PeerAddrs:            s.publicPeerAddrs(),
+		Capabilities:         []string{capabilityCancelFillV1},
 	}
 	if err := writeFrame(st, wireTypeHelloAck, ack); err != nil {
 		_ = st.Reset()
@@ -261,25 +344,48 @@ func (s *Service) handleStream(st network.Stream) {
 		s.rejectStream(st, req.RequestID, errInvalidMetainfo)
 		return
 	}
+	meta, merr := s.resolveFillMeta(hash, req.FileIndex, req.Metainfo)
+	if merr != nil {
+		s.rejectStream(st, req.RequestID, errInvalidMetainfo)
+		return
+	}
+	if meta.Source != pbv1.DebridSourceMetadataSource_DEBRID_SOURCE_METADATA_SOURCE_NONE &&
+		req.ExpectedSize > 0 && meta.FileSize > 0 && req.ExpectedSize != meta.FileSize {
+		s.rejectStream(st, req.RequestID, errInvalidMetainfo)
+		return
+	}
 	requestID := strings.TrimSpace(req.RequestID)
 	if requestID == "" {
 		requestID = randomID()
 	}
-	session := &ownerSession{stream: st, userID: userID, peerID: remote.String()}
-	if !s.acceptRequest(session, requestID, hash, req.FileIndex, req.ExpectedSize, req.Metainfo, userID, remote) {
+	session := &ownerSession{stream: st, userID: userID, peerID: remote.String(), requestID: requestID}
+	f := s.acceptRequest(session, requestID, hash, req.FileIndex, req.ExpectedSize, req.Metainfo, userID, remote, meta)
+	if f == nil {
 		return
 	}
+	session.fillRequestID = f.requestID
 	defer func() {
-		s.detachSession(requestID, session)
+		s.detachSession(session.fillRequestID, session)
 		_ = st.Close()
 	}()
 	for {
-		typ, _, err := readFrame(br, maxFrameBytes)
+		typ, payload, err := readFrame(br, maxFrameBytes)
 		if err != nil {
+			// A dropped session loses interest: cancel the fill if nobody else wants it.
+			s.sessionLostInterest(session)
 			return
 		}
-		if typ == wireTypeCancel || typ == wireTypeHello {
-			s.detachSession(requestID, session)
+		switch typ {
+		case wireTypeCancel:
+			cancel, derr := decodePayload[wireCancel](payload)
+			if derr != nil || !s.cancelTargetsSession(session, cancel.RequestID) {
+				s.sessionLostInterest(session)
+				return
+			}
+			s.handleRequesterCancel(session)
+			return
+		case wireTypeHello:
+			s.sessionLostInterest(session)
 			return
 		}
 	}
@@ -291,62 +397,68 @@ func (s *Service) allowlisted(userID string) bool {
 	return s.allowlistedLocked(userID)
 }
 
-func (s *Service) acceptRequest(session *ownerSession, requestID, hash string, fileIndex int32, expectedSize uint64, metainfo []byte, userID string, remote peer.ID) bool {
+func (s *Service) acceptRequest(session *ownerSession, requestID, hash string, fileIndex int32, expectedSize uint64, metainfo []byte, userID string, remote peer.ID, meta fillMeta) *fillState {
 	now := s.clock().UTC()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		s.rejectStream(session.stream, requestID, errInternal)
-		return false
+		return nil
 	}
 	s.resetBudgetLocked(now)
 	if s.cfg.DailyMaxFills > 0 && s.budget.fills >= s.cfg.DailyMaxFills {
 		s.mu.Unlock()
 		s.rejectStream(session.stream, requestID, errBudgetExhausted)
-		return false
+		return nil
 	}
 	if s.cfg.DailyBudgetBytes > 0 && s.budget.bytes >= s.cfg.DailyBudgetBytes {
 		s.mu.Unlock()
 		s.rejectStream(session.stream, requestID, errBudgetExhausted)
-		return false
+		return nil
 	}
 	if err := s.checkRequesterUsageLocked(now, userID); err != nil {
 		s.mu.Unlock()
 		s.rejectStream(session.stream, requestID, errQuotaExceeded)
-		return false
+		return nil
 	}
 	key := fillKey(hash, fileIndex)
 	if existing := s.fills[key]; existing != nil && existing.isServingOrActive() {
 		existing.addSession(session)
+		existing.applyMeta(meta)
 		s.recordRequesterUsageLocked(now, userID)
 		s.mu.Unlock()
+		s.persistFill(existing)
+		session.fillRequestID = existing.requestID
 		_ = session.send(wireTypeAccepted, wireAccepted{RequestID: existing.requestID})
 		s.pushStatusTo(existing, session)
-		return true
+		return existing
 	}
 	if s.queued >= s.cfg.QueueSize {
 		s.mu.Unlock()
 		s.rejectStream(session.stream, requestID, errQueueFull)
-		return false
+		return nil
 	}
-	f := newFillState(requestID, hash, fileIndex, expectedSize, metainfo, userID, remote.String(), now)
+	f := newFillState(requestID, hash, fileIndex, expectedSize, metainfo, userID, remote.String(), now, meta)
 	f.addSession(session)
 	s.fills[key] = f
 	s.byRequest[requestID] = f
 	s.queued++
+	f.queuedCounted = true
 	s.recordRequesterUsageLocked(now, userID)
 	s.mu.Unlock()
 
+	session.fillRequestID = requestID
 	if err := session.send(wireTypeAccepted, wireAccepted{RequestID: requestID}); err != nil {
-		s.finishFill(f, stateCancelled, "", 0)
-		return false
+		s.finishFill(f, stateCancelled, errCancelled, 0)
+		return nil
 	}
+	s.persistFill(f)
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		s.runFill(f)
 	}()
-	return true
+	return f
 }
 
 func (s *Service) rejectStream(st network.Stream, requestID, reason string) {
@@ -365,22 +477,22 @@ func (s *Service) detachSession(requestID string, sess *ownerSession) {
 }
 
 func (s *Service) runFill(f *fillState) {
-	if !s.cfg.Enabled || f.sessionCount() == 0 {
-		s.finishFill(f, stateCancelled, "", 0)
+	if !s.cfg.Enabled || f.isTerminal() || f.isCancelled() || f.sessionCount() == 0 {
+		if !f.isTerminal() {
+			s.finishFill(f, stateCancelled, errCancelled, f.snapshotBytes())
+		}
 		return
 	}
 	select {
 	case s.sem <- struct{}{}:
 	case <-s.ctx.Done():
-		s.finishFill(f, stateCancelled, "", 0)
+		s.finishFill(f, stateCancelled, errCancelled, f.snapshotBytes())
 		return
 	}
 	defer func() { <-s.sem }()
 
 	s.mu.Lock()
-	if s.queued > 0 {
-		s.queued--
-	}
+	s.takeQueuedSlotLocked(f)
 	s.active++
 	s.mu.Unlock()
 	defer func() {
@@ -390,13 +502,25 @@ func (s *Service) runFill(f *fillState) {
 		}
 		s.mu.Unlock()
 	}()
+	if f.isTerminal() || f.isCancelled() {
+		return
+	}
+
+	// Persist hash-verified metainfo BEFORE dispatching the fill so a fast owner
+	// client calling OpenDebridPublicStream always finds the offline metadata.
+	if err := s.persistMetainfo(f); err != nil {
+		s.logger.Warn("debrid source metainfo persistence failed", "request_id", f.requestID, "err", err)
+	}
 
 	if !s.dispatchToOwner(f) {
+		if f.isCancelled() {
+			return
+		}
 		s.finishFill(f, stateFailed, errOwnerOffline, 0)
 		return
 	}
-	if err := s.persistMetainfo(f); err != nil {
-		s.logger.Debug("debrid source metainfo persistence skipped", "request_id", f.requestID, "err", err)
+	if f.isCancelled() {
+		return
 	}
 
 	timeout := time.Duration(s.cfg.FillTimeoutSeconds) * time.Second
@@ -407,11 +531,24 @@ func (s *Service) runFill(f *fillState) {
 		f.mu.Lock()
 		reason := f.declineReason
 		f.mu.Unlock()
-		s.finishFill(f, stateFailed, sanitizeReason(reason), 0)
+		s.finishFill(f, stateFailed, sanitizeReason(reason), f.snapshotBytes())
+	case <-f.cancelledCh:
+		return
 	case <-time.After(timeout):
-		s.finishFill(f, stateFailed, errTimeout, 0)
+		s.finishFill(f, stateFailed, errTimeout, f.snapshotBytes())
 	case <-s.ctx.Done():
-		s.finishFill(f, stateCancelled, errCancelled, 0)
+		s.finishFill(f, stateCancelled, errCancelled, f.snapshotBytes())
+	}
+}
+
+// takeQueuedSlotLocked releases the queue slot held by a fill (idempotent).
+func (s *Service) takeQueuedSlotLocked(f *fillState) {
+	if f == nil || !f.queuedCounted {
+		return
+	}
+	f.queuedCounted = false
+	if s.queued > 0 {
+		s.queued--
 	}
 }
 
@@ -434,12 +571,18 @@ func (s *Service) dispatchToOwner(f *fillState) bool {
 			return false
 		case <-s.ctx.Done():
 			return false
+		case <-f.cancelledCh:
+			return false
 		case <-f.declinedCh:
 			return true
 		}
 	}
 }
 
+// monitorTransfer follows the daemon-owned transfer. Only SEEDING proves full
+// cryptographic verification; COMPLETED means the HTTPS ingest finished but
+// piece verification has not, so it is bounded by the verification grace period
+// and never reported as VERIFIED.
 func (s *Service) monitorTransfer(f *fillState, timeout time.Duration) {
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
@@ -448,13 +591,21 @@ func (s *Service) monitorTransfer(f *fillState, timeout time.Duration) {
 	f.mu.Lock()
 	transferID := f.transferID
 	f.mu.Unlock()
+	grace := time.Duration(s.cfg.VerificationGraceSeconds) * time.Second
+	if grace <= 0 {
+		grace = timeout
+	}
+	var completedAt time.Time
 	for {
 		select {
 		case <-s.ctx.Done():
-			s.finishFill(f, stateCancelled, errCancelled, 0)
+			s.finishFill(f, stateCancelled, errCancelled, f.snapshotBytes())
+			return
+		case <-f.cancelledCh:
+			// Cancellation path already finalized the fill.
 			return
 		case <-deadline.C:
-			s.finishFill(f, stateFailed, errTimeout, 0)
+			s.finishFill(f, stateFailed, errTimeout, f.snapshotBytes())
 			return
 		case <-ticker.C:
 			status := s.deps.Transfers.Get(transferID)
@@ -462,6 +613,7 @@ func (s *Service) monitorTransfer(f *fillState, timeout time.Duration) {
 				continue
 			}
 			verified := status.GetBytesDownloaded()
+			s.trackFillBytes(f, verified)
 			switch status.GetState() {
 			case pbv1.TransferState_TRANSFER_STATE_ERROR:
 				s.finishFill(f, stateFailed, errProviderUnavail, verified)
@@ -469,12 +621,23 @@ func (s *Service) monitorTransfer(f *fillState, timeout time.Duration) {
 			case pbv1.TransferState_TRANSFER_STATE_CANCELED:
 				s.finishFill(f, stateCancelled, errCancelled, verified)
 				return
-			case pbv1.TransferState_TRANSFER_STATE_SEEDING, pbv1.TransferState_TRANSFER_STATE_COMPLETED:
+			case pbv1.TransferState_TRANSFER_STATE_SEEDING:
 				if verified == 0 {
 					verified = status.GetTotalBytes()
 				}
 				s.finishFill(f, stateVerified, "", verified)
 				return
+			case pbv1.TransferState_TRANSFER_STATE_COMPLETED:
+				// Ingest complete, verification not proven yet. Wait for SEEDING
+				// within the grace window, then fail honestly.
+				if completedAt.IsZero() {
+					completedAt = s.clock().UTC()
+				}
+				if s.clock().UTC().Sub(completedAt) >= grace {
+					s.finishFill(f, stateFailed, errUnverified, verified)
+					return
+				}
+				s.updateFillStatus(f, stateFetching, verified, "")
 			default:
 				s.updateFillStatus(f, stateFetching, verified, "")
 			}
@@ -482,9 +645,18 @@ func (s *Service) monitorTransfer(f *fillState, timeout time.Duration) {
 	}
 }
 
+func (s *Service) trackFillBytes(f *fillState, bytes uint64) {
+	f.mu.Lock()
+	if bytes > f.bytesFetched {
+		f.bytesFetched = bytes
+	}
+	f.mu.Unlock()
+}
+
 func (s *Service) updateFillStatus(f *fillState, state string, verified uint64, errCode string) {
 	f.setState(state, verified, errCode)
 	s.pushStatus(f)
+	s.persistFill(f)
 }
 
 // finishFill moves a fill to a terminal state exactly once, updates budgets and
@@ -501,21 +673,38 @@ func (s *Service) finishFill(f *fillState, state, errCode string, verified uint6
 	if verified > f.verifiedBytes {
 		f.verifiedBytes = verified
 	}
+	if verified > f.bytesFetched {
+		f.bytesFetched = verified
+	}
 	f.errorCode = errCode
 	f.updatedAt = now
 	terminal := isTerminalState(state)
 	f.terminal = terminal
+	charge := verified
+	chargeBytes := !f.charged && (f.transferID != "" || verified > 0)
+	if chargeBytes {
+		f.charged = true
+	}
+	var retainedUntil time.Time
+	if state == stateVerified {
+		retainedUntil = now.Add(time.Duration(s.cfg.RetentionSeconds) * time.Second)
+	}
+	f.retainedUntil = retainedUntil
 	f.mu.Unlock()
 
 	s.mu.Lock()
+	// Provider spend is charged with the bytes actually fetched on EVERY
+	// disposition (verified, failed, timed out, cancelled). Never refunded.
+	if chargeBytes && charge > 0 {
+		s.budget.bytes += charge
+	}
 	if state == stateVerified {
-		s.budget.bytes += verified
-		s.budget.fills++
-		s.retention[f.key] = now.Add(time.Duration(s.cfg.RetentionSeconds) * time.Second)
+		s.retention[f.key] = retainedUntil
 		s.retainedBytes[f.key] = verified
 		s.retainedTotal += verified
 	}
 	if terminal {
+		s.takeQueuedSlotLocked(f)
 		delete(s.fills, f.key)
 		delete(s.byRequest, f.requestID)
 		s.dropRetainedAccountingLocked(f.key)
@@ -523,8 +712,7 @@ func (s *Service) finishFill(f *fillState, state, errCode string, verified uint6
 	s.mu.Unlock()
 
 	if state == stateVerified {
-		until := now.Add(time.Duration(s.cfg.RetentionSeconds) * time.Second)
-		if err := s.deps.Retention.RetainDebridSource(f.infoHash, int(f.fileIndex), until); err != nil {
+		if err := s.deps.Retention.RetainDebridSource(f.infoHash, int(f.fileIndex), retainedUntil); err != nil {
 			s.logger.Warn("debrid source retain failed", "request_id", f.requestID, "err", err)
 		}
 		s.logger.Info("debrid source verified", "info_hash", f.infoHash, "file_index", f.fileIndex, "bytes", verified)
@@ -534,6 +722,7 @@ func (s *Service) finishFill(f *fillState, state, errCode string, verified uint6
 		s.deps.Retention.ReleaseDebridSource(f.infoHash, int(f.fileIndex))
 	}
 	s.pushStatus(f)
+	s.persistFill(f)
 	if terminal {
 		f.closeSessions()
 	}
@@ -591,6 +780,7 @@ func (s *Service) expireVerified(f *fillState) {
 	f.state = stateExpired
 	f.terminal = true
 	f.updatedAt = now
+	f.retainedUntil = time.Time{}
 	f.mu.Unlock()
 	s.mu.Lock()
 	delete(s.fills, f.key)
@@ -599,6 +789,7 @@ func (s *Service) expireVerified(f *fillState) {
 	s.mu.Unlock()
 	s.deps.Retention.ReleaseDebridSource(f.infoHash, int(f.fileIndex))
 	s.pushStatus(f)
+	s.persistFill(f)
 	f.closeSessions()
 }
 

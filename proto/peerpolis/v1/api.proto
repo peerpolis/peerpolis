@@ -98,6 +98,10 @@ service DaemonService {
   rpc GetDebridSourceStatus(GetDebridSourceStatusRequest) returns (GetDebridSourceStatusResponse);
   rpc GetDebridSourceInfo(GetDebridSourceInfoRequest) returns (GetDebridSourceInfoResponse);
 
+  // Milestone 18.1: Debrid Source completion (dead-torrent fills + lifecycle)
+  rpc CancelDebridSource(CancelDebridSourceRequest) returns (CancelDebridSourceResponse);
+  rpc ListDebridSourceRequests(ListDebridSourceRequestsRequest) returns (ListDebridSourceRequestsResponse);
+
   // Milestone 12: Global Shared Folders (Per-Group Overrides) & Storage Path RPCs
   rpc AddGlobalShareMount(AddGlobalShareMountRequest) returns (AddGlobalShareMountResponse);
   rpc ListGlobalShareMounts(ListGlobalShareMountsRequest) returns (ListGlobalShareMountsResponse);
@@ -610,6 +614,13 @@ message InspectExternalTorrentRequest {
   string info_hash = 2;
   repeated string trackers = 3;
   uint32 timeout_ms = 4;
+  // Milestone 18.1: optional hash-verified metainfo (<= 2 MiB) for torrents whose
+  // metadata the public swarm cannot provide. Verified against info_hash BEFORE
+  // use; only verified bytes are written to the local manifests cache (the same
+  // write-through the owner fill path already performs); never returned, never
+  // logged, never persisted unverified. When present, no DHT/tracker/PEX lookup
+  // is performed for this call.
+  bytes metainfo = 5;
 }
 
 message ExternalTorrentFile {
@@ -1712,6 +1723,15 @@ message DebridSourceFillEvent {
   bytes metainfo = 7;                // Optional hash-verified torrent metainfo
   int64 created_at_ms = 8;
   int64 expires_at_ms = 9;
+  // Milestone 18.1: file identity resolved by the owner daemon from hash-verified
+  // metainfo it already holds. Older daemons omit these fields; clients must fall
+  // back to InspectExternalTorrent when file_path is empty / source is UNSPECIFIED.
+  string file_path = 10;             // Torrent-relative display path, not a filesystem path
+  uint64 file_size = 11;
+  string mime_type = 12;
+  DebridSourceMetadataSource metadata_source = 13;
+  repeated DebridSourceFile files = 14; // Bounded summary (max 2000 entries / 512 KiB)
+  bool files_truncated = 15;
 }
 
 message WatchDebridSourceFillsRequest {
@@ -1752,6 +1772,8 @@ message GetDebridSourceStatusResponse {
   repeated string swarm_hints = 4;   // Public BitTorrent addrs for magnet x.pe
   string error_code = 5;             // Category only
   int64 updated_at_ms = 6;
+  // Milestone 18.1: STOPPED | CONTINUES_RETENTION | ALREADY_TERMINAL | ""
+  string cancel_outcome = 7;
 }
 
 message GetDebridSourceInfoRequest {}
@@ -1767,4 +1789,95 @@ message GetDebridSourceInfoResponse {
   uint32 max_fills_today = 8;
   uint64 cache_bytes = 9;
   uint64 cache_max_bytes = 10;
+}
+
+// ==========================================
+// Milestone 18.1: Debrid Source Completion
+// ==========================================
+
+enum DebridSourceRole {
+  DEBRID_SOURCE_ROLE_UNSPECIFIED = 0;  // list: both roles; cancel: every role the daemon holds
+  DEBRID_SOURCE_ROLE_REQUESTER = 1;
+  DEBRID_SOURCE_ROLE_OWNER = 2;
+}
+
+enum DebridSourceMetadataSource {
+  DEBRID_SOURCE_METADATA_SOURCE_UNSPECIFIED = 0; // older daemon
+  DEBRID_SOURCE_METADATA_SOURCE_NONE = 1;        // daemon has no usable metainfo
+  DEBRID_SOURCE_METADATA_SOURCE_REQUEST = 2;     // verified metainfo supplied by the requester
+  DEBRID_SOURCE_METADATA_SOURCE_MANIFEST_CACHE = 3; // previously persisted verified metainfo
+}
+
+message DebridSourceFile {
+  int32 file_index = 1;
+  string path = 2;
+  uint64 size_bytes = 3;
+}
+
+message DebridSourceRequestInfo {
+  string request_id = 1;
+  DebridSourceRole role = 2;
+  DebridSourceState state = 3;
+  string error_code = 4;                 // Closed category vocabulary; empty when none
+  string cancel_source = 5;              // "", "requester", "owner", "restart"
+  bool cancel_confirmed = 6;
+  bool provider_spend_stopped = 7;
+  bool provider_spend_already_committed = 8;
+  string info_hash = 9;
+  int32 file_index = 10;
+  uint64 expected_size = 11;
+  uint64 verified_bytes = 12;
+  string peer_id = 13;                   // Remote source/requester libp2p peer id
+  string requester_user_id = 14;         // OWNER rows only; empty for requester rows
+  string requester_peer_id = 15;         // OWNER rows only; empty for requester rows
+  string file_path = 16;                 // Torrent-relative display path; never a local filesystem path
+  uint64 file_size = 17;
+  string mime_type = 18;
+  int64 created_at_ms = 19;
+  int64 updated_at_ms = 20;
+  int64 retained_until_ms = 21;          // OWNER rows: retention deadline, 0 when none
+  bool terminal = 22;
+  string fill_request_id = 23;           // REQUESTER rows: owner fill that serves it
+  string transfer_id = 24;               // OWNER rows only
+}
+
+message CancelDebridSourceRequest {
+  string request_id = 1;
+  // Optional role scope. UNSPECIFIED cancels every row the daemon holds for this id;
+  // REQUESTER only stops local tracking and asks the remote owner; OWNER only cancels
+  // the local fill. The daemon may only cancel records it created/accepted itself.
+  DebridSourceRole role = 2;
+}
+
+message DebridSourceCancelOutcome {
+  string request_id = 1;
+  DebridSourceRole role = 2;
+  DebridSourceState previous_state = 3;
+  DebridSourceState state = 4;           // Post-transition state for this role
+  string error_code = 5;                 // "", ALREADY_TERMINAL, NOT_CANCELLABLE, UNSUPPORTED
+  bool already_terminal = 6;
+  bool cancel_confirmed = 7;             // REQUESTER rows: the owner acknowledged the cancel
+  bool provider_spend_stopped = 8;       // OWNER rows: no further provider bandwidth will be spent
+  bool provider_spend_already_committed = 9; // OWNER rows: link/bytes already spent cannot be undone
+  bool owner_fill_may_continue = 10;     // REQUESTER rows: the owner fill may still run/retain
+  bool retention_continues = 11;         // The retained source keeps seeding until its deadline
+  bool owner_cancel_supported = 12;      // REQUESTER rows: remote owner acknowledged cancel support
+  int64 updated_at_ms = 13;
+}
+
+message CancelDebridSourceResponse {
+  repeated DebridSourceCancelOutcome outcomes = 1;
+}
+
+message ListDebridSourceRequestsRequest {
+  DebridSourceRole role = 1;             // UNSPECIFIED = both roles
+  repeated DebridSourceState states = 2; // Empty = any state
+  int64 updated_since_ms = 3;            // 0 = no lower bound
+  uint32 limit = 4;                      // 0 = default 50; capped at 200
+  string page_token = 5;                 // Opaque keyset cursor from next_page_token
+}
+
+message ListDebridSourceRequestsResponse {
+  repeated DebridSourceRequestInfo requests = 1;
+  string next_page_token = 2;            // Empty when exhausted
 }

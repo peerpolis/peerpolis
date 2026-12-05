@@ -1231,3 +1231,26 @@ SourceGrant {
 ---
 
 *End of document — Phase 0 R2. Recommendation: GO for the narrow owner-account Debrid Source Peer (D2). No implementation approved until G1.*
+
+---
+
+## Postscript — Milestone 18.1 supersedes parts of this record
+
+Core M18.1 (0.20.0) completes the contract described above without changing the
+approved model:
+
+* §7.7 cancellation and §14 restart behaviour are superseded: the requester now
+  sends `CancelSource`, the owner stops the daemon-side transfer through the
+  existing `CloseTransfer` path when no requester remains and the fill is not
+  retained, and cancellation outcomes are reported honestly. The lifecycle is
+  persisted (migration `009`) and a restart marks in-flight rows
+  `FAILED`/`INTERRUPTED` instead of silently continuing or spending.
+* The fill event now carries the daemon-resolved file identity, and
+  `InspectExternalTorrent` accepts hash-verified metainfo, removing the
+  public-swarm-metadata dependency for metainfo-bearing fills.
+* `VERIFIED` is now emitted only after `TRANSFER_STATE_SEEDING`; a completed but
+  unverified ingest ends `FAILED`/`UNVERIFIED`. Provider budget is charged with
+  the bytes actually fetched on every disposition.
+
+The rest of this document (model, threat model, provider-terms assessment,
+deferred relay, remote-search rejection) remains authoritative.

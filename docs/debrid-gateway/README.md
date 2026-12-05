@@ -44,6 +44,10 @@ daily_max_fills = 50
 retention_seconds = 86400
 max_cache_bytes = 21474836480
 fill_timeout_seconds = 1800
+# Milestone 18.1 lifecycle bounds:
+verification_grace_seconds = 300
+history_retention_seconds = 604800
+history_max_entries = 2000
 ```
 
 Zero values normalize to these conservative defaults. Provider/key opt-in is a
@@ -57,17 +61,68 @@ not see it.
 | `WatchDebridSourceFills` | owner client stream of fill events |
 | `ReportDebridSourceFill` | owner client declines/fails a fill with a category |
 | `RequestDebridSource` | requester asks a source peer to materialise one file |
-| `GetDebridSourceStatus` | requester polls state, verified bytes, swarm hints |
+| `GetDebridSourceStatus` | requester polls state, verified bytes, swarm hints, cancel outcome |
 | `GetDebridSourceInfo` | owner counters/policy for diagnostics and UI |
+| `CancelDebridSource` | cancel a local requester request and/or owner fill with honest spend/retention booleans (M18.1) |
+| `ListDebridSourceRequests` | persisted requester requests and owner fills, role-scoped, keyset-paginated (M18.1) |
 
 `OpenDebridPublicStream` is unchanged and is how the owner client hands the
 minted link to its daemon. The handler links a successful transfer back to the
 pending fill by `(info_hash, file_index)`.
 
+## File resolution and dead torrents (Milestone 18.1)
+
+Dead torrents — the central Debrid use case — can only be materialised when a
+party can supply hash-verified metainfo. M18.1 makes that work end to end:
+
+* If the requester supplies `metainfo`, the owner daemon verifies it, persists it
+  before dispatch, and the fill event carries the resolved `file_path`,
+  `file_size`, `mime_type`, `metadata_source = REQUEST` and a bounded `files[]`
+  summary. The owner client needs no public-swarm lookup.
+* If the daemon already has a verified `.torrent` in its manifests cache (from an
+  earlier fill or from `InspectExternalTorrent` with metainfo), the event resolves
+  from it with `metadata_source = MANIFEST_CACHE`.
+* `InspectExternalTorrentRequest.metainfo` accepts a hash-verified blob (2 MiB
+  cap) and write-through caches only verified bytes, so a `.torrent` the owner
+  client obtains from any source can resolve the file list and let the unchanged
+  `OpenDebridPublicStream` verify/seed offline.
+* If no metainfo is available anywhere, the fill is declined with the category
+  `METAINFO_UNAVAILABLE` before any provider call. There is no “served but
+  unverifiable” state: `VERIFIED` is only emitted after
+  `TRANSFER_STATE_SEEDING`, and a completed-but-unverified ingest ends
+  `FAILED`/`UNVERIFIED` after the verification grace period.
+
+Metainfo is untrusted data: it is size capped, its v1 or v2 infohash is
+recomputed, piece length/file count are bounded, BEP 52 piece layers are
+validated, paths are display-only (never joined to the filesystem), and nothing
+is persisted before verification.
+
+## Cancellation and lifecycle (Milestone 18.1)
+
+* A requester sends the `CancelSource` wire frame, then waits briefly for the
+  owner's truthful status. If the owner cancels the fill, it reports `STOPPED`;
+  if the fill was already retained as `VERIFIED`, it reports
+  `CONTINUES_RETENTION` and the owner keeps seeding under `retention_seconds`.
+* The owner cancels a fill only when no requester remains and the fill is not
+  retained, and it stops daemon-side provider bandwidth through the existing
+  `CloseTransfer` path. A provider link already minted and bytes already pulled
+  cannot be un-spent; the RPC response says so with
+  `provider_spend_already_committed`.
+* Capability negotiation is additive (`capabilities` in `hello`/`hello_ack`);
+  against an older owner the requester reports `owner_cancel_supported=false`
+  and `owner_fill_may_continue=true` instead of a false success.
+* Both sides persist the lifecycle in `debrid_source_requests` (migration `009`).
+  On restart every non-terminal row becomes `FAILED`/`INTERRUPTED`, retention
+  markers are released, and nothing resumes or silently spends provider quota.
+
 ## Verification and retention
 
-* Owner: the existing ingest verifies pieces before marking/seeding.
+* Owner: the existing ingest verifies pieces before marking/seeding. Only a
+  `TRANSFER_STATE_SEEDING` transfer is reported as `VERIFIED`.
 * Requester: BitTorrent verifies pieces; the source peer is never a trust anchor.
+* Provider budget is charged with the bytes actually fetched for every
+  provider-linked fill (verified, failed, timed out, cancelled); cancellation
+  never fabricates credit and counters are never decremented.
 * Verified source caches are retained in `storage/stream_cache/debrid/...` for
   `retention_seconds` and excluded from idle LRU eviction while retained. They
   never enter `group_pool` or the collective pool, and they are not donated to
@@ -77,14 +132,16 @@ pending fill by `(info_hash, file_index)`.
 
 * Requests are hash-only plus an optional hash-verified metainfo blob. There is
   no requester-supplied URL, host, header, tracker, magnet, file path, MIME type
-  or group identifier; the protocol decoder rejects unknown fields.
+  or group identifier. Unknown wire fields are ignored (additive JSON), so a
+  newer peer never breaks an older one and no unknown field is acted upon.
 * The owner's daemon makes no requester-chosen outbound connection. Provider
   URLs are minted by the owner's client and consumed by the owner's daemon over
   loopback, exactly as before M18.
-* Errors are categories only (`INVALID_HASH`, `POLICY_DENIED`,
-  `QUOTA_EXCEEDED`, `BUDGET_EXHAUSTED`, `PROVIDER_UNAVAILABLE`, ...). Provider
-  names, URLs, account labels/plans and response bodies never appear in status,
-  errors or logs.
+* Errors are categories only (`INVALID_HASH`, `INVALID_METAINFO`,
+  `METAINFO_UNAVAILABLE`, `POLICY_DENIED`, `QUOTA_EXCEEDED`,
+  `BUDGET_EXHAUSTED`, `PROVIDER_UNAVAILABLE`, `UNVERIFIED`, `INTERRUPTED`, ...).
+  Provider names, URLs, account labels/plans and response bodies never appear in
+  status, errors or logs.
 * Privacy floor: the owner sees the requester's `UserID`, device certificate,
   peer ID, IP, requested hash and timing; the public swarm sees the requester's
   IP and the hash. This is intrinsic to the "Debrid as another source" model and
@@ -104,6 +161,9 @@ Deployment guidance:
 * **Home/user device only.** Do not run the source role on a VPS/cloud host.
 * Keep budgets low and enable the role per provider/key only when intended.
 * Keep the client running: fills require the client to mint the link.
+* `[source]` also accepts `verification_grace_seconds` (default 300),
+  `history_retention_seconds` (default 604800) and `history_max_entries`
+  (default 2000) to bound verification and persisted history.
 
 ## Deferred / rejected
 

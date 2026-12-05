@@ -195,6 +195,9 @@ func run(args []string, out io.Writer) error {
 	case "library":
 		return runLibraryCommand(ctx, client, rest[1:], asJSON, out)
 
+	case "source":
+		return runSourceCommand(ctx, client, rest[1:], asJSON, out)
+
 	default:
 		printUsage(out)
 		return fmt.Errorf("unknown command %q", rest[0])
@@ -2673,6 +2676,229 @@ func formatTransferStatusLine(st *pbv1.TransferStatus) string {
 		st.GetDownloadBps(), st.GetUploadBps(), st.GetSeeders(), st.GetPeers(), st.GetErrorMessage())
 }
 
+func runSourceCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("usage: peerpolis-cli source <info|status|requests|cancel|request> [flags]")
+	}
+	switch args[0] {
+	case "info":
+		resp, err := client.GetDebridSourceInfo(ctx, &pbv1.GetDebridSourceInfoRequest{})
+		if err != nil {
+			return fmt.Errorf("source info: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, err = fmt.Fprintf(out, "enabled=%t policy=%s active_fills=%d queued=%d bytes_today=%d/%d fills_today=%d/%d cache=%d/%d\n",
+			resp.GetEnabled(), resp.GetPolicy(), resp.GetActiveFills(), resp.GetQueuedRequests(),
+			resp.GetBytesFetchedToday(), resp.GetBudgetBytesToday(), resp.GetFillsToday(), resp.GetMaxFillsToday(),
+			resp.GetCacheBytes(), resp.GetCacheMaxBytes())
+		return err
+
+	case "status":
+		fs := flag.NewFlagSet("source status", flag.ContinueOnError)
+		id := fs.String("id", "", "Request id")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if strings.TrimSpace(*id) == "" {
+			return errors.New("source status: --id is required")
+		}
+		resp, err := client.GetDebridSourceStatus(ctx, &pbv1.GetDebridSourceStatusRequest{RequestId: strings.TrimSpace(*id)})
+		if err != nil {
+			return fmt.Errorf("source status: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, err = fmt.Fprintf(out, "request_id=%s state=%s verified_bytes=%d error=%s cancel_outcome=%s updated_at_ms=%d\n",
+			resp.GetRequestId(), enumLabel(resp.GetState().String(), "debrid_source_state_"),
+			resp.GetVerifiedBytes(), resp.GetErrorCode(), resp.GetCancelOutcome(), resp.GetUpdatedAtMs())
+		return err
+
+	case "requests":
+		fs := flag.NewFlagSet("source requests", flag.ContinueOnError)
+		var (
+			role      string
+			stateList stringListFlag
+			sinceMS   int64
+			limit     uint
+			pageToken string
+		)
+		fs.StringVar(&role, "role", "all", "Role filter: requester, owner, or all")
+		fs.Var(&stateList, "state", "State filter (repeatable or comma-separated)")
+		fs.Int64Var(&sinceMS, "since-ms", 0, "Only rows updated at or after this Unix-ms timestamp")
+		fs.UintVar(&limit, "limit", 50, "Page size (max 200)")
+		fs.StringVar(&pageToken, "page-token", "", "Opaque page token from a previous response")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		roleEnum, err := parseSourceRole(role)
+		if err != nil {
+			return err
+		}
+		states, err := parseSourceStates(stateList)
+		if err != nil {
+			return err
+		}
+		resp, err := client.ListDebridSourceRequests(ctx, &pbv1.ListDebridSourceRequestsRequest{
+			Role:           roleEnum,
+			States:         states,
+			UpdatedSinceMs: sinceMS,
+			Limit:          uint32(limit),
+			PageToken:      pageToken,
+		})
+		if err != nil {
+			return fmt.Errorf("source requests: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		if len(resp.GetRequests()) == 0 {
+			_, err := fmt.Fprintln(out, "no debrid source requests")
+			return err
+		}
+		for _, rec := range resp.GetRequests() {
+			if _, err := fmt.Fprintf(out, "%s\trole=%s\tstate=%s\thash=%s\tfile=%d\tpeer=%s\tverified=%d\terror=%s\tupdated_at_ms=%d\n",
+				rec.GetRequestId(), enumLabel(rec.GetRole().String(), "debrid_source_role_"),
+				enumLabel(rec.GetState().String(), "debrid_source_state_"), rec.GetInfoHash(), rec.GetFileIndex(),
+				rec.GetPeerId(), rec.GetVerifiedBytes(), rec.GetErrorCode(), rec.GetUpdatedAtMs()); err != nil {
+				return err
+			}
+		}
+		if resp.GetNextPageToken() != "" {
+			_, err := fmt.Fprintf(out, "next_page_token=%s\n", resp.GetNextPageToken())
+			return err
+		}
+		return nil
+
+	case "cancel":
+		fs := flag.NewFlagSet("source cancel", flag.ContinueOnError)
+		var (
+			id   string
+			role string
+		)
+		fs.StringVar(&id, "id", "", "Request id")
+		fs.StringVar(&role, "role", "all", "Role filter: requester, owner, or all")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if strings.TrimSpace(id) == "" {
+			return errors.New("source cancel: --id is required")
+		}
+		roleEnum, err := parseSourceRole(role)
+		if err != nil {
+			return err
+		}
+		resp, err := client.CancelDebridSource(ctx, &pbv1.CancelDebridSourceRequest{RequestId: strings.TrimSpace(id), Role: roleEnum})
+		if err != nil {
+			return fmt.Errorf("source cancel: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		for _, out2 := range resp.GetOutcomes() {
+			if _, err := fmt.Fprintf(out, "request_id=%s role=%s previous=%s state=%s error=%s already_terminal=%t cancel_confirmed=%t spend_stopped=%t spend_committed=%t owner_may_continue=%t retention_continues=%t\n",
+				out2.GetRequestId(), enumLabel(out2.GetRole().String(), "debrid_source_role_"),
+				enumLabel(out2.GetPreviousState().String(), "debrid_source_state_"),
+				enumLabel(out2.GetState().String(), "debrid_source_state_"),
+				out2.GetErrorCode(), out2.GetAlreadyTerminal(), out2.GetCancelConfirmed(),
+				out2.GetProviderSpendStopped(), out2.GetProviderSpendAlreadyCommitted(),
+				out2.GetOwnerFillMayContinue(), out2.GetRetentionContinues()); err != nil {
+				return err
+			}
+		}
+		return nil
+
+	case "request":
+		fs := flag.NewFlagSet("source request", flag.ContinueOnError)
+		var (
+			peerID       string
+			multiaddr    string
+			infoHash     string
+			fileIndex    int
+			expectedSize uint64
+			metainfoFile string
+			timeout      time.Duration
+		)
+		fs.StringVar(&peerID, "peer-id", "", "Source peer libp2p peer id")
+		fs.StringVar(&multiaddr, "multiaddr", "", "Optional source peer multiaddr")
+		fs.StringVar(&infoHash, "info-hash", "", "Torrent info hash (40 v1 or 64 v2 hex)")
+		fs.IntVar(&fileIndex, "file-index", 0, "File index inside the torrent")
+		fs.Uint64Var(&expectedSize, "expected-size", 0, "Optional advisory file size")
+		fs.StringVar(&metainfoFile, "metainfo-file", "", "Optional hash-verified metainfo (.torrent) file")
+		fs.DurationVar(&timeout, "timeout", 0, "Request timeout (0 = daemon default)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if peerID == "" && multiaddr == "" {
+			return errors.New("source request: --peer-id or --multiaddr is required")
+		}
+		if strings.TrimSpace(infoHash) == "" {
+			return errors.New("source request: --info-hash is required")
+		}
+		var metainfo []byte
+		if metainfoFile != "" {
+			raw, err := os.ReadFile(metainfoFile)
+			if err != nil {
+				return fmt.Errorf("source request: read metainfo: %w", err)
+			}
+			metainfo = raw
+		}
+		resp, err := client.RequestDebridSource(ctx, &pbv1.RequestDebridSourceRequest{
+			PeerId:       peerID,
+			Multiaddr:    multiaddr,
+			InfoHash:     strings.TrimSpace(infoHash),
+			FileIndex:    int32(fileIndex),
+			ExpectedSize: expectedSize,
+			Metainfo:     metainfo,
+			TimeoutMs:    uint32(timeout / time.Millisecond),
+		})
+		if err != nil {
+			return fmt.Errorf("source request: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, err = fmt.Fprintf(out, "request_id=%s state=%s\n", resp.GetRequestId(), enumLabel(resp.GetState().String(), "debrid_source_state_"))
+		return err
+
+	default:
+		return errors.New("usage: peerpolis-cli source <info|status|requests|cancel|request> [flags]")
+	}
+}
+
+func parseSourceRole(raw string) (pbv1.DebridSourceRole, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "all", "any":
+		return pbv1.DebridSourceRole_DEBRID_SOURCE_ROLE_UNSPECIFIED, nil
+	case "requester", "request":
+		return pbv1.DebridSourceRole_DEBRID_SOURCE_ROLE_REQUESTER, nil
+	case "owner", "fill":
+		return pbv1.DebridSourceRole_DEBRID_SOURCE_ROLE_OWNER, nil
+	default:
+		return pbv1.DebridSourceRole_DEBRID_SOURCE_ROLE_UNSPECIFIED, fmt.Errorf("invalid role %q (expected requester, owner, or all)", raw)
+	}
+}
+
+func parseSourceStates(raw stringListFlag) ([]pbv1.DebridSourceState, error) {
+	out := make([]pbv1.DebridSourceState, 0, len(raw))
+	for _, item := range raw {
+		for _, part := range strings.Split(item, ",") {
+			part = strings.ToUpper(strings.TrimSpace(part))
+			if part == "" {
+				continue
+			}
+			st, ok := pbv1.DebridSourceState_value["DEBRID_SOURCE_STATE_"+part]
+			if !ok {
+				return nil, fmt.Errorf("invalid state %q", part)
+			}
+			out = append(out, pbv1.DebridSourceState(st))
+		}
+	}
+	return out, nil
+}
+
 func printUsage(out io.Writer) {
 	_, _ = fmt.Fprintln(out, `Usage: peerpolis-cli [--addr ADDR] [--json] <command> [args]
 
@@ -2742,7 +2968,12 @@ Commands:
   contract status --group <group_id>
   accounting --group <group_id> [--user <user_id>]
   pool list [--group <group_id>] [--type all|user_pin|proactive|heal|channel|self]
-  pool audit --group <group_id>`)
+  pool audit --group <group_id>
+  source info
+  source status --id <request_id>
+  source requests [--role requester|owner|all] [--state QUEUED,FETCHING,...] [--since-ms N] [--limit N] [--page-token <token>]
+  source cancel [--id <request_id>] [--role requester|owner|all]
+  source request (--peer-id <peer_id> | --multiaddr <maddr>) --info-hash <hex> --file-index N [--expected-size N] [--metainfo-file <path>] [--timeout 45m]`)
 }
 
 // runLibraryCommand implements `peerpolis-cli library ...` (Milestone 19).

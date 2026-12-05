@@ -39,19 +39,29 @@ func (e *RejectedError) Error() string {
 }
 
 type requesterState struct {
-	mu sync.Mutex
+	mu       sync.Mutex
+	writeMu  sync.Mutex
+	stream   network.Stream
+	cancel   context.CancelFunc
+	cancelCk chan string
 
-	requestID     string
-	peerID        string
-	infoHash      string
-	fileIndex     int32
-	state         string
-	verifiedBytes uint64
-	hints         []string
-	errorCode     string
-	updatedAt     time.Time
-	cancel        context.CancelFunc
-	stream        network.Stream
+	requestID        string
+	peerID           string
+	infoHash         string
+	fileIndex        int32
+	state            string
+	verifiedBytes    uint64
+	hints            []string
+	errorCode        string
+	updatedAt        time.Time
+	createdAt        time.Time
+	cancelSupported  bool
+	cancelling       bool
+	cancelSource     string
+	cancelConfirmed  bool
+	ownerMayContinue bool
+	retention        bool
+	cancelOutcome    string
 }
 
 func (r *requesterState) close() {
@@ -107,10 +117,11 @@ func (s *Service) RequestSource(parent context.Context, req RequesterRequest) (s
 	}
 	requestID := randomID()
 	hello := wireHello{
-		Versions:    []uint32{protocolVersion},
-		DeviceCert:  mustMarshalCert(s.deps.Identity),
-		ClientNonce: mustRandom(16),
-		IssuedAtMS:  s.clock().UTC().UnixMilli(),
+		Versions:     []uint32{protocolVersion},
+		DeviceCert:   mustMarshalCert(s.deps.Identity),
+		ClientNonce:  mustRandom(16),
+		IssuedAtMS:   s.clock().UTC().UnixMilli(),
+		Capabilities: []string{capabilityCancelFillV1},
 	}
 	_ = stream.SetDeadline(time.Now().Add(handshakeTimeout))
 	if err := writeFrame(stream, wireTypeHello, hello); err != nil {
@@ -179,19 +190,24 @@ func (s *Service) RequestSource(parent context.Context, req RequesterRequest) (s
 	}
 	_ = stream.SetDeadline(time.Time{})
 
+	now := s.clock().UTC()
 	state := &requesterState{
-		requestID: requestID,
-		peerID:    peerID.String(),
-		infoHash:  hash,
-		fileIndex: req.FileIndex,
-		state:     stateQueued,
-		updatedAt: s.clock().UTC(),
-		cancel:    cancel,
-		stream:    stream,
+		requestID:       requestID,
+		peerID:          peerID.String(),
+		infoHash:        hash,
+		fileIndex:       req.FileIndex,
+		state:           stateQueued,
+		updatedAt:       now,
+		createdAt:       now,
+		cancel:          cancel,
+		stream:          stream,
+		cancelCk:        make(chan string, 1),
+		cancelSupported: hasCapability(ack.Capabilities, capabilityCancelFillV1),
 	}
 	s.mu.Lock()
 	s.requesters[requestID] = state
 	s.mu.Unlock()
+	s.persistRequester(state)
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -220,25 +236,25 @@ func (s *Service) resolveSourcePeer(ctx context.Context, req RequesterRequest) (
 }
 
 func (s *Service) readRequesterStatus(ctx context.Context, st *requesterState, br *bufio.Reader) {
-	stream, _ := st.stream, error(nil)
+	stream := st.stream
 	for {
 		select {
 		case <-ctx.Done():
-			st.set(stateCancelled, 0, nil, errCancelled)
-			s.scheduleRequesterCleanup(st.requestID)
+			s.markRequesterTerminal(st, stateCancelled, errCancelled)
 			return
 		default:
 		}
 		_ = stream.SetReadDeadline(time.Now().Add(requesterReadWindow))
 		typ, payload, err := readFrame(br, maxFrameBytes)
 		if err != nil {
-			if ctx.Err() != nil {
-				st.set(stateCancelled, 0, nil, errCancelled)
+			st.mu.Lock()
+			cancelling := st.cancelling
+			st.mu.Unlock()
+			if cancelling || ctx.Err() != nil {
+				s.markRequesterTerminal(st, stateCancelled, errCancelled)
 			} else {
-				st.set(stateFailed, 0, nil, errTimeout)
+				s.markRequesterTerminal(st, stateFailed, errTimeout)
 			}
-			s.scheduleRequesterCleanup(st.requestID)
-			_ = stream.Close()
 			return
 		}
 		if typ != wireTypeStatus {
@@ -248,12 +264,35 @@ func (s *Service) readRequesterStatus(ctx context.Context, st *requesterState, b
 		if err != nil {
 			continue
 		}
+		if status.CancelOutcome != "" {
+			select {
+			case st.cancelCk <- status.CancelOutcome:
+			default:
+			}
+		}
 		st.set(status.State, status.VerifiedBytes, status.PeerAddrs, status.ErrorCode)
+		st.mu.Lock()
+		if status.CancelOutcome != "" {
+			st.cancelOutcome = status.CancelOutcome
+		}
+		st.mu.Unlock()
+		s.persistRequester(st)
 		if isTerminalState(status.State) {
 			s.scheduleRequesterCleanup(st.requestID)
 			_ = stream.Close()
 			return
 		}
+	}
+}
+
+// markRequesterTerminal records a terminal requester state, persists it and
+// schedules the bounded in-memory cleanup window.
+func (s *Service) markRequesterTerminal(st *requesterState, state, errCode string) {
+	st.set(state, 0, nil, errCode)
+	s.persistRequester(st)
+	s.scheduleRequesterCleanup(st.requestID)
+	if st.stream != nil {
+		_ = st.stream.Close()
 	}
 }
 
@@ -295,6 +334,7 @@ func (s *Service) GetSourceStatus(requestID string) (*pbv1.GetDebridSourceStatus
 		SwarmHints:    append([]string(nil), st.hints...),
 		ErrorCode:     st.errorCode,
 		UpdatedAtMs:   st.updatedAt.UnixMilli(),
+		CancelOutcome: st.cancelOutcome,
 	}, true
 }
 
@@ -302,6 +342,132 @@ func (s *Service) closeRequestersLocked() {
 	for _, st := range s.requesters {
 		st.close()
 	}
+}
+
+func hasCapability(caps []string, want string) bool {
+	for _, c := range caps {
+		if c == want {
+			return true
+		}
+	}
+	return false
+}
+
+// record builds the persisted requester-side row. Requester rows never carry
+// requester identity fields (they belong to owner rows only).
+func (st *requesterState) record() Record {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	state := st.state
+	errCode := st.errorCode
+	cancelSource := st.cancelSource
+	cancelConfirmed := st.cancelConfirmed
+	now := st.updatedAt
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	rec := Record{
+		RequestID:       st.requestID,
+		Role:            RoleRequester,
+		State:           state,
+		ErrorCode:       errCode,
+		CancelSource:    cancelSource,
+		CancelConfirmed: cancelConfirmed,
+		InfoHash:        st.infoHash,
+		FileIndex:       st.fileIndex,
+		PeerID:          st.peerID,
+		VerifiedBytes:   st.verifiedBytes,
+		BytesFetched:    st.verifiedBytes,
+		CreatedAt:       st.createdAt,
+		UpdatedAt:       now,
+	}
+	isTerminal := isTerminalState(state)
+	rec.ProviderSpendStopped = isTerminal && state == stateCancelled && cancelConfirmed
+	if isTerminal {
+		rec.TerminalAt = now
+	}
+	return rec
+}
+
+// sendCancelFrame writes one wire cancel with a bounded deadline. It is safe to
+// call while readRequesterStatus owns the read side of the stream.
+func (st *requesterState) sendCancelFrame() error {
+	if st.stream == nil {
+		return errors.New("source: request stream is closed")
+	}
+	st.writeMu.Lock()
+	defer st.writeMu.Unlock()
+	_ = st.stream.SetWriteDeadline(time.Now().Add(statusWriteLimit))
+	if err := writeFrame(st.stream, wireTypeCancel, wireCancel{RequestID: st.requestID}); err != nil {
+		return err
+	}
+	_ = st.stream.SetWriteDeadline(time.Time{})
+	return nil
+}
+
+// cancelRequester stops local tracking and asks the owner to stop the fill. It
+// never claims the owner stopped when it did not.
+func (s *Service) cancelRequester(ctx context.Context, requestID string) *pbv1.DebridSourceCancelOutcome {
+	s.mu.Lock()
+	st := s.requesters[requestID]
+	s.mu.Unlock()
+	if st == nil {
+		return nil
+	}
+	st.mu.Lock()
+	prev := st.state
+	terminal := isTerminalState(prev)
+	supported := st.cancelSupported
+	st.mu.Unlock()
+	if terminal {
+		s.persistRequester(st)
+		rec := st.record()
+		return cancelOutcomeFromRecord(rec, prev, errAlreadyTerminal, true)
+	}
+
+	st.mu.Lock()
+	st.cancelling = true
+	st.cancelSource = "requester"
+	st.mu.Unlock()
+
+	confirmed := false
+	ackOutcome := ""
+	if supported {
+		if err := st.sendCancelFrame(); err == nil {
+			timer := time.NewTimer(cancelAckTimeout)
+			select {
+			case ackOutcome = <-st.cancelCk:
+				confirmed = true
+			case <-timer.C:
+			case <-ctx.Done():
+			}
+			timer.Stop()
+		}
+	}
+	now := s.clock().UTC()
+	st.mu.Lock()
+	st.state = stateCancelled
+	st.errorCode = errCancelled
+	st.updatedAt = now
+	st.cancelConfirmed = confirmed
+	st.cancelOutcome = ackOutcome
+	st.retention = ackOutcome == cancelOutcomeContinuesRetention
+	st.ownerMayContinue = !confirmed || st.retention
+	st.mu.Unlock()
+
+	st.close()
+	s.persistRequester(st)
+	s.scheduleRequesterCleanup(st.requestID)
+
+	rec := st.record()
+	out := cancelOutcomeFromRecord(rec, prev, "", false)
+	out.CancelConfirmed = confirmed
+	out.OwnerCancelSupported = supported
+	out.OwnerFillMayContinue = !confirmed || ackOutcome == cancelOutcomeContinuesRetention
+	out.RetentionContinues = ackOutcome == cancelOutcomeContinuesRetention
+	out.ProviderSpendStopped = confirmed && !out.RetentionContinues
+	out.ProviderSpendAlreadyCommitted = confirmed
+	return out
 }
 
 func mustMarshalCert(id certProvider) []byte {

@@ -45,6 +45,11 @@ type ExternalTorrentRequest struct {
 	InfoHash  string
 	Trackers  []string
 	Timeout   time.Duration
+	// Metainfo is an optional hash-verified torrent metainfo blob (Milestone 18.1).
+	// When set, InspectExternalTorrent resolves the file list locally from it
+	// (no DHT/tracker/PEX lookup) and write-through caches it in the manifests
+	// directory only after verification.
+	Metainfo []byte
 }
 
 // ExternalTorrentFile describes a single addressable file inside an external public torrent.
@@ -154,6 +159,9 @@ type parsedExternalTorrent struct {
 // publicClient without downloading payload pieces or opening disk storage.
 // NEVER touches privateClient, GroupSecret, PrivatePEX, or private group catalogs.
 func (e *SwarmEngine) InspectExternalTorrent(ctx context.Context, req ExternalTorrentRequest) (*ExternalTorrentInfo, error) {
+	if len(req.Metainfo) > 0 {
+		return e.inspectExternalTorrentFromMetainfo(req)
+	}
 	parsed, err := e.parseExternalTorrentSpec(req)
 	if err != nil {
 		return nil, err
@@ -281,6 +289,48 @@ func (e *SwarmEngine) InspectExternalTorrent(ctx context.Context, req ExternalTo
 		"plane", "public",
 	)
 	return res, nil
+}
+
+// inspectExternalTorrentFromMetainfo resolves an external torrent exclusively from
+// a caller-supplied, hash-verified metainfo blob. It never touches the network,
+// never registers a torrent, and writes the blob to the manifests cache only
+// after full verification so a later OpenDebridPublicStream can ingest offline.
+func (e *SwarmEngine) inspectExternalTorrentFromMetainfo(req ExternalTorrentRequest) (*ExternalTorrentInfo, error) {
+	if e == nil {
+		return nil, errors.New("inspect external torrent: swarm engine is nil")
+	}
+	verified, err := e.VerifyMetaInfoFiles(req.Metainfo, req.InfoHash)
+	if err != nil {
+		return nil, err
+	}
+	e.mu.RLock()
+	closed := e.closed
+	e.mu.RUnlock()
+	if closed {
+		return nil, errors.New("inspect external torrent: swarm engine closed")
+	}
+	if err := e.saveVerifiedMetaInfo(verified.InfoHash, req.Metainfo); err != nil {
+		e.logger.Warn("persist verified inspect metainfo failed", "info_hash", verified.InfoHash, "err", err)
+	}
+	files := make([]ExternalTorrentFile, 0, len(verified.Files))
+	for _, f := range verified.Files {
+		files = append(files, ExternalTorrentFile{
+			FileIndex: int(f.Index),
+			Path:      f.Path,
+			SizeBytes: f.SizeBytes,
+		})
+	}
+	e.logger.Debug("inspected external torrent from verified metainfo",
+		"info_hash", verified.InfoHash,
+		"files", len(files),
+		"plane", "public",
+	)
+	return &ExternalTorrentInfo{
+		InfoHash:    verified.InfoHash,
+		TorrentName: verified.Name,
+		Files:       files,
+		Trackers:    nil,
+	}, nil
 }
 
 // OpenExternalPublicStream joins an external torrent exclusively on publicClient (with NoUpload: false

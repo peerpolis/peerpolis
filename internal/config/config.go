@@ -220,17 +220,20 @@ type StremioConfig struct {
 // Defaults for the optional Milestone 18 Debrid source role. The role is off by
 // default and every provider/key opt-in lives in the client, which owns the key.
 const (
-	DefaultSourcePolicy             = "open"
-	DefaultSourceMaxFileBytes       = 8 * 1024 * 1024 * 1024
-	DefaultSourceMaxConcurrentFills = 4
-	DefaultSourceQueueSize          = 32
-	DefaultSourceRequestsPerMinute  = 2
-	DefaultSourceMaxRequestsPerDay  = 60
-	DefaultSourceDailyBudgetBytes   = 20 * 1024 * 1024 * 1024
-	DefaultSourceDailyMaxFills      = 50
-	DefaultSourceRetentionSeconds   = 24 * 3600
-	DefaultSourceMaxCacheBytes      = 20 * 1024 * 1024 * 1024
-	DefaultSourceFillTimeoutSeconds = 30 * 60
+	DefaultSourcePolicy                   = "open"
+	DefaultSourceMaxFileBytes             = 8 * 1024 * 1024 * 1024
+	DefaultSourceMaxConcurrentFills       = 4
+	DefaultSourceQueueSize                = 32
+	DefaultSourceRequestsPerMinute        = 2
+	DefaultSourceMaxRequestsPerDay        = 60
+	DefaultSourceDailyBudgetBytes         = 20 * 1024 * 1024 * 1024
+	DefaultSourceDailyMaxFills            = 50
+	DefaultSourceRetentionSeconds         = 24 * 3600
+	DefaultSourceMaxCacheBytes            = 20 * 1024 * 1024 * 1024
+	DefaultSourceFillTimeoutSeconds       = 30 * 60
+	DefaultSourceVerificationGraceSeconds = 5 * 60
+	DefaultSourceHistoryRetentionSeconds  = 7 * 24 * 3600
+	DefaultSourceHistoryMaxEntries        = 2000
 )
 
 // SourceConfig configures the optional owner-account Debrid source role. The
@@ -260,6 +263,13 @@ type SourceConfig struct {
 	MaxCacheBytes uint64 `toml:"max_cache_bytes"`
 	// FillTimeoutSeconds bounds the time from accept to verified pieces.
 	FillTimeoutSeconds uint64 `toml:"fill_timeout_seconds"`
+	// VerificationGraceSeconds bounds how long a completed-but-not-yet-verified
+	// Debrid ingest may stay in verifying state before failing UNVERIFIED.
+	VerificationGraceSeconds uint64 `toml:"verification_grace_seconds"`
+	// HistoryRetentionSeconds and HistoryMaxEntries bound persisted lifecycle
+	// history (requester requests + owner fills) shown by ListDebridSourceRequests.
+	HistoryRetentionSeconds uint64 `toml:"history_retention_seconds"`
+	HistoryMaxEntries       int    `toml:"history_max_entries"`
 }
 
 // Normalize fills zero values with conservative defaults.
@@ -297,6 +307,15 @@ func (c *SourceConfig) Normalize() {
 	}
 	if c.FillTimeoutSeconds == 0 {
 		c.FillTimeoutSeconds = DefaultSourceFillTimeoutSeconds
+	}
+	if c.VerificationGraceSeconds == 0 {
+		c.VerificationGraceSeconds = DefaultSourceVerificationGraceSeconds
+	}
+	if c.HistoryRetentionSeconds == 0 {
+		c.HistoryRetentionSeconds = DefaultSourceHistoryRetentionSeconds
+	}
+	if c.HistoryMaxEntries <= 0 {
+		c.HistoryMaxEntries = DefaultSourceHistoryMaxEntries
 	}
 }
 
@@ -338,6 +357,15 @@ func (c SourceConfig) Validate() error {
 	}
 	if c.FillTimeoutSeconds < 60 || c.FillTimeoutSeconds > 6*3600 {
 		return fmt.Errorf("source.fill_timeout_seconds: %d out of range (60..21600)", c.FillTimeoutSeconds)
+	}
+	if c.VerificationGraceSeconds < 1 || c.VerificationGraceSeconds > 6*3600 {
+		return fmt.Errorf("source.verification_grace_seconds: %d out of range (1..21600)", c.VerificationGraceSeconds)
+	}
+	if c.HistoryRetentionSeconds < 60 || c.HistoryRetentionSeconds > 90*24*3600 {
+		return fmt.Errorf("source.history_retention_seconds: %d out of range (60..7776000)", c.HistoryRetentionSeconds)
+	}
+	if c.HistoryMaxEntries < 1 || c.HistoryMaxEntries > 100000 {
+		return fmt.Errorf("source.history_max_entries: %d out of range (1..100000)", c.HistoryMaxEntries)
 	}
 	return nil
 }

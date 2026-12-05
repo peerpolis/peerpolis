@@ -43,6 +43,10 @@ type Config struct {
 	RetentionSeconds   uint64
 	MaxCacheBytes      uint64
 	FillTimeoutSeconds uint64
+	// Milestone 18.1 lifecycle bounds.
+	VerificationGraceSeconds uint64
+	HistoryRetentionSeconds  uint64
+	HistoryMaxEntries        int
 }
 
 // TransferLookup observes the existing Debrid transfer telemetry.
@@ -67,6 +71,13 @@ type Deps struct {
 	PublicBTAddrs func() []string
 	Logger        *slog.Logger
 	Clock         func() time.Time
+
+	// Milestone 18.1: daemon-side file resolution, transfer cancellation and
+	// durable lifecycle persistence. All are optional for tests; production
+	// wiring provides them.
+	MetaInfo      MetaInfoResolver
+	CloseTransfer func(ctx context.Context, in data.CloseTransferInput) (*data.CloseTransferResult, error)
+	Store         Store
 }
 
 // Service coordinates the optional owner-account Debrid source role.
@@ -96,6 +107,7 @@ type Service struct {
 	retention     map[string]time.Time
 	retainedBytes map[string]uint64
 	retainedTotal uint64
+	store         Store
 }
 
 type dayBudget struct {
@@ -137,6 +149,10 @@ func New(cfg Config, deps Deps) (*Service, error) {
 		clock = time.Now
 	}
 	normalizeConfig(&cfg)
+	store := deps.Store
+	if store == nil {
+		store = NewMemoryStore()
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{
 		cfg:           cfg,
@@ -154,6 +170,7 @@ func New(cfg Config, deps Deps) (*Service, error) {
 		requesters:    make(map[string]*requesterState),
 		retention:     make(map[string]time.Time),
 		retainedBytes: make(map[string]uint64),
+		store:         store,
 	}, nil
 }
 
@@ -192,6 +209,15 @@ func normalizeConfig(cfg *Config) {
 	if cfg.FillTimeoutSeconds == 0 {
 		cfg.FillTimeoutSeconds = 30 * 60
 	}
+	if cfg.VerificationGraceSeconds == 0 {
+		cfg.VerificationGraceSeconds = 5 * 60
+	}
+	if cfg.HistoryRetentionSeconds == 0 {
+		cfg.HistoryRetentionSeconds = 7 * 24 * 3600
+	}
+	if cfg.HistoryMaxEntries <= 0 {
+		cfg.HistoryMaxEntries = 2000
+	}
 	for i := range cfg.Allowlist {
 		cfg.Allowlist[i] = strings.ToLower(strings.TrimSpace(cfg.Allowlist[i]))
 	}
@@ -207,6 +233,13 @@ func (s *Service) Start() {
 	s.started = true
 	enabled := s.cfg.Enabled
 	s.mu.Unlock()
+	// Milestone 18.1: crash recovery. Any non-terminal request/fill from a
+	// previous process is marked INTERRUPTED; nothing resumes and no provider
+	// spend is attempted. This runs even when the owner role is disabled because
+	// requester history must stay truthful.
+	if err := s.recoverInterrupted(s.ctx); err != nil {
+		s.logger.Warn("debrid source restart recovery failed", "err", err)
+	}
 	if !enabled {
 		return
 	}
@@ -306,13 +339,23 @@ func (s *Service) ObserveTransferOpened(infoHash string, fileIndex int, transfer
 		return false
 	}
 	key := fillKey(hash, int32(fileIndex))
+	now := s.clock().UTC()
 	s.mu.Lock()
+	s.resetBudgetLocked(now)
 	f := s.fills[key]
+	if f != nil && !f.counted {
+		f.counted = true
+		s.budget.fills++
+	}
 	s.mu.Unlock()
 	if f == nil {
 		return false
 	}
-	return f.observe(transferID)
+	observed := f.observe(transferID)
+	if observed {
+		s.updateFillStatus(f, stateFetching, f.snapshotBytes(), "")
+	}
+	return observed
 }
 
 // Info reports owner-role counters for diagnostics/UI.
@@ -438,6 +481,7 @@ func (s *Service) hasSubscribers() bool {
 }
 
 func (s *Service) dispatchFill(f *fillState) bool {
+	f.mu.Lock()
 	ev := &pbv1.DebridSourceFillEvent{
 		RequestId:       f.requestID,
 		RequesterUserId: f.requesterUserID,
@@ -448,7 +492,14 @@ func (s *Service) dispatchFill(f *fillState) bool {
 		Metainfo:        append([]byte(nil), f.metainfo...),
 		CreatedAtMs:     f.createdAt.UnixMilli(),
 		ExpiresAtMs:     f.createdAt.Add(time.Duration(s.cfg.FillTimeoutSeconds) * time.Second).UnixMilli(),
+		FilePath:        f.filePath,
+		FileSize:        f.fileSize,
+		MimeType:        f.mimeType,
+		MetadataSource:  f.metadataSource,
+		Files:           append([]*pbv1.DebridSourceFile(nil), f.files...),
+		FilesTruncated:  f.filesTruncated,
 	}
+	f.mu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delivered := false

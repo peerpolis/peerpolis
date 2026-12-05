@@ -83,7 +83,7 @@ type sourceTestNode struct {
 	svc  *Service
 }
 
-func startSourceNode(t *testing.T, cfg Config, transfers *fakeTransfers, retention *fakeRetention, device string) *sourceTestNode {
+func startSourceNode(t *testing.T, cfg Config, transfers *fakeTransfers, retention *fakeRetention, device string, opts ...func(*Deps)) *sourceTestNode {
 	t.Helper()
 	ctx := context.Background()
 	id, err := ppcrypto.GenerateIdentity(device, time.Now().UTC(), 0)
@@ -100,16 +100,24 @@ func startSourceNode(t *testing.T, cfg Config, transfers *fakeTransfers, retenti
 		t.Fatalf("NewHost: %v", err)
 	}
 	t.Cleanup(func() { _ = host.Close() })
-	svc, err := New(cfg, Deps{
+	manifestsDir := filepath.Join(t.TempDir(), "manifests")
+	if err := os.MkdirAll(manifestsDir, 0o750); err != nil {
+		t.Fatalf("mkdir manifests: %v", err)
+	}
+	deps := Deps{
 		Host:         host,
 		Identity:     id,
 		Transfers:    transfers,
 		Retention:    retention,
-		ManifestsDir: filepath.Join(t.TempDir(), "manifests"),
+		ManifestsDir: manifestsDir,
 		PublicBTAddrs: func() []string {
 			return nil
 		},
-	})
+	}
+	for _, opt := range opts {
+		opt(&deps)
+	}
+	svc, err := New(cfg, deps)
 	if err != nil {
 		t.Fatalf("New source service: %v", err)
 	}

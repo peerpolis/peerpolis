@@ -611,6 +611,7 @@ func (s *GRPCServer) InspectExternalTorrent(ctx context.Context, req *pbv1.Inspe
 		InfoHash:  req.GetInfoHash(),
 		Trackers:  req.GetTrackers(),
 		Timeout:   time.Duration(req.GetTimeoutMs()) * time.Millisecond,
+		Metainfo:  req.GetMetainfo(),
 	})
 	if err != nil {
 		return nil, mapExternalSwarmGRPCError("inspect external torrent", err)
