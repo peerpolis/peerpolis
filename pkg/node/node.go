@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	ppnet "github.com/peerpolis/peerpolis/internal/network"
 	"github.com/peerpolis/peerpolis/internal/search"
 	"github.com/peerpolis/peerpolis/internal/session"
+	"github.com/peerpolis/peerpolis/internal/source"
 	"github.com/peerpolis/peerpolis/internal/storage"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"golang.org/x/sync/errgroup"
@@ -62,6 +64,7 @@ type Node struct {
 	grpcSrv          *api.GRPCServer
 	globalShares     *api.GlobalShareReconciler
 	storageCfg       *storage.StorageConfigService
+	debridSource     *source.Service
 
 	headlessSeedbox         bool
 	boundMetricsAddr        string
@@ -344,6 +347,39 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		return nil, fmt.Errorf("start swarm engine: %w", err)
 	}
 	n.swarmEngine = swarmEngine
+
+	// Milestone 18: optional owner-account Debrid source role. The role is inert
+	// unless [source].enabled is true; the provider key never enters the daemon.
+	sourceSvc, err := source.New(source.Config{
+		Enabled:            fileCfg.Source.Enabled,
+		Policy:             fileCfg.Source.Policy,
+		Allowlist:          append([]string(nil), fileCfg.Source.Allowlist...),
+		MaxFileBytes:       fileCfg.Source.MaxFileBytes,
+		MaxConcurrentFills: fileCfg.Source.MaxConcurrentFills,
+		QueueSize:          fileCfg.Source.QueueSize,
+		RequestsPerMinute:  fileCfg.Source.RequestsPerMinute,
+		MaxRequestsPerDay:  fileCfg.Source.MaxRequestsPerDay,
+		DailyBudgetBytes:   fileCfg.Source.DailyBudgetBytes,
+		DailyMaxFills:      fileCfg.Source.DailyMaxFills,
+		RetentionSeconds:   fileCfg.Source.RetentionSeconds,
+		MaxCacheBytes:      fileCfg.Source.MaxCacheBytes,
+		FillTimeoutSeconds: fileCfg.Source.FillTimeoutSeconds,
+	}, source.Deps{
+		Host:         host,
+		Identity:     id,
+		Transfers:    swarmEngine.TransferTracker(),
+		Retention:    swarmEngine,
+		ManifestsDir: paths.ManifestsDir,
+		PublicBTAddrs: func() []string {
+			return sourceHintAddrs(swarmEngine.PublicListenAddr())
+		},
+		Logger: logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init debrid source role: %w", err)
+	}
+	sourceSvc.Start()
+	n.debridSource = sourceSvc
 
 	// Milestone 16: construct the unified port-mapping supervisor (no network
 	// I/O here; it starts with the rest of the daemon in Start).
@@ -670,6 +706,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	grpcSrv.AttachIdentityManager(identityMgr)
 	grpcSrv.AttachBandwidthGovernor(bandwidthGov)
 	grpcSrv.AttachStorageHygiene(storageGC, integrityAuditor)
+	grpcSrv.AttachDebridSource(sourceSvc)
 	grpcSrv.AttachDiagnostics(diagCollector)
 	grpcSrv.AttachSessionManager(sessionMgr)
 	grpcSrv.AttachStremioBridge(stremioBridge)
@@ -950,6 +987,12 @@ func (n *Node) closeResources(ctx context.Context) error {
 		}
 		n.portMapper = nil
 	}
+	if n.debridSource != nil {
+		if err := n.debridSource.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close debrid source role: %w", err))
+		}
+		n.debridSource = nil
+	}
 	if n.swarmEngine != nil {
 		// SwarmEngine.Close also closes AuthTransport cleanly.
 		if err := n.swarmEngine.Close(); err != nil {
@@ -1154,4 +1197,23 @@ func loadOrCreateIdentity(paths config.Paths, deviceName string, passphrase []by
 	}
 	logger.Info("generated new identity", "user_id", id.UserID(), "device_name", deviceName)
 	return id, nil
+}
+
+// sourceHintAddrs returns a dialable public BitTorrent listen address hint for
+// source requesters. Loopback/unspecified/wildcard listeners are omitted; the
+// requester then relies on DHT/trackers/PEX.
+func sourceHintAddrs(addr string) []string {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return nil
+	}
+	hostPart, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil
+	}
+	ip := net.ParseIP(hostPart)
+	if ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsPrivate() {
+		return nil
+	}
+	return []string{net.JoinHostPort(hostPart, port)}
 }

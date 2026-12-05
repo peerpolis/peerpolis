@@ -91,6 +91,13 @@ service DaemonService {
   rpc GetTransferStatus(GetTransferStatusRequest) returns (GetTransferStatusResponse);
   rpc WatchTransfers(WatchTransfersRequest) returns (stream TransferStatusEvent);
 
+  // Milestone 18: Debrid Source Peer (owner-account source role)
+  rpc WatchDebridSourceFills(WatchDebridSourceFillsRequest) returns (stream DebridSourceFillEvent);
+  rpc ReportDebridSourceFill(ReportDebridSourceFillRequest) returns (ReportDebridSourceFillResponse);
+  rpc RequestDebridSource(RequestDebridSourceRequest) returns (RequestDebridSourceResponse);
+  rpc GetDebridSourceStatus(GetDebridSourceStatusRequest) returns (GetDebridSourceStatusResponse);
+  rpc GetDebridSourceInfo(GetDebridSourceInfoRequest) returns (GetDebridSourceInfoResponse);
+
   // Milestone 12: Global Shared Folders (Per-Group Overrides) & Storage Path RPCs
   rpc AddGlobalShareMount(AddGlobalShareMountRequest) returns (AddGlobalShareMountResponse);
   rpc ListGlobalShareMounts(ListGlobalShareMountsRequest) returns (ListGlobalShareMountsResponse);
@@ -1460,4 +1467,91 @@ message SetStorageConfigResponse {
   GetStorageConfigResponse config = 1;
   bool persisted = 2;
   repeated string warnings = 3;
+}
+
+// ==========================================
+// Milestone 18: Debrid Source Peer
+// ==========================================
+
+enum DebridSourceState {
+  DEBRID_SOURCE_STATE_UNSPECIFIED = 0;
+  DEBRID_SOURCE_STATE_QUEUED = 1;
+  DEBRID_SOURCE_STATE_FETCHING = 2;
+  DEBRID_SOURCE_STATE_VERIFIED = 3;
+  DEBRID_SOURCE_STATE_SEEDING = 4;
+  DEBRID_SOURCE_STATE_EXPIRED = 5;
+  DEBRID_SOURCE_STATE_FAILED = 6;
+  DEBRID_SOURCE_STATE_CANCELLED = 7;
+  DEBRID_SOURCE_STATE_REJECTED = 8;
+}
+
+// DebridSourceFillEvent is delivered to the owner's local client when a remote
+// peer has requested that this daemon materialise one file of a torrent.
+// The client holds the provider key and MUST mint the link for its own account;
+// the daemon never sees provider credentials, URLs, or account data.
+message DebridSourceFillEvent {
+  string request_id = 1;
+  string requester_user_id = 2;
+  string requester_peer_id = 3;
+  string info_hash = 4;              // Canonical lowercase hex (40 v1 or 64 v2)
+  int32 file_index = 5;              // File to prioritise inside the torrent
+  uint64 expected_size = 6;          // Optional advisory size
+  bytes metainfo = 7;                // Optional hash-verified torrent metainfo
+  int64 created_at_ms = 8;
+  int64 expires_at_ms = 9;
+}
+
+message WatchDebridSourceFillsRequest {
+  uint32 min_interval_ms = 1;        // Reserved for future throttling; 0 = default
+}
+
+message ReportDebridSourceFillRequest {
+  string request_id = 1;
+  bool accepted = 2;                 // false = the owner's client declined/failed
+  string reason_code = 3;            // Category only; never provider details
+}
+
+message ReportDebridSourceFillResponse {}
+
+message RequestDebridSourceRequest {
+  string peer_id = 1;                // libp2p PeerID of the source peer
+  string multiaddr = 2;              // Optional /p2p/<id> multiaddr hint
+  string info_hash = 3;              // Canonical lowercase hex (40 v1 or 64 v2)
+  int32 file_index = 4;
+  uint64 expected_size = 5;          // Optional advisory size
+  bytes metainfo = 6;                // Optional hash-verified metainfo
+  uint32 timeout_ms = 7;             // 0 = daemon default
+}
+
+message RequestDebridSourceResponse {
+  string request_id = 1;
+  DebridSourceState state = 2;
+}
+
+message GetDebridSourceStatusRequest {
+  string request_id = 1;
+}
+
+message GetDebridSourceStatusResponse {
+  string request_id = 1;
+  DebridSourceState state = 2;
+  uint64 verified_bytes = 3;
+  repeated string swarm_hints = 4;   // Public BitTorrent addrs for magnet x.pe
+  string error_code = 5;             // Category only
+  int64 updated_at_ms = 6;
+}
+
+message GetDebridSourceInfoRequest {}
+
+message GetDebridSourceInfoResponse {
+  bool enabled = 1;
+  string policy = 2;                 // "off", "open", or "allowlist"
+  uint32 active_fills = 3;
+  uint32 queued_requests = 4;
+  uint64 bytes_fetched_today = 5;
+  uint64 budget_bytes_today = 6;
+  uint32 fills_today = 7;
+  uint32 max_fills_today = 8;
+  uint64 cache_bytes = 9;
+  uint64 cache_max_bytes = 10;
 }

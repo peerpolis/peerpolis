@@ -79,6 +79,11 @@ const (
 	DaemonService_OpenDebridPublicStream_FullMethodName     = "/peerpolis.v1.DaemonService/OpenDebridPublicStream"
 	DaemonService_GetTransferStatus_FullMethodName          = "/peerpolis.v1.DaemonService/GetTransferStatus"
 	DaemonService_WatchTransfers_FullMethodName             = "/peerpolis.v1.DaemonService/WatchTransfers"
+	DaemonService_WatchDebridSourceFills_FullMethodName     = "/peerpolis.v1.DaemonService/WatchDebridSourceFills"
+	DaemonService_ReportDebridSourceFill_FullMethodName     = "/peerpolis.v1.DaemonService/ReportDebridSourceFill"
+	DaemonService_RequestDebridSource_FullMethodName        = "/peerpolis.v1.DaemonService/RequestDebridSource"
+	DaemonService_GetDebridSourceStatus_FullMethodName      = "/peerpolis.v1.DaemonService/GetDebridSourceStatus"
+	DaemonService_GetDebridSourceInfo_FullMethodName        = "/peerpolis.v1.DaemonService/GetDebridSourceInfo"
 	DaemonService_AddGlobalShareMount_FullMethodName        = "/peerpolis.v1.DaemonService/AddGlobalShareMount"
 	DaemonService_ListGlobalShareMounts_FullMethodName      = "/peerpolis.v1.DaemonService/ListGlobalShareMounts"
 	DaemonService_RemoveGlobalShareMount_FullMethodName     = "/peerpolis.v1.DaemonService/RemoveGlobalShareMount"
@@ -166,6 +171,12 @@ type DaemonServiceClient interface {
 	OpenDebridPublicStream(ctx context.Context, in *OpenDebridPublicStreamRequest, opts ...grpc.CallOption) (*OpenDebridPublicStreamResponse, error)
 	GetTransferStatus(ctx context.Context, in *GetTransferStatusRequest, opts ...grpc.CallOption) (*GetTransferStatusResponse, error)
 	WatchTransfers(ctx context.Context, in *WatchTransfersRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TransferStatusEvent], error)
+	// Milestone 18: Debrid Source Peer (owner-account source role)
+	WatchDebridSourceFills(ctx context.Context, in *WatchDebridSourceFillsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DebridSourceFillEvent], error)
+	ReportDebridSourceFill(ctx context.Context, in *ReportDebridSourceFillRequest, opts ...grpc.CallOption) (*ReportDebridSourceFillResponse, error)
+	RequestDebridSource(ctx context.Context, in *RequestDebridSourceRequest, opts ...grpc.CallOption) (*RequestDebridSourceResponse, error)
+	GetDebridSourceStatus(ctx context.Context, in *GetDebridSourceStatusRequest, opts ...grpc.CallOption) (*GetDebridSourceStatusResponse, error)
+	GetDebridSourceInfo(ctx context.Context, in *GetDebridSourceInfoRequest, opts ...grpc.CallOption) (*GetDebridSourceInfoResponse, error)
 	// Milestone 12: Global Shared Folders (Per-Group Overrides) & Storage Path RPCs
 	AddGlobalShareMount(ctx context.Context, in *AddGlobalShareMountRequest, opts ...grpc.CallOption) (*AddGlobalShareMountResponse, error)
 	ListGlobalShareMounts(ctx context.Context, in *ListGlobalShareMountsRequest, opts ...grpc.CallOption) (*ListGlobalShareMountsResponse, error)
@@ -812,6 +823,65 @@ func (c *daemonServiceClient) WatchTransfers(ctx context.Context, in *WatchTrans
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type DaemonService_WatchTransfersClient = grpc.ServerStreamingClient[TransferStatusEvent]
 
+func (c *daemonServiceClient) WatchDebridSourceFills(ctx context.Context, in *WatchDebridSourceFillsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DebridSourceFillEvent], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &DaemonService_ServiceDesc.Streams[3], DaemonService_WatchDebridSourceFills_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchDebridSourceFillsRequest, DebridSourceFillEvent]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaemonService_WatchDebridSourceFillsClient = grpc.ServerStreamingClient[DebridSourceFillEvent]
+
+func (c *daemonServiceClient) ReportDebridSourceFill(ctx context.Context, in *ReportDebridSourceFillRequest, opts ...grpc.CallOption) (*ReportDebridSourceFillResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReportDebridSourceFillResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ReportDebridSourceFill_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) RequestDebridSource(ctx context.Context, in *RequestDebridSourceRequest, opts ...grpc.CallOption) (*RequestDebridSourceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RequestDebridSourceResponse)
+	err := c.cc.Invoke(ctx, DaemonService_RequestDebridSource_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetDebridSourceStatus(ctx context.Context, in *GetDebridSourceStatusRequest, opts ...grpc.CallOption) (*GetDebridSourceStatusResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetDebridSourceStatusResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetDebridSourceStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetDebridSourceInfo(ctx context.Context, in *GetDebridSourceInfoRequest, opts ...grpc.CallOption) (*GetDebridSourceInfoResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetDebridSourceInfoResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetDebridSourceInfo_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *daemonServiceClient) AddGlobalShareMount(ctx context.Context, in *AddGlobalShareMountRequest, opts ...grpc.CallOption) (*AddGlobalShareMountResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AddGlobalShareMountResponse)
@@ -960,6 +1030,12 @@ type DaemonServiceServer interface {
 	OpenDebridPublicStream(context.Context, *OpenDebridPublicStreamRequest) (*OpenDebridPublicStreamResponse, error)
 	GetTransferStatus(context.Context, *GetTransferStatusRequest) (*GetTransferStatusResponse, error)
 	WatchTransfers(*WatchTransfersRequest, grpc.ServerStreamingServer[TransferStatusEvent]) error
+	// Milestone 18: Debrid Source Peer (owner-account source role)
+	WatchDebridSourceFills(*WatchDebridSourceFillsRequest, grpc.ServerStreamingServer[DebridSourceFillEvent]) error
+	ReportDebridSourceFill(context.Context, *ReportDebridSourceFillRequest) (*ReportDebridSourceFillResponse, error)
+	RequestDebridSource(context.Context, *RequestDebridSourceRequest) (*RequestDebridSourceResponse, error)
+	GetDebridSourceStatus(context.Context, *GetDebridSourceStatusRequest) (*GetDebridSourceStatusResponse, error)
+	GetDebridSourceInfo(context.Context, *GetDebridSourceInfoRequest) (*GetDebridSourceInfoResponse, error)
 	// Milestone 12: Global Shared Folders (Per-Group Overrides) & Storage Path RPCs
 	AddGlobalShareMount(context.Context, *AddGlobalShareMountRequest) (*AddGlobalShareMountResponse, error)
 	ListGlobalShareMounts(context.Context, *ListGlobalShareMountsRequest) (*ListGlobalShareMountsResponse, error)
@@ -1158,6 +1234,21 @@ func (UnimplementedDaemonServiceServer) GetTransferStatus(context.Context, *GetT
 }
 func (UnimplementedDaemonServiceServer) WatchTransfers(*WatchTransfersRequest, grpc.ServerStreamingServer[TransferStatusEvent]) error {
 	return status.Error(codes.Unimplemented, "method WatchTransfers not implemented")
+}
+func (UnimplementedDaemonServiceServer) WatchDebridSourceFills(*WatchDebridSourceFillsRequest, grpc.ServerStreamingServer[DebridSourceFillEvent]) error {
+	return status.Error(codes.Unimplemented, "method WatchDebridSourceFills not implemented")
+}
+func (UnimplementedDaemonServiceServer) ReportDebridSourceFill(context.Context, *ReportDebridSourceFillRequest) (*ReportDebridSourceFillResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReportDebridSourceFill not implemented")
+}
+func (UnimplementedDaemonServiceServer) RequestDebridSource(context.Context, *RequestDebridSourceRequest) (*RequestDebridSourceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RequestDebridSource not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetDebridSourceStatus(context.Context, *GetDebridSourceStatusRequest) (*GetDebridSourceStatusResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetDebridSourceStatus not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetDebridSourceInfo(context.Context, *GetDebridSourceInfoRequest) (*GetDebridSourceInfoResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetDebridSourceInfo not implemented")
 }
 func (UnimplementedDaemonServiceServer) AddGlobalShareMount(context.Context, *AddGlobalShareMountRequest) (*AddGlobalShareMountResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AddGlobalShareMount not implemented")
@@ -2260,6 +2351,89 @@ func _DaemonService_WatchTransfers_Handler(srv interface{}, stream grpc.ServerSt
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type DaemonService_WatchTransfersServer = grpc.ServerStreamingServer[TransferStatusEvent]
 
+func _DaemonService_WatchDebridSourceFills_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchDebridSourceFillsRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(DaemonServiceServer).WatchDebridSourceFills(m, &grpc.GenericServerStream[WatchDebridSourceFillsRequest, DebridSourceFillEvent]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaemonService_WatchDebridSourceFillsServer = grpc.ServerStreamingServer[DebridSourceFillEvent]
+
+func _DaemonService_ReportDebridSourceFill_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReportDebridSourceFillRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ReportDebridSourceFill(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ReportDebridSourceFill_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ReportDebridSourceFill(ctx, req.(*ReportDebridSourceFillRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_RequestDebridSource_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RequestDebridSourceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).RequestDebridSource(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_RequestDebridSource_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).RequestDebridSource(ctx, req.(*RequestDebridSourceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetDebridSourceStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetDebridSourceStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetDebridSourceStatus(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetDebridSourceStatus_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetDebridSourceStatus(ctx, req.(*GetDebridSourceStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetDebridSourceInfo_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetDebridSourceInfoRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetDebridSourceInfo(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetDebridSourceInfo_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetDebridSourceInfo(ctx, req.(*GetDebridSourceInfoRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _DaemonService_AddGlobalShareMount_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(AddGlobalShareMountRequest)
 	if err := dec(in); err != nil {
@@ -2622,6 +2796,22 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _DaemonService_GetTransferStatus_Handler,
 		},
 		{
+			MethodName: "ReportDebridSourceFill",
+			Handler:    _DaemonService_ReportDebridSourceFill_Handler,
+		},
+		{
+			MethodName: "RequestDebridSource",
+			Handler:    _DaemonService_RequestDebridSource_Handler,
+		},
+		{
+			MethodName: "GetDebridSourceStatus",
+			Handler:    _DaemonService_GetDebridSourceStatus_Handler,
+		},
+		{
+			MethodName: "GetDebridSourceInfo",
+			Handler:    _DaemonService_GetDebridSourceInfo_Handler,
+		},
+		{
 			MethodName: "AddGlobalShareMount",
 			Handler:    _DaemonService_AddGlobalShareMount_Handler,
 		},
@@ -2664,6 +2854,11 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "WatchTransfers",
 			Handler:       _DaemonService_WatchTransfers_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "WatchDebridSourceFills",
+			Handler:       _DaemonService_WatchDebridSourceFills_Handler,
 			ServerStreams: true,
 		},
 	},

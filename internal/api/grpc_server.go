@@ -22,6 +22,7 @@ import (
 	ppnet "github.com/peerpolis/peerpolis/internal/network"
 	"github.com/peerpolis/peerpolis/internal/search"
 	"github.com/peerpolis/peerpolis/internal/session"
+	"github.com/peerpolis/peerpolis/internal/source"
 	"github.com/peerpolis/peerpolis/internal/storage"
 	"github.com/peerpolis/peerpolis/internal/version"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
@@ -53,6 +54,7 @@ type GRPCServer struct {
 	stremioBridge     *StremioBridge
 	globalShares      *GlobalShareReconciler
 	storageCfg        *storage.StorageConfigService
+	debridSource      *source.Service
 	protectedPaths    []string
 	httpStreamBaseURL string
 	privateBTAddr     string
@@ -106,6 +108,11 @@ func (s *GRPCServer) AttachStorageHygiene(gc *storage.StorageGC, auditor *storag
 // AttachDiagnostics wires the Milestone 8 diagnostics Collector into GetDiagnostics.
 func (s *GRPCServer) AttachDiagnostics(collector *diag.Collector) {
 	s.diagCollector = collector
+}
+
+// AttachDebridSource wires the Milestone 18 owner-account Debrid source role.
+func (s *GRPCServer) AttachDebridSource(svc *source.Service) {
+	s.debridSource = svc
 }
 
 // AttachSessionManager wires the Milestone 9 ephemeral Listening Party Manager into the gRPC server.
@@ -1799,6 +1806,9 @@ func (s *GRPCServer) OpenDebridPublicStream(ctx context.Context, req *pbv1.OpenD
 	})
 	if err != nil {
 		return nil, mapDebridGRPCError("open debrid public stream", err)
+	}
+	if s.debridSource != nil {
+		s.debridSource.ObserveTransferOpened(info.InfoHash, info.FileIndex, info.TransferID)
 	}
 	return &pbv1.OpenDebridPublicStreamResponse{
 		TransferId: info.TransferID,

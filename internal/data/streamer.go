@@ -596,6 +596,12 @@ func (e *SwarmEngine) CleanStreamCache(ctx context.Context, maxAge time.Duration
 		if stream.activeReaders() > 0 {
 			continue
 		}
+		// A retained source cache must keep seeding after the last local reader
+		// until the source retention deadline; the entry is still counted against
+		// the byte budget so other idle entries are evicted first.
+		if e.debridSourceRetainedReadLocked(stream.requestKey, now) {
+			continue
+		}
 		expired := maxAge > 0 && now.Sub(stream.lastAccessTime()) >= maxAge
 		idle = append(idle, cacheCandidate{
 			key:        stream.transferID,

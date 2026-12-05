@@ -191,12 +191,138 @@ type Config struct {
 	Network   NetworkConfig   `toml:"network"`
 	Seedbox   SeedboxConfig   `toml:"seedbox"`
 	Stremio   StremioConfig   `toml:"stremio"`
+	Source    SourceConfig    `toml:"source"`
 }
 
 // StremioConfig configures the opt-in loopback-only Stremio Addon Protocol v3 HTTP bridge.
 type StremioConfig struct {
 	Enabled bool   `toml:"enabled"`
 	Token   string `toml:"token"`
+}
+
+// Defaults for the optional Milestone 18 Debrid source role. The role is off by
+// default and every provider/key opt-in lives in the client, which owns the key.
+const (
+	DefaultSourcePolicy             = "open"
+	DefaultSourceMaxFileBytes       = 8 * 1024 * 1024 * 1024
+	DefaultSourceMaxConcurrentFills = 4
+	DefaultSourceQueueSize          = 32
+	DefaultSourceRequestsPerMinute  = 2
+	DefaultSourceMaxRequestsPerDay  = 60
+	DefaultSourceDailyBudgetBytes   = 20 * 1024 * 1024 * 1024
+	DefaultSourceDailyMaxFills      = 50
+	DefaultSourceRetentionSeconds   = 24 * 3600
+	DefaultSourceMaxCacheBytes      = 20 * 1024 * 1024 * 1024
+	DefaultSourceFillTimeoutSeconds = 30 * 60
+)
+
+// SourceConfig configures the optional owner-account Debrid source role. The
+// Debrid account key never enters the daemon: the local client keeps it, mints
+// a link for its own account, and hands the link to the existing
+// OpenDebridPublicStream RPC over loopback.
+type SourceConfig struct {
+	Enabled bool   `toml:"enabled"`
+	Policy  string `toml:"policy"` // "open" or "allowlist"
+	// Allowlist holds requester UserIDs accepted when Policy == "allowlist".
+	Allowlist []string `toml:"allowlist"`
+	// MaxFileBytes caps the expected size of a requested file/torrent.
+	MaxFileBytes uint64 `toml:"max_file_bytes"`
+	// MaxConcurrentFills bounds simultaneous provider-linked fills.
+	MaxConcurrentFills int `toml:"max_concurrent_fills"`
+	// QueueSize bounds pending source requests.
+	QueueSize int `toml:"queue_size"`
+	// RequestsPerMinute and MaxRequestsPerDay bound per-requester requests.
+	RequestsPerMinute int `toml:"requests_per_minute"`
+	MaxRequestsPerDay int `toml:"max_requests_per_day"`
+	// DailyBudgetBytes and DailyMaxFills bound provider spend per UTC day.
+	DailyBudgetBytes uint64 `toml:"daily_budget_bytes"`
+	DailyMaxFills    int    `toml:"daily_max_fills"`
+	// RetentionSeconds keeps verified source cache seeding after the last request.
+	RetentionSeconds uint64 `toml:"retention_seconds"`
+	// MaxCacheBytes bounds the retained source cache.
+	MaxCacheBytes uint64 `toml:"max_cache_bytes"`
+	// FillTimeoutSeconds bounds the time from accept to verified pieces.
+	FillTimeoutSeconds uint64 `toml:"fill_timeout_seconds"`
+}
+
+// Normalize fills zero values with conservative defaults.
+func (c *SourceConfig) Normalize() {
+	if strings.TrimSpace(c.Policy) == "" {
+		c.Policy = DefaultSourcePolicy
+	}
+	c.Policy = strings.ToLower(strings.TrimSpace(c.Policy))
+	if c.MaxFileBytes == 0 {
+		c.MaxFileBytes = DefaultSourceMaxFileBytes
+	}
+	if c.MaxConcurrentFills <= 0 {
+		c.MaxConcurrentFills = DefaultSourceMaxConcurrentFills
+	}
+	if c.QueueSize <= 0 {
+		c.QueueSize = DefaultSourceQueueSize
+	}
+	if c.RequestsPerMinute <= 0 {
+		c.RequestsPerMinute = DefaultSourceRequestsPerMinute
+	}
+	if c.MaxRequestsPerDay <= 0 {
+		c.MaxRequestsPerDay = DefaultSourceMaxRequestsPerDay
+	}
+	if c.DailyBudgetBytes == 0 {
+		c.DailyBudgetBytes = DefaultSourceDailyBudgetBytes
+	}
+	if c.DailyMaxFills <= 0 {
+		c.DailyMaxFills = DefaultSourceDailyMaxFills
+	}
+	if c.RetentionSeconds == 0 {
+		c.RetentionSeconds = DefaultSourceRetentionSeconds
+	}
+	if c.MaxCacheBytes == 0 {
+		c.MaxCacheBytes = DefaultSourceMaxCacheBytes
+	}
+	if c.FillTimeoutSeconds == 0 {
+		c.FillTimeoutSeconds = DefaultSourceFillTimeoutSeconds
+	}
+}
+
+// Validate checks the normalized source settings.
+func (c SourceConfig) Validate() error {
+	switch c.Policy {
+	case "open", "allowlist":
+	default:
+		return fmt.Errorf("source.policy: invalid value %q (expected open or allowlist)", c.Policy)
+	}
+	for _, id := range c.Allowlist {
+		if strings.TrimSpace(id) == "" {
+			return fmt.Errorf("source.allowlist: empty user_id entry")
+		}
+	}
+	if c.MaxConcurrentFills < 1 || c.MaxConcurrentFills > 64 {
+		return fmt.Errorf("source.max_concurrent_fills: %d out of range (1..64)", c.MaxConcurrentFills)
+	}
+	if c.QueueSize < 1 || c.QueueSize > 4096 {
+		return fmt.Errorf("source.queue_size: %d out of range (1..4096)", c.QueueSize)
+	}
+	if c.RequestsPerMinute < 1 || c.RequestsPerMinute > 600 {
+		return fmt.Errorf("source.requests_per_minute: %d out of range (1..600)", c.RequestsPerMinute)
+	}
+	if c.MaxRequestsPerDay < 1 || c.MaxRequestsPerDay > 100000 {
+		return fmt.Errorf("source.max_requests_per_day: %d out of range (1..100000)", c.MaxRequestsPerDay)
+	}
+	if c.DailyMaxFills < 1 || c.DailyMaxFills > 100000 {
+		return fmt.Errorf("source.daily_max_fills: %d out of range (1..100000)", c.DailyMaxFills)
+	}
+	if c.MaxFileBytes < 1024*1024 {
+		return fmt.Errorf("source.max_file_bytes: %d too small", c.MaxFileBytes)
+	}
+	if c.RetentionSeconds < 60 || c.RetentionSeconds > 30*24*3600 {
+		return fmt.Errorf("source.retention_seconds: %d out of range (60..2592000)", c.RetentionSeconds)
+	}
+	if c.MaxCacheBytes < 1024*1024 {
+		return fmt.Errorf("source.max_cache_bytes: %d too small", c.MaxCacheBytes)
+	}
+	if c.FillTimeoutSeconds < 60 || c.FillTimeoutSeconds > 6*3600 {
+		return fmt.Errorf("source.fill_timeout_seconds: %d out of range (60..21600)", c.FillTimeoutSeconds)
+	}
+	return nil
 }
 
 // NetworkConfig configures NAT traversal relays, DHT bootstrap peers, optional
@@ -364,6 +490,21 @@ func DefaultConfig() Config {
 			LargeGroupPeerThreshold: DefaultLargeGroupPeerThreshold,
 			QueryTTL:                DefaultUltrapeerQueryTTL,
 		},
+		Source: SourceConfig{
+			Enabled:            false,
+			Policy:             DefaultSourcePolicy,
+			Allowlist:          []string{},
+			MaxFileBytes:       DefaultSourceMaxFileBytes,
+			MaxConcurrentFills: DefaultSourceMaxConcurrentFills,
+			QueueSize:          DefaultSourceQueueSize,
+			RequestsPerMinute:  DefaultSourceRequestsPerMinute,
+			MaxRequestsPerDay:  DefaultSourceMaxRequestsPerDay,
+			DailyBudgetBytes:   DefaultSourceDailyBudgetBytes,
+			DailyMaxFills:      DefaultSourceDailyMaxFills,
+			RetentionSeconds:   DefaultSourceRetentionSeconds,
+			MaxCacheBytes:      DefaultSourceMaxCacheBytes,
+			FillTimeoutSeconds: DefaultSourceFillTimeoutSeconds,
+		},
 	}
 }
 
@@ -388,6 +529,10 @@ func Load(path string) (Config, error) {
 	}
 	cfg.Network.Normalize()
 	if err := cfg.Network.Validate(); err != nil {
+		return Config{}, fmt.Errorf("decode config %q: %w", path, err)
+	}
+	cfg.Source.Normalize()
+	if err := cfg.Source.Validate(); err != nil {
 		return Config{}, fmt.Errorf("decode config %q: %w", path, err)
 	}
 	return cfg, nil

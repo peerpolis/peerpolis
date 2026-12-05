@@ -216,6 +216,7 @@ type SwarmEngine struct {
 	rootCtx                 context.Context
 	rootCancel              context.CancelFunc
 	debridWG                sync.WaitGroup
+	sourceRetention         map[string]time.Time
 }
 
 // NewSwarmEngine initializes both physically separated anacrolix/torrent clients using
@@ -415,6 +416,7 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		telemetryInterval:       telemetryInterval,
 		rootCtx:                 rootCtx,
 		rootCancel:              rootCancel,
+		sourceRetention:         make(map[string]time.Time),
 	}
 	return engine, nil
 }

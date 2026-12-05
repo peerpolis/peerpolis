@@ -10,6 +10,68 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 - Artifact builds are deferred to milestone readiness and landing: `make verify` runs the full verification loop and writes a tree-keyed marker, `scripts/milestone.sh finish` refuses to land without it, and the `post-merge` landing build refreshes `bin/*`. The per-commit `post-commit` hook is removed because a rebase replays it once per commit (and `git commit --amend` fires it too); `PEERPOLIS_SKIP_VERIFY_GATE=1` and `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` remain emergency-only escape hatches.
 
+## [0.18.0] - 2026-12-05
+
+### Milestone
+
+Milestone 18 — Debrid Source Peer: Owner-Account Source Role
+([SPEC.md §8 M18](SPEC.md#milestone-18-core-repo-debrid-source-peer--owner-account-source-role)).
+
+### Added
+
+- Optional, off-by-default owner-account Debrid source role (`internal/source`)
+  with `[source]` configuration (`enabled`, `policy`, `allowlist`,
+  `max_file_bytes`, `max_concurrent_fills`, `queue_size`,
+  `requests_per_minute`, `max_requests_per_day`, `daily_budget_bytes`,
+  `daily_max_fills`, `retention_seconds`, `max_cache_bytes`,
+  `fill_timeout_seconds`), conservative zero-value defaults, and validation.
+- Authenticated `/peerpolis/debrid/1.0.0` control protocol: uvarint-framed
+  JSON `Hello`/`HelloAck` with `DeviceCertificate` verification against the
+  libp2p peer key and 10-minute clock-skew rejection; hash-only `SourceRequest`
+  with a required file index and optional hash-verified metainfo; accepted,
+  rejected, status and cancel messages; category-only errors. No URL, host,
+  header, tracker, magnet, file path, group ID or credential is accepted or
+  emitted.
+- Owner-side fill coordinator: policy (`open`/`allowlist` by `UserID`), bounded
+  queue, dedupe by `(info_hash, file_index)`, concurrency cap, per-requester
+  minute/day quotas, UTC-day provider budget, fill timeout, transfer-tracker
+  observation, verified-cache retention, and owner counters.
+- Local gRPC bridge: `WatchDebridSourceFills`, `ReportDebridSourceFill`,
+  `RequestDebridSource`, `GetDebridSourceStatus`, `GetDebridSourceInfo`, plus
+  source-additive `DebridSourceState`/message definitions. The owner client
+  keeps the provider key and uses the existing `OpenDebridPublicStream`; the
+  daemon never stores or receives credentials.
+- Requester-side source tracking with public-BT swarm hints for magnet `x.pe`,
+  category-only failures, and a bounded post-terminal status window.
+- Source-cache retention in `internal/data`: `RetainDebridSource`,
+  `ReleaseDebridSource`, `IsDebridSourceRetained`, sweep/count helpers, and
+  idle-eviction exclusion while retained. Retained content stays in
+  `stream_cache`, never in `group_pool`.
+- Documentation under `docs/debrid-gateway/` (model, configuration, API,
+  retention, security, provider-terms risk, deployment constraints, rejected
+  search and deferred relay).
+
+### Changed
+
+- `pkg/node` constructs and wires the source service, starts its stream handler
+  only when enabled, attaches it to the gRPC server, and closes it before the
+  swarm engine; the feature is inert by default and no existing behaviour
+  changes when `[source].enabled = false`.
+- `OpenDebridPublicStream` now reports a successful transfer to the source
+  coordinator so a pending fill can be matched without exposing any provider
+  data.
+
+### Verification
+
+`make proto`, `make proto-check`, `CGO_ENABLED=0 go build ./...`,
+`CGO_ENABLED=0 go test -count=1 ./...`, `go test -race` on the affected
+packages, `gofmt -s -l .`, `go vet ./...`, and `make version-check` pass. New
+tests cover hash/metainfo validation and frame caps, device-certificate and
+timestamp rejection, open/allowlist policy, per-requester quotas, owner fill
+dispatch, verified/declined state transitions, budget counters, retention
+keep/release/expiry, category-only error mapping, config defaults/TOML, and
+gRPC handler preconditions.
+
 ## [0.17.0] - 2026-12-05
 
 ### Milestone
