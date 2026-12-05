@@ -111,6 +111,19 @@ const (
 	DaemonService_ImportLibraryLegacy_FullMethodName            = "/peerpolis.v1.DaemonService/ImportLibraryLegacy"
 	DaemonService_ConsolidateLibrary_FullMethodName             = "/peerpolis.v1.DaemonService/ConsolidateLibrary"
 	DaemonService_VerifyLibraryRefs_FullMethodName              = "/peerpolis.v1.DaemonService/VerifyLibraryRefs"
+	DaemonService_SearchArchive_FullMethodName                  = "/peerpolis.v1.DaemonService/SearchArchive"
+	DaemonService_GetArchiveItem_FullMethodName                 = "/peerpolis.v1.DaemonService/GetArchiveItem"
+	DaemonService_PlanArchiveItem_FullMethodName                = "/peerpolis.v1.DaemonService/PlanArchiveItem"
+	DaemonService_OpenArchiveStream_FullMethodName              = "/peerpolis.v1.DaemonService/OpenArchiveStream"
+	DaemonService_StartArchiveDownload_FullMethodName           = "/peerpolis.v1.DaemonService/StartArchiveDownload"
+	DaemonService_GetArchiveJob_FullMethodName                  = "/peerpolis.v1.DaemonService/GetArchiveJob"
+	DaemonService_ListArchiveJobs_FullMethodName                = "/peerpolis.v1.DaemonService/ListArchiveJobs"
+	DaemonService_CancelArchiveJob_FullMethodName               = "/peerpolis.v1.DaemonService/CancelArchiveJob"
+	DaemonService_RetryArchiveJob_FullMethodName                = "/peerpolis.v1.DaemonService/RetryArchiveJob"
+	DaemonService_RemoveArchiveDownload_FullMethodName          = "/peerpolis.v1.DaemonService/RemoveArchiveDownload"
+	DaemonService_WatchArchiveJobs_FullMethodName               = "/peerpolis.v1.DaemonService/WatchArchiveJobs"
+	DaemonService_GetArchiveConfig_FullMethodName               = "/peerpolis.v1.DaemonService/GetArchiveConfig"
+	DaemonService_SetArchiveConfig_FullMethodName               = "/peerpolis.v1.DaemonService/SetArchiveConfig"
 )
 
 // DaemonServiceClient is the client API for DaemonService service.
@@ -232,6 +245,20 @@ type DaemonServiceClient interface {
 	// Maintenance surfaces backing `peerpolis-cli library consolidate|verify-refs`.
 	ConsolidateLibrary(ctx context.Context, in *ConsolidateLibraryRequest, opts ...grpc.CallOption) (*ConsolidateLibraryResponse, error)
 	VerifyLibraryRefs(ctx context.Context, in *VerifyLibraryRefsRequest, opts ...grpc.CallOption) (*VerifyLibraryRefsResponse, error)
+	// Milestone 20: External HTTP source engine and archive.org provider.
+	SearchArchive(ctx context.Context, in *SearchArchiveRequest, opts ...grpc.CallOption) (*SearchArchiveResponse, error)
+	GetArchiveItem(ctx context.Context, in *GetArchiveItemRequest, opts ...grpc.CallOption) (*GetArchiveItemResponse, error)
+	PlanArchiveItem(ctx context.Context, in *PlanArchiveItemRequest, opts ...grpc.CallOption) (*PlanArchiveItemResponse, error)
+	OpenArchiveStream(ctx context.Context, in *OpenArchiveStreamRequest, opts ...grpc.CallOption) (*OpenArchiveStreamResponse, error)
+	StartArchiveDownload(ctx context.Context, in *StartArchiveDownloadRequest, opts ...grpc.CallOption) (*StartArchiveDownloadResponse, error)
+	GetArchiveJob(ctx context.Context, in *GetArchiveJobRequest, opts ...grpc.CallOption) (*GetArchiveJobResponse, error)
+	ListArchiveJobs(ctx context.Context, in *ListArchiveJobsRequest, opts ...grpc.CallOption) (*ListArchiveJobsResponse, error)
+	CancelArchiveJob(ctx context.Context, in *CancelArchiveJobRequest, opts ...grpc.CallOption) (*CancelArchiveJobResponse, error)
+	RetryArchiveJob(ctx context.Context, in *RetryArchiveJobRequest, opts ...grpc.CallOption) (*RetryArchiveJobResponse, error)
+	RemoveArchiveDownload(ctx context.Context, in *RemoveArchiveDownloadRequest, opts ...grpc.CallOption) (*RemoveArchiveDownloadResponse, error)
+	WatchArchiveJobs(ctx context.Context, in *WatchArchiveJobsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ArchiveJobEvent], error)
+	GetArchiveConfig(ctx context.Context, in *GetArchiveConfigRequest, opts ...grpc.CallOption) (*GetArchiveConfigResponse, error)
+	SetArchiveConfig(ctx context.Context, in *SetArchiveConfigRequest, opts ...grpc.CallOption) (*SetArchiveConfigResponse, error)
 }
 
 type daemonServiceClient struct {
@@ -1198,6 +1225,145 @@ func (c *daemonServiceClient) VerifyLibraryRefs(ctx context.Context, in *VerifyL
 	return out, nil
 }
 
+func (c *daemonServiceClient) SearchArchive(ctx context.Context, in *SearchArchiveRequest, opts ...grpc.CallOption) (*SearchArchiveResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SearchArchiveResponse)
+	err := c.cc.Invoke(ctx, DaemonService_SearchArchive_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetArchiveItem(ctx context.Context, in *GetArchiveItemRequest, opts ...grpc.CallOption) (*GetArchiveItemResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetArchiveItemResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetArchiveItem_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) PlanArchiveItem(ctx context.Context, in *PlanArchiveItemRequest, opts ...grpc.CallOption) (*PlanArchiveItemResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PlanArchiveItemResponse)
+	err := c.cc.Invoke(ctx, DaemonService_PlanArchiveItem_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) OpenArchiveStream(ctx context.Context, in *OpenArchiveStreamRequest, opts ...grpc.CallOption) (*OpenArchiveStreamResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OpenArchiveStreamResponse)
+	err := c.cc.Invoke(ctx, DaemonService_OpenArchiveStream_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) StartArchiveDownload(ctx context.Context, in *StartArchiveDownloadRequest, opts ...grpc.CallOption) (*StartArchiveDownloadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StartArchiveDownloadResponse)
+	err := c.cc.Invoke(ctx, DaemonService_StartArchiveDownload_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetArchiveJob(ctx context.Context, in *GetArchiveJobRequest, opts ...grpc.CallOption) (*GetArchiveJobResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetArchiveJobResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetArchiveJob_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ListArchiveJobs(ctx context.Context, in *ListArchiveJobsRequest, opts ...grpc.CallOption) (*ListArchiveJobsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListArchiveJobsResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ListArchiveJobs_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) CancelArchiveJob(ctx context.Context, in *CancelArchiveJobRequest, opts ...grpc.CallOption) (*CancelArchiveJobResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelArchiveJobResponse)
+	err := c.cc.Invoke(ctx, DaemonService_CancelArchiveJob_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) RetryArchiveJob(ctx context.Context, in *RetryArchiveJobRequest, opts ...grpc.CallOption) (*RetryArchiveJobResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RetryArchiveJobResponse)
+	err := c.cc.Invoke(ctx, DaemonService_RetryArchiveJob_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) RemoveArchiveDownload(ctx context.Context, in *RemoveArchiveDownloadRequest, opts ...grpc.CallOption) (*RemoveArchiveDownloadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveArchiveDownloadResponse)
+	err := c.cc.Invoke(ctx, DaemonService_RemoveArchiveDownload_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) WatchArchiveJobs(ctx context.Context, in *WatchArchiveJobsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ArchiveJobEvent], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &DaemonService_ServiceDesc.Streams[4], DaemonService_WatchArchiveJobs_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchArchiveJobsRequest, ArchiveJobEvent]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaemonService_WatchArchiveJobsClient = grpc.ServerStreamingClient[ArchiveJobEvent]
+
+func (c *daemonServiceClient) GetArchiveConfig(ctx context.Context, in *GetArchiveConfigRequest, opts ...grpc.CallOption) (*GetArchiveConfigResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetArchiveConfigResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetArchiveConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) SetArchiveConfig(ctx context.Context, in *SetArchiveConfigRequest, opts ...grpc.CallOption) (*SetArchiveConfigResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetArchiveConfigResponse)
+	err := c.cc.Invoke(ctx, DaemonService_SetArchiveConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DaemonServiceServer is the server API for DaemonService service.
 // All implementations must embed UnimplementedDaemonServiceServer
 // for forward compatibility.
@@ -1317,6 +1483,20 @@ type DaemonServiceServer interface {
 	// Maintenance surfaces backing `peerpolis-cli library consolidate|verify-refs`.
 	ConsolidateLibrary(context.Context, *ConsolidateLibraryRequest) (*ConsolidateLibraryResponse, error)
 	VerifyLibraryRefs(context.Context, *VerifyLibraryRefsRequest) (*VerifyLibraryRefsResponse, error)
+	// Milestone 20: External HTTP source engine and archive.org provider.
+	SearchArchive(context.Context, *SearchArchiveRequest) (*SearchArchiveResponse, error)
+	GetArchiveItem(context.Context, *GetArchiveItemRequest) (*GetArchiveItemResponse, error)
+	PlanArchiveItem(context.Context, *PlanArchiveItemRequest) (*PlanArchiveItemResponse, error)
+	OpenArchiveStream(context.Context, *OpenArchiveStreamRequest) (*OpenArchiveStreamResponse, error)
+	StartArchiveDownload(context.Context, *StartArchiveDownloadRequest) (*StartArchiveDownloadResponse, error)
+	GetArchiveJob(context.Context, *GetArchiveJobRequest) (*GetArchiveJobResponse, error)
+	ListArchiveJobs(context.Context, *ListArchiveJobsRequest) (*ListArchiveJobsResponse, error)
+	CancelArchiveJob(context.Context, *CancelArchiveJobRequest) (*CancelArchiveJobResponse, error)
+	RetryArchiveJob(context.Context, *RetryArchiveJobRequest) (*RetryArchiveJobResponse, error)
+	RemoveArchiveDownload(context.Context, *RemoveArchiveDownloadRequest) (*RemoveArchiveDownloadResponse, error)
+	WatchArchiveJobs(*WatchArchiveJobsRequest, grpc.ServerStreamingServer[ArchiveJobEvent]) error
+	GetArchiveConfig(context.Context, *GetArchiveConfigRequest) (*GetArchiveConfigResponse, error)
+	SetArchiveConfig(context.Context, *SetArchiveConfigRequest) (*SetArchiveConfigResponse, error)
 	mustEmbedUnimplementedDaemonServiceServer()
 }
 
@@ -1602,6 +1782,45 @@ func (UnimplementedDaemonServiceServer) ConsolidateLibrary(context.Context, *Con
 }
 func (UnimplementedDaemonServiceServer) VerifyLibraryRefs(context.Context, *VerifyLibraryRefsRequest) (*VerifyLibraryRefsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method VerifyLibraryRefs not implemented")
+}
+func (UnimplementedDaemonServiceServer) SearchArchive(context.Context, *SearchArchiveRequest) (*SearchArchiveResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SearchArchive not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetArchiveItem(context.Context, *GetArchiveItemRequest) (*GetArchiveItemResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetArchiveItem not implemented")
+}
+func (UnimplementedDaemonServiceServer) PlanArchiveItem(context.Context, *PlanArchiveItemRequest) (*PlanArchiveItemResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PlanArchiveItem not implemented")
+}
+func (UnimplementedDaemonServiceServer) OpenArchiveStream(context.Context, *OpenArchiveStreamRequest) (*OpenArchiveStreamResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenArchiveStream not implemented")
+}
+func (UnimplementedDaemonServiceServer) StartArchiveDownload(context.Context, *StartArchiveDownloadRequest) (*StartArchiveDownloadResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StartArchiveDownload not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetArchiveJob(context.Context, *GetArchiveJobRequest) (*GetArchiveJobResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetArchiveJob not implemented")
+}
+func (UnimplementedDaemonServiceServer) ListArchiveJobs(context.Context, *ListArchiveJobsRequest) (*ListArchiveJobsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListArchiveJobs not implemented")
+}
+func (UnimplementedDaemonServiceServer) CancelArchiveJob(context.Context, *CancelArchiveJobRequest) (*CancelArchiveJobResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelArchiveJob not implemented")
+}
+func (UnimplementedDaemonServiceServer) RetryArchiveJob(context.Context, *RetryArchiveJobRequest) (*RetryArchiveJobResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RetryArchiveJob not implemented")
+}
+func (UnimplementedDaemonServiceServer) RemoveArchiveDownload(context.Context, *RemoveArchiveDownloadRequest) (*RemoveArchiveDownloadResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveArchiveDownload not implemented")
+}
+func (UnimplementedDaemonServiceServer) WatchArchiveJobs(*WatchArchiveJobsRequest, grpc.ServerStreamingServer[ArchiveJobEvent]) error {
+	return status.Error(codes.Unimplemented, "method WatchArchiveJobs not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetArchiveConfig(context.Context, *GetArchiveConfigRequest) (*GetArchiveConfigResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetArchiveConfig not implemented")
+}
+func (UnimplementedDaemonServiceServer) SetArchiveConfig(context.Context, *SetArchiveConfigRequest) (*SetArchiveConfigResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetArchiveConfig not implemented")
 }
 func (UnimplementedDaemonServiceServer) mustEmbedUnimplementedDaemonServiceServer() {}
 func (UnimplementedDaemonServiceServer) testEmbeddedByValue()                       {}
@@ -3252,6 +3471,233 @@ func _DaemonService_VerifyLibraryRefs_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_SearchArchive_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SearchArchiveRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).SearchArchive(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_SearchArchive_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).SearchArchive(ctx, req.(*SearchArchiveRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetArchiveItem_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetArchiveItemRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetArchiveItem(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetArchiveItem_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetArchiveItem(ctx, req.(*GetArchiveItemRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_PlanArchiveItem_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PlanArchiveItemRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).PlanArchiveItem(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_PlanArchiveItem_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).PlanArchiveItem(ctx, req.(*PlanArchiveItemRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_OpenArchiveStream_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OpenArchiveStreamRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).OpenArchiveStream(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_OpenArchiveStream_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).OpenArchiveStream(ctx, req.(*OpenArchiveStreamRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_StartArchiveDownload_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StartArchiveDownloadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).StartArchiveDownload(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_StartArchiveDownload_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).StartArchiveDownload(ctx, req.(*StartArchiveDownloadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetArchiveJob_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetArchiveJobRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetArchiveJob(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetArchiveJob_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetArchiveJob(ctx, req.(*GetArchiveJobRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ListArchiveJobs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListArchiveJobsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ListArchiveJobs(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ListArchiveJobs_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ListArchiveJobs(ctx, req.(*ListArchiveJobsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_CancelArchiveJob_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelArchiveJobRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).CancelArchiveJob(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_CancelArchiveJob_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).CancelArchiveJob(ctx, req.(*CancelArchiveJobRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_RetryArchiveJob_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RetryArchiveJobRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).RetryArchiveJob(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_RetryArchiveJob_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).RetryArchiveJob(ctx, req.(*RetryArchiveJobRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_RemoveArchiveDownload_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveArchiveDownloadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).RemoveArchiveDownload(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_RemoveArchiveDownload_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).RemoveArchiveDownload(ctx, req.(*RemoveArchiveDownloadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_WatchArchiveJobs_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchArchiveJobsRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(DaemonServiceServer).WatchArchiveJobs(m, &grpc.GenericServerStream[WatchArchiveJobsRequest, ArchiveJobEvent]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaemonService_WatchArchiveJobsServer = grpc.ServerStreamingServer[ArchiveJobEvent]
+
+func _DaemonService_GetArchiveConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetArchiveConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetArchiveConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetArchiveConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetArchiveConfig(ctx, req.(*GetArchiveConfigRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_SetArchiveConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetArchiveConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).SetArchiveConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_SetArchiveConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).SetArchiveConfig(ctx, req.(*SetArchiveConfigRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DaemonService_ServiceDesc is the grpc.ServiceDesc for DaemonService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -3611,6 +4057,54 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "VerifyLibraryRefs",
 			Handler:    _DaemonService_VerifyLibraryRefs_Handler,
 		},
+		{
+			MethodName: "SearchArchive",
+			Handler:    _DaemonService_SearchArchive_Handler,
+		},
+		{
+			MethodName: "GetArchiveItem",
+			Handler:    _DaemonService_GetArchiveItem_Handler,
+		},
+		{
+			MethodName: "PlanArchiveItem",
+			Handler:    _DaemonService_PlanArchiveItem_Handler,
+		},
+		{
+			MethodName: "OpenArchiveStream",
+			Handler:    _DaemonService_OpenArchiveStream_Handler,
+		},
+		{
+			MethodName: "StartArchiveDownload",
+			Handler:    _DaemonService_StartArchiveDownload_Handler,
+		},
+		{
+			MethodName: "GetArchiveJob",
+			Handler:    _DaemonService_GetArchiveJob_Handler,
+		},
+		{
+			MethodName: "ListArchiveJobs",
+			Handler:    _DaemonService_ListArchiveJobs_Handler,
+		},
+		{
+			MethodName: "CancelArchiveJob",
+			Handler:    _DaemonService_CancelArchiveJob_Handler,
+		},
+		{
+			MethodName: "RetryArchiveJob",
+			Handler:    _DaemonService_RetryArchiveJob_Handler,
+		},
+		{
+			MethodName: "RemoveArchiveDownload",
+			Handler:    _DaemonService_RemoveArchiveDownload_Handler,
+		},
+		{
+			MethodName: "GetArchiveConfig",
+			Handler:    _DaemonService_GetArchiveConfig_Handler,
+		},
+		{
+			MethodName: "SetArchiveConfig",
+			Handler:    _DaemonService_SetArchiveConfig_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
@@ -3631,6 +4125,11 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "WatchDebridSourceFills",
 			Handler:       _DaemonService_WatchDebridSourceFills_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "WatchArchiveJobs",
+			Handler:       _DaemonService_WatchArchiveJobs_Handler,
 			ServerStreams: true,
 		},
 	},

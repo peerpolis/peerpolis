@@ -28,21 +28,22 @@ const (
 
 // Paths holds all XDG-compliant filesystem locations defined in SPEC.md Section 5.1.
 type Paths struct {
-	DataDir        string
-	IdentityDir    string
-	UserKeyPath    string
-	DeviceKeyPath  string
-	NodeKeyPath    string
-	DeviceCertPath string
-	DBDir          string
-	DBPath         string
-	StorageDir     string
-	ManifestsDir   string
-	GroupPoolDir   string
-	StreamCacheDir string
-	LibraryDir     string
-	ConfigPath     string
-	GRPCSocketPath string
+	DataDir         string
+	IdentityDir     string
+	UserKeyPath     string
+	DeviceKeyPath   string
+	NodeKeyPath     string
+	DeviceCertPath  string
+	DBDir           string
+	DBPath          string
+	StorageDir      string
+	ManifestsDir    string
+	GroupPoolDir    string
+	StreamCacheDir  string
+	ArchiveCacheDir string
+	LibraryDir      string
+	ConfigPath      string
+	GRPCSocketPath  string
 }
 
 // errStoragePathNotAbsolute is the sentinel wrapped by ResolvePathsWithOverrides
@@ -58,6 +59,8 @@ type StoragePathOverrides struct {
 	StreamCacheDir string
 	// LibraryDir overrides Paths.LibraryDir when non-empty.
 	LibraryDir string
+	// ArchiveCacheDir overrides Paths.ArchiveCacheDir when non-empty.
+	ArchiveCacheDir string
 }
 
 // ResolvePaths computes the PeerPolis directory layout.
@@ -90,6 +93,7 @@ func ResolvePathsWithOverrides(baseDir string, ov StoragePathOverrides) (Paths, 
 	storageDir := filepath.Join(absDataDir, "storage")
 	groupPoolDir := filepath.Join(storageDir, "group_pool")
 	streamCacheDir := filepath.Join(storageDir, "stream_cache")
+	archiveCacheDir := filepath.Join(storageDir, "archive_cache")
 	libraryDir := filepath.Join(absDataDir, "library")
 
 	if ov.GroupPoolDir != "" {
@@ -113,25 +117,33 @@ func ResolvePathsWithOverrides(baseDir string, ov StoragePathOverrides) (Paths, 
 		}
 		libraryDir = resolved
 	}
+	if ov.ArchiveCacheDir != "" {
+		resolved, err := resolveStorageOverride("storage.archive_cache_dir", ov.ArchiveCacheDir)
+		if err != nil {
+			return Paths{}, err
+		}
+		archiveCacheDir = resolved
+	}
 
 	socketPath := resolveDefaultSocketPath(absDataDir, baseDir)
 
 	return Paths{
-		DataDir:        absDataDir,
-		IdentityDir:    identityDir,
-		UserKeyPath:    filepath.Join(identityDir, "user.key.enc"),
-		DeviceKeyPath:  filepath.Join(identityDir, "device.key.enc"),
-		NodeKeyPath:    filepath.Join(identityDir, "node.key"),
-		DeviceCertPath: filepath.Join(identityDir, "device.cert.pb"),
-		DBDir:          dbDir,
-		DBPath:         filepath.Join(dbDir, "peerpolis.db"),
-		StorageDir:     storageDir,
-		ManifestsDir:   filepath.Join(storageDir, "manifests"),
-		GroupPoolDir:   groupPoolDir,
-		StreamCacheDir: streamCacheDir,
-		LibraryDir:     libraryDir,
-		ConfigPath:     filepath.Join(absDataDir, "config.toml"),
-		GRPCSocketPath: socketPath,
+		DataDir:         absDataDir,
+		IdentityDir:     identityDir,
+		UserKeyPath:     filepath.Join(identityDir, "user.key.enc"),
+		DeviceKeyPath:   filepath.Join(identityDir, "device.key.enc"),
+		NodeKeyPath:     filepath.Join(identityDir, "node.key"),
+		DeviceCertPath:  filepath.Join(identityDir, "device.cert.pb"),
+		DBDir:           dbDir,
+		DBPath:          filepath.Join(dbDir, "peerpolis.db"),
+		StorageDir:      storageDir,
+		ManifestsDir:    filepath.Join(storageDir, "manifests"),
+		GroupPoolDir:    groupPoolDir,
+		StreamCacheDir:  streamCacheDir,
+		ArchiveCacheDir: archiveCacheDir,
+		LibraryDir:      libraryDir,
+		ConfigPath:      filepath.Join(absDataDir, "config.toml"),
+		GRPCSocketPath:  socketPath,
 	}, nil
 }
 
@@ -161,6 +173,9 @@ func (p Paths) StorageOverrides() StoragePathOverrides {
 	if p.LibraryDir != "" && p.LibraryDir != filepath.Join(p.DataDir, "library") {
 		ov.LibraryDir = p.LibraryDir
 	}
+	if p.ArchiveCacheDir != "" && p.ArchiveCacheDir != filepath.Join(p.DataDir, "storage", "archive_cache") {
+		ov.ArchiveCacheDir = p.ArchiveCacheDir
+	}
 	return ov
 }
 
@@ -168,9 +183,10 @@ func (p Paths) StorageOverrides() StoragePathOverrides {
 // resolver input. Empty strings mean "use the XDG default".
 func (c Config) StoragePathOverrides() StoragePathOverrides {
 	return StoragePathOverrides{
-		GroupPoolDir:   c.Storage.PoolDir,
-		StreamCacheDir: c.Storage.CacheDir,
-		LibraryDir:     c.Storage.LibraryDir,
+		GroupPoolDir:    c.Storage.PoolDir,
+		StreamCacheDir:  c.Storage.CacheDir,
+		ArchiveCacheDir: c.Storage.ArchiveDir,
+		LibraryDir:      c.Storage.LibraryDir,
 	}
 }
 
@@ -187,6 +203,7 @@ func (p Paths) EnsureDirs() error {
 		{p.ManifestsDir, 0o750},
 		{p.GroupPoolDir, 0o750},
 		{p.StreamCacheDir, 0o750},
+		{p.ArchiveCacheDir, 0o750},
 		{p.LibraryDir, 0o750},
 	}
 
@@ -194,6 +211,133 @@ func (p Paths) EnsureDirs() error {
 		if err := os.MkdirAll(d.path, d.perm); err != nil {
 			return fmt.Errorf("create directory %q: %w", d.path, err)
 		}
+	}
+	return nil
+}
+
+// Config represents the daemon TOML configuration file (config.toml).
+// ArchiveConfig configures the Milestone 20 external HTTP source engine and
+// archive.org provider. The provider is off by default; every network path is
+// still subject to the host policy below.
+type ArchiveConfig struct {
+	Enabled                  bool              `toml:"enabled"`
+	DefaultTransport         string            `toml:"default_transport"` // torrent|http_file|http_zip|auto
+	HTTPFallback             bool              `toml:"http_fallback"`
+	SeedTorrentDefault       bool              `toml:"seed_torrent_default"`
+	SeedHTTPMatched          bool              `toml:"seed_http_matched"` // M20.1 default true
+	MaxConcurrentJobs        int               `toml:"max_concurrent_jobs"`
+	MaxConcurrentDownloads   int               `toml:"max_concurrent_downloads"`
+	MaxFileBytes             uint64            `toml:"max_file_bytes"`
+	MaxAlbumBytes            uint64            `toml:"max_album_bytes"`
+	AutoCacheEnabled         bool              `toml:"auto_cache_enabled"`
+	AutoCacheMaxTotalBytes   uint64            `toml:"auto_cache_max_total_bytes"`
+	AutoCacheMaxAlbumBytes   uint64            `toml:"auto_cache_max_album_bytes"`
+	AutoCachePromptOverBytes uint64            `toml:"auto_cache_prompt_over_bytes"`
+	CacheMaxBytes            uint64            `toml:"cache_max_bytes"`
+	CacheTTLSeconds          uint64            `toml:"cache_ttl_seconds"`
+	RequestTimeoutSeconds    uint64            `toml:"request_timeout_seconds"`
+	UserAgent                string            `toml:"user_agent"`
+	HTTPPolicy               ArchiveHTTPPolicy `toml:"http_policy"`
+}
+
+// ArchiveHTTPPolicy is the allowlist/denylist policy for external HTTP hosts,
+// redirect targets and torrent webseeds. A literal "*" matches every public
+// host; loopback/private/link-local/metadata hosts stay blocked unless
+// AllowPrivate is set explicitly (tests/advanced operators only).
+type ArchiveHTTPPolicy struct {
+	Mode          string   `toml:"mode"` // denylist|allowlist
+	Allowlist     []string `toml:"allowlist"`
+	Denylist      []string `toml:"denylist"`
+	AllowPrivate  bool     `toml:"allow_private"`
+	AllowLoopback bool     `toml:"allow_loopback_http"`
+}
+
+const (
+	DefaultArchiveDefaultTransport         = "torrent"
+	DefaultArchiveMaxConcurrentJobs        = 2
+	DefaultArchiveMaxConcurrentDownloads   = 4
+	DefaultArchiveMaxFileBytes             = 8 * 1024 * 1024 * 1024
+	DefaultArchiveMaxAlbumBytes            = 40 * 1024 * 1024 * 1024
+	DefaultArchiveAutoCacheMaxTotalBytes   = 100 * 1024 * 1024 * 1024
+	DefaultArchiveAutoCacheMaxAlbumBytes   = 10 * 1024 * 1024 * 1024
+	DefaultArchiveAutoCachePromptOverBytes = 2 * 1024 * 1024 * 1024
+	DefaultArchiveCacheMaxBytes            = 20 * 1024 * 1024 * 1024
+	DefaultArchiveCacheTTLSeconds          = 7 * 24 * 60 * 60
+	DefaultArchiveRequestTimeoutSeconds    = 60
+	DefaultArchiveHTTPPolicyMode           = "denylist"
+)
+
+// Normalize fills zero values with conservative defaults.
+func (c *ArchiveConfig) Normalize() {
+	if strings.TrimSpace(c.DefaultTransport) == "" {
+		c.DefaultTransport = DefaultArchiveDefaultTransport
+	}
+	c.DefaultTransport = strings.ToLower(strings.TrimSpace(c.DefaultTransport))
+	if c.MaxConcurrentJobs <= 0 {
+		c.MaxConcurrentJobs = DefaultArchiveMaxConcurrentJobs
+	}
+	if c.MaxConcurrentDownloads <= 0 {
+		c.MaxConcurrentDownloads = DefaultArchiveMaxConcurrentDownloads
+	}
+	if c.MaxFileBytes == 0 {
+		c.MaxFileBytes = DefaultArchiveMaxFileBytes
+	}
+	if c.MaxAlbumBytes == 0 {
+		c.MaxAlbumBytes = DefaultArchiveMaxAlbumBytes
+	}
+	if c.AutoCacheMaxTotalBytes == 0 {
+		c.AutoCacheMaxTotalBytes = DefaultArchiveAutoCacheMaxTotalBytes
+	}
+	if c.AutoCacheMaxAlbumBytes == 0 {
+		c.AutoCacheMaxAlbumBytes = DefaultArchiveAutoCacheMaxAlbumBytes
+	}
+	if c.AutoCachePromptOverBytes == 0 {
+		c.AutoCachePromptOverBytes = DefaultArchiveAutoCachePromptOverBytes
+	}
+	if c.CacheMaxBytes == 0 {
+		c.CacheMaxBytes = DefaultArchiveCacheMaxBytes
+	}
+	if c.CacheTTLSeconds == 0 {
+		c.CacheTTLSeconds = DefaultArchiveCacheTTLSeconds
+	}
+	if c.RequestTimeoutSeconds == 0 {
+		c.RequestTimeoutSeconds = DefaultArchiveRequestTimeoutSeconds
+	}
+	c.HTTPPolicy.Normalize()
+}
+
+// Normalize fills zero values on the host policy.
+func (p *ArchiveHTTPPolicy) Normalize() {
+	if strings.TrimSpace(p.Mode) == "" {
+		p.Mode = DefaultArchiveHTTPPolicyMode
+	}
+	p.Mode = strings.ToLower(strings.TrimSpace(p.Mode))
+	if len(p.Allowlist) == 0 {
+		p.Allowlist = []string{"archive.org", "*.archive.org"}
+	}
+}
+
+// Validate checks the archive configuration ranges and host-policy vocabularies.
+func (c ArchiveConfig) Validate() error {
+	switch c.DefaultTransport {
+	case "torrent", "http_file", "http_zip", "auto":
+	default:
+		return fmt.Errorf("archive.default_transport %q: must be torrent, http_file, http_zip or auto", c.DefaultTransport)
+	}
+	if c.MaxConcurrentJobs > 8 {
+		return fmt.Errorf("archive.max_concurrent_jobs %d: maximum 8", c.MaxConcurrentJobs)
+	}
+	if c.MaxConcurrentDownloads > 32 {
+		return fmt.Errorf("archive.max_concurrent_downloads %d: maximum 32", c.MaxConcurrentDownloads)
+	}
+	if c.MaxAlbumBytes > 1<<40 {
+		return fmt.Errorf("archive.max_album_bytes %d: maximum 1 TiB", c.MaxAlbumBytes)
+	}
+	if c.AutoCacheMaxAlbumBytes > c.AutoCacheMaxTotalBytes {
+		return fmt.Errorf("archive.auto_cache_max_album_bytes must not exceed auto_cache_max_total_bytes")
+	}
+	if c.HTTPPolicy.Mode != "denylist" && c.HTTPPolicy.Mode != "allowlist" {
+		return fmt.Errorf("archive.http_policy.mode %q: must be denylist or allowlist", c.HTTPPolicy.Mode)
 	}
 	return nil
 }
@@ -209,6 +353,7 @@ type Config struct {
 	Seedbox   SeedboxConfig   `toml:"seedbox"`
 	Stremio   StremioConfig   `toml:"stremio"`
 	Source    SourceConfig    `toml:"source"`
+	Archive   ArchiveConfig   `toml:"archive"`
 }
 
 // StremioConfig configures the opt-in loopback-only Stremio Addon Protocol v3 HTTP bridge.
@@ -518,6 +663,9 @@ type StorageConfig struct {
 	// LibraryDir overrides the unified content library root. When empty it
 	// defaults to <data_dir>/library and must be an absolute path.
 	LibraryDir string `toml:"library_dir"`
+	// ArchiveDir overrides the durable archive HTTP cache. When empty it
+	// defaults to <data_dir>/storage/archive_cache and must be an absolute path.
+	ArchiveDir string `toml:"archive_cache_dir"`
 }
 
 // BandwidthConfig configures optional upload/download rate limits (0 = unlimited) and schedule windows.
@@ -580,6 +728,29 @@ func DefaultConfig() Config {
 			MaxCacheBytes:      DefaultSourceMaxCacheBytes,
 			FillTimeoutSeconds: DefaultSourceFillTimeoutSeconds,
 		},
+		Archive: ArchiveConfig{
+			Enabled:                  false,
+			DefaultTransport:         DefaultArchiveDefaultTransport,
+			HTTPFallback:             true,
+			SeedTorrentDefault:       true,
+			SeedHTTPMatched:          false, // M20.1 changes the default to true
+			MaxConcurrentJobs:        DefaultArchiveMaxConcurrentJobs,
+			MaxConcurrentDownloads:   DefaultArchiveMaxConcurrentDownloads,
+			MaxFileBytes:             DefaultArchiveMaxFileBytes,
+			MaxAlbumBytes:            DefaultArchiveMaxAlbumBytes,
+			AutoCacheEnabled:         false,
+			AutoCacheMaxTotalBytes:   DefaultArchiveAutoCacheMaxTotalBytes,
+			AutoCacheMaxAlbumBytes:   DefaultArchiveAutoCacheMaxAlbumBytes,
+			AutoCachePromptOverBytes: DefaultArchiveAutoCachePromptOverBytes,
+			CacheMaxBytes:            DefaultArchiveCacheMaxBytes,
+			CacheTTLSeconds:          DefaultArchiveCacheTTLSeconds,
+			RequestTimeoutSeconds:    DefaultArchiveRequestTimeoutSeconds,
+			HTTPPolicy: ArchiveHTTPPolicy{
+				Mode:      DefaultArchiveHTTPPolicyMode,
+				Allowlist: []string{"archive.org", "*.archive.org"},
+				Denylist:  []string{},
+			},
+		},
 	}
 }
 
@@ -608,6 +779,10 @@ func Load(path string) (Config, error) {
 	}
 	cfg.Source.Normalize()
 	if err := cfg.Source.Validate(); err != nil {
+		return Config{}, fmt.Errorf("decode config %q: %w", path, err)
+	}
+	cfg.Archive.Normalize()
+	if err := cfg.Archive.Validate(); err != nil {
 		return Config{}, fmt.Errorf("decode config %q: %w", path, err)
 	}
 	return cfg, nil

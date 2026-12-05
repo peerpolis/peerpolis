@@ -138,6 +138,21 @@ service DaemonService {
   // Maintenance surfaces backing `peerpolis-cli library consolidate|verify-refs`.
   rpc ConsolidateLibrary(ConsolidateLibraryRequest) returns (ConsolidateLibraryResponse);
   rpc VerifyLibraryRefs(VerifyLibraryRefsRequest) returns (VerifyLibraryRefsResponse);
+
+  // Milestone 20: External HTTP source engine and archive.org provider.
+  rpc SearchArchive(SearchArchiveRequest) returns (SearchArchiveResponse);
+  rpc GetArchiveItem(GetArchiveItemRequest) returns (GetArchiveItemResponse);
+  rpc PlanArchiveItem(PlanArchiveItemRequest) returns (PlanArchiveItemResponse);
+  rpc OpenArchiveStream(OpenArchiveStreamRequest) returns (OpenArchiveStreamResponse);
+  rpc StartArchiveDownload(StartArchiveDownloadRequest) returns (StartArchiveDownloadResponse);
+  rpc GetArchiveJob(GetArchiveJobRequest) returns (GetArchiveJobResponse);
+  rpc ListArchiveJobs(ListArchiveJobsRequest) returns (ListArchiveJobsResponse);
+  rpc CancelArchiveJob(CancelArchiveJobRequest) returns (CancelArchiveJobResponse);
+  rpc RetryArchiveJob(RetryArchiveJobRequest) returns (RetryArchiveJobResponse);
+  rpc RemoveArchiveDownload(RemoveArchiveDownloadRequest) returns (RemoveArchiveDownloadResponse);
+  rpc WatchArchiveJobs(WatchArchiveJobsRequest) returns (stream ArchiveJobEvent);
+  rpc GetArchiveConfig(GetArchiveConfigRequest) returns (GetArchiveConfigResponse);
+  rpc SetArchiveConfig(SetArchiveConfigRequest) returns (SetArchiveConfigResponse);
 }
 
 message PingRequest {}
@@ -1217,6 +1232,7 @@ enum TransferSourceKind {
   TRANSFER_SOURCE_KIND_PEERPOLIS_GROUP = 1;
   TRANSFER_SOURCE_KIND_EXTERNAL_TORRENT = 2;
   TRANSFER_SOURCE_KIND_DEBRID_HYBRID = 3;
+  TRANSFER_SOURCE_KIND_EXTERNAL_HTTP = 4;
 }
 
 message TransferStatus {
@@ -2028,4 +2044,336 @@ message ImportSourcePeerGrantRequest {
 
 message ImportSourcePeerGrantResponse {
   DiscoveredSourcePeer peer = 1;
+}
+
+// ==========================================
+// Milestone 20: External HTTP source engine and archive.org provider
+// ==========================================
+
+enum ArchiveTransportKind {
+  ARCHIVE_TRANSPORT_KIND_UNSPECIFIED = 0;
+  ARCHIVE_TRANSPORT_KIND_TORRENT = 1;
+  ARCHIVE_TRANSPORT_KIND_HTTP_FILE = 2;
+  ARCHIVE_TRANSPORT_KIND_HTTP_ZIP = 3;
+}
+
+enum ArchiveJobState {
+  ARCHIVE_JOB_STATE_UNSPECIFIED = 0;
+  ARCHIVE_JOB_STATE_QUEUED = 1;
+  ARCHIVE_JOB_STATE_RESOLVING = 2;
+  ARCHIVE_JOB_STATE_FETCHING = 3;
+  ARCHIVE_JOB_STATE_VERIFYING = 4;
+  ARCHIVE_JOB_STATE_EXTRACTING = 5;
+  ARCHIVE_JOB_STATE_IMPORTING = 6;
+  ARCHIVE_JOB_STATE_SEEDING = 7;
+  ARCHIVE_JOB_STATE_COMPLETED = 8;
+  ARCHIVE_JOB_STATE_PARTIAL = 9;
+  ARCHIVE_JOB_STATE_FAILED = 10;
+  ARCHIVE_JOB_STATE_CANCELED = 11;
+  ARCHIVE_JOB_STATE_INTERRUPTED = 12;
+}
+
+message ArchiveSearchItem {
+  string identifier = 1;
+  string title = 2;
+  string creator = 3;
+  int32 year = 4;
+  string mediatype = 5;
+  repeated string collections = 6;
+  repeated string formats = 7;
+  uint64 item_size = 8;
+  uint32 files_count = 9;
+  bool has_torrent = 10;
+  bool restricted = 11;
+  bool dark = 12;
+}
+
+message ArchiveFile {
+  string name = 1;
+  string format = 2;
+  string mime_type = 3;
+  uint64 size_bytes = 4;
+  string source = 5;                 // original|derivative|metadata
+  string original = 6;
+  bool private = 7;
+  bool restricted = 8;
+  string md5 = 9;
+  string sha1 = 10;
+  string crc32 = 11;
+  string title = 12;
+  string artist = 13;
+  string album = 14;
+  string album_artist = 15;
+  uint32 track_no = 16;
+  uint32 disc_no = 17;
+  uint32 year = 18;
+  uint64 duration_ms = 19;
+  int32 torrent_file_index = 20;     // -1 when not present in the archive torrent
+  bool seedable = 21;
+  string seedability_reason = 22;
+}
+
+message ArchiveTorrentInfo {
+  bool available = 1;
+  bool valid = 2;
+  bool stale = 3;
+  string info_hash = 4;
+  repeated string trackers = 5;
+  repeated string webseeds = 6;
+  uint32 file_count = 7;
+  uint64 total_bytes = 8;
+}
+
+message ArchiveZipInfo {
+  bool available = 1;
+  repeated string formats = 2;
+  string kind = 3;                   // compress|uploader|none
+}
+
+message ArchiveItem {
+  string identifier = 1;
+  string title = 2;
+  string creator = 3;
+  int32 year = 4;
+  string mediatype = 5;
+  repeated string collections = 6;
+  repeated string formats = 7;
+  uint64 item_size = 8;
+  uint32 files_count = 9;
+  string licence_url = 10;
+  string rights = 11;
+  string public_date = 12;
+  string watch_url = 13;             // canonical archive.org/details/<identifier>
+  bool restricted = 14;
+  bool dark = 15;
+  ArchiveTorrentInfo torrent = 16;
+  ArchiveZipInfo zip = 17;
+}
+
+message SearchArchiveRequest {
+  string query = 1;
+  string cursor = 2;
+  uint32 limit = 3;                  // 0 = server default; clamped
+  bool include_restricted = 4;
+}
+
+message SearchArchiveResponse {
+  repeated ArchiveSearchItem items = 1;
+  string next_cursor = 2;
+  uint64 total = 3;
+  string warning = 4;
+}
+
+message GetArchiveItemRequest {
+  string identifier = 1;
+}
+
+message GetArchiveItemResponse {
+  ArchiveItem item = 1;
+  repeated ArchiveFile files = 2;
+}
+
+message ArchiveTransportOption {
+  ArchiveTransportKind kind = 1;
+  string label = 2;
+  repeated string formats = 3;
+  string quality = 4;
+  uint64 selected_bytes = 5;
+  uint64 estimated_bytes = 6;
+  uint64 boundary_bytes = 7;
+  uint32 file_count = 8;
+  bool seedable = 9;
+  bool requires_public_swarm = 10;
+  bool recommended = 11;
+  bool fallback = 12;
+  string reason = 13;
+}
+
+message PlanArchiveItemRequest {
+  string identifier = 1;
+  repeated string file_names = 2;
+  repeated string formats = 3;
+  string quality = 4;
+}
+
+message PlanArchiveItemResponse {
+  repeated ArchiveTransportOption options = 1;
+  ArchiveTransportOption recommended = 2;
+}
+
+message OpenArchiveStreamRequest {
+  string identifier = 1;
+  string file_name = 2;
+  ArchiveTransportKind transport = 3; // unspecified = plan default
+  bool seed = 4;
+}
+
+message OpenArchiveStreamResponse {
+  string stream_url = 1;             // loopback Range URL
+  string transfer_id = 2;
+  string job_id = 3;
+  ArchiveTransportKind transport = 4;
+  uint64 size_bytes = 5;
+  string mime_type = 6;
+  string file_name = 7;
+  bool seedable = 8;
+}
+
+message StartArchiveDownloadRequest {
+  string identifier = 1;
+  ArchiveTransportKind transport = 2; // unspecified = plan default
+  repeated string file_names = 3;
+  repeated string formats = 4;
+  string quality = 5;
+  string pin_kind = 6;                // deliberate|auto_cache
+  bool seed = 7;
+  uint64 max_bytes = 8;               // 0 = config limit
+}
+
+message StartArchiveDownloadResponse {
+  string job_id = 1;
+  ArchiveJob job = 2;
+}
+
+message ArchiveJobFile {
+  string file_name = 1;
+  string state = 2;
+  string format = 3;
+  uint64 size_bytes = 4;
+  uint64 bytes_done = 5;
+  string content_id = 6;
+  string rel_path = 7;
+  string abs_path = 8;
+  string pin_id = 9;
+  bool seedable = 10;
+  string seedability_reason = 11;
+  string seed_state = 12;
+  string error_code = 13;
+  string error_text = 14;
+  int32 torrent_file_index = 15;
+}
+
+message ArchiveJob {
+  string job_id = 1;
+  string identifier = 2;
+  ArchiveTransportKind transport = 3;
+  string pin_kind = 4;
+  ArchiveJobState state = 5;
+  uint64 total_bytes = 6;
+  uint64 bytes_done = 7;
+  uint32 file_count = 8;
+  uint32 completed_count = 9;
+  uint32 failed_count = 10;
+  string seed_state = 11;
+  uint64 seed_bytes = 12;
+  string error_code = 13;
+  string error_text = 14;
+  int64 created_at_ms = 15;
+  int64 updated_at_ms = 16;
+  int64 finished_at_ms = 17;
+}
+
+message GetArchiveJobRequest {
+  string job_id = 1;
+}
+
+message GetArchiveJobResponse {
+  ArchiveJob job = 1;
+  repeated ArchiveJobFile files = 2;
+}
+
+message ListArchiveJobsRequest {
+  string state = 1;
+  uint32 limit = 2;
+  uint32 offset = 3;
+}
+
+message ListArchiveJobsResponse {
+  repeated ArchiveJob jobs = 1;
+  uint32 total = 2;
+}
+
+message CancelArchiveJobRequest {
+  string job_id = 1;
+}
+
+message CancelArchiveJobResponse {
+  bool canceled = 1;
+}
+
+message RetryArchiveJobRequest {
+  string job_id = 1;
+}
+
+message RetryArchiveJobResponse {
+  string job_id = 1;
+  ArchiveJob job = 2;
+}
+
+message RemoveArchiveDownloadRequest {
+  string job_id = 1;
+  string identifier = 2;
+  repeated string pin_ids = 3;
+  repeated string content_ids = 4;
+}
+
+message RemoveArchiveDownloadResponse {
+  uint32 removed_pins = 1;
+  uint32 removed_files = 2;
+  bool stopped_seed = 3;
+}
+
+message ArchiveConfig {
+  bool enabled = 1;
+  string default_transport = 2;      // torrent|http_file|http_zip|auto
+  bool http_fallback = 3;
+  bool seed_torrent_default = 4;
+  bool seed_http_matched = 5;        // M20.1 default true
+  uint32 max_concurrent_jobs = 6;
+  uint32 max_concurrent_downloads = 7;
+  uint64 max_file_bytes = 8;
+  uint64 max_album_bytes = 9;
+  bool auto_cache_enabled = 10;
+  uint64 auto_cache_max_total_bytes = 11;
+  uint64 auto_cache_max_album_bytes = 12;
+  uint64 auto_cache_prompt_over_bytes = 13;
+  uint64 cache_max_bytes = 14;
+  uint64 cache_ttl_seconds = 15;
+  uint64 request_timeout_seconds = 16;
+  string user_agent = 17;
+  // HTTP host policy (applies to archive/download/webseed requests).
+  string http_policy_mode = 18;      // denylist|allowlist
+  repeated string http_allowlist = 19;
+  repeated string http_denylist = 20;
+  bool http_allow_private = 21;
+  bool http_allow_loopback = 22;
+}
+
+message GetArchiveConfigRequest {}
+
+message GetArchiveConfigResponse {
+  ArchiveConfig config = 1;
+  string config_path = 2;
+  repeated string warnings = 3;
+}
+
+message SetArchiveConfigRequest {
+  ArchiveConfig config = 1;
+}
+
+message SetArchiveConfigResponse {
+  ArchiveConfig config = 1;
+  repeated string warnings = 2;
+}
+
+message WatchArchiveJobsRequest {
+  string job_id = 1;
+  uint32 min_interval_ms = 2;
+}
+
+message ArchiveJobEvent {
+  string job_id = 1;
+  ArchiveJob job = 2;
+  repeated ArchiveJobFile files = 3;
+  int64 timestamp_ms = 4;
 }
