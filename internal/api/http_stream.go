@@ -38,6 +38,11 @@ type ExternalStreamOpener interface {
 	OpenExternalStreamReader(ctx context.Context, infoHashHex string, fileIndex int) (io.ReadSeekCloser, data.FileMeta, error)
 }
 
+// ArchiveStreamOpener abstracts the archive HTTP loopback proxy.
+type ArchiveStreamOpener interface {
+	OpenStreamReader(ctx context.Context, token string) (io.ReadSeekCloser, int64, string, error)
+}
+
 // HTTPStreamConfig configures the local HTTP/1.1 Range media streaming proxy.
 type HTTPStreamConfig struct {
 	ListenAddr         string
@@ -54,6 +59,7 @@ type HTTPStreamConfig struct {
 type HTTPStreamServer struct {
 	opener           StreamOpener
 	externalOpener   ExternalStreamOpener
+	archiveOpener    ArchiveStreamOpener
 	stremioBridge    *StremioBridge
 	allowNonLoopback bool
 	server           *http.Server
@@ -150,6 +156,7 @@ func NewHTTPStreamServer(opener StreamOpener, cfg HTTPStreamConfig) (*HTTPStream
 	}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("/stream/archive/", s.handleArchiveStream)
 	mux.HandleFunc("/stream/external/", s.handleExternalStream)
 	mux.HandleFunc("/stream/", s.handleStream)
 	mux.HandleFunc("/stremio/", s.handleStremio)
@@ -159,6 +166,11 @@ func NewHTTPStreamServer(opener StreamOpener, cfg HTTPStreamConfig) (*HTTPStream
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	return s, nil
+}
+
+// AttachArchiveStream wires the archive HTTP loopback proxy into this server.
+func (s *HTTPStreamServer) AttachArchiveStream(opener ArchiveStreamOpener) {
+	s.archiveOpener = opener
 }
 
 // AttachStremioBridge mounts an opt-in StremioBridge onto this loopback HTTPStreamServer.
@@ -513,3 +525,46 @@ func (a *StreamCatalogAdapter) ResolveStreamFile(ctx context.Context, groupID st
 		BootstrapPeers: bootstrap,
 	}, nil
 }
+
+// handleArchiveStream serves an archive HTTP file through a loopback token with
+// RFC 9110 Range support. Tokens are random and short-lived; the upstream URL is
+// never exposed to the client.
+func (s *HTTPStreamServer) handleArchiveStream(w http.ResponseWriter, r *http.Request) {
+	if s.archiveOpener == nil {
+		http.NotFound(w, r)
+		return
+	}
+	token := strings.TrimPrefix(r.URL.Path, "/stream/archive/")
+	if token == "" || strings.Contains(token, "/") || len(token) != 32 {
+		http.NotFound(w, r)
+		return
+	}
+	reader, size, mime, err := s.archiveOpener.OpenStreamReader(r.Context(), token)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer reader.Close()
+	if mime != "" {
+		w.Header().Set("Content-Type", mime)
+	}
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if size <= 0 {
+		http.Error(w, "archive stream unavailable", http.StatusBadGateway)
+		return
+	}
+	http.ServeContent(w, r, "archive.bin", time.Time{}, &sizeReadSeeker{reader: reader, size: size})
+}
+
+// sizeReadSeeker adapts a reader to http.ServeContent and reports the known size.
+type sizeReadSeeker struct {
+	reader io.ReadSeekCloser
+	size   int64
+}
+
+func (s *sizeReadSeeker) Read(p []byte) (int, error) { return s.reader.Read(p) }
+func (s *sizeReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	return s.reader.Seek(offset, whence)
+}
+func (s *sizeReadSeeker) Close() error { return s.reader.Close() }

@@ -113,6 +113,7 @@ func protectedSharePaths(paths config.Paths) []string {
 		paths.GRPCSocketPath,
 		paths.GroupPoolDir,
 		paths.StreamCacheDir,
+		paths.ArchiveCacheDir,
 		paths.LibraryDir,
 	}
 }

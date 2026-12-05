@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peerpolis/peerpolis/internal/archive"
 	"github.com/peerpolis/peerpolis/internal/contract"
 	"github.com/peerpolis/peerpolis/internal/control"
 	"github.com/peerpolis/peerpolis/internal/data"
@@ -58,6 +59,8 @@ type GRPCServer struct {
 	debridSource           *source.Service
 	debridSourceConfigPath string
 	library                *library.Service
+	archive                *archive.Service
+	archiveConfigPath      string
 	libraryConfigPath      string
 	protectedPaths         []string
 	httpStreamBaseURL      string
@@ -127,6 +130,12 @@ func (s *GRPCServer) AttachDebridSource(svc *source.Service, configPath ...strin
 func (s *GRPCServer) AttachLibrary(svc *library.Service, configPath string) {
 	s.library = svc
 	s.libraryConfigPath = configPath
+}
+
+// AttachArchive wires the Milestone 20 external HTTP/archive provider into the RPC surface.
+func (s *GRPCServer) AttachArchive(svc *archive.Service, configPath string) {
+	s.archive = svc
+	s.archiveConfigPath = strings.TrimSpace(configPath)
 }
 
 // AttachSessionManager wires the Milestone 9 ephemeral Listening Party Manager into the gRPC server.

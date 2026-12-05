@@ -195,6 +195,9 @@ func run(args []string, out io.Writer) error {
 	case "library":
 		return runLibraryCommand(ctx, client, rest[1:], asJSON, out)
 
+	case "archive":
+		return runArchiveCommand(ctx, client, rest[1:], asJSON, out)
+
 	case "source":
 		return runSourceCommand(ctx, client, rest[1:], asJSON, out)
 

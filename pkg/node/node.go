@@ -14,12 +14,14 @@ import (
 
 	dht "github.com/libp2p/go-libp2p-kad-dht"
 	"github.com/peerpolis/peerpolis/internal/api"
+	"github.com/peerpolis/peerpolis/internal/archive"
 	"github.com/peerpolis/peerpolis/internal/config"
 	"github.com/peerpolis/peerpolis/internal/contract"
 	"github.com/peerpolis/peerpolis/internal/control"
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
 	"github.com/peerpolis/peerpolis/internal/data"
 	"github.com/peerpolis/peerpolis/internal/diag"
+	"github.com/peerpolis/peerpolis/internal/httpsource"
 	"github.com/peerpolis/peerpolis/internal/identity"
 	"github.com/peerpolis/peerpolis/internal/indexer"
 	"github.com/peerpolis/peerpolis/internal/library"
@@ -28,6 +30,7 @@ import (
 	"github.com/peerpolis/peerpolis/internal/session"
 	"github.com/peerpolis/peerpolis/internal/source"
 	"github.com/peerpolis/peerpolis/internal/storage"
+	"github.com/peerpolis/peerpolis/internal/version"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"golang.org/x/sync/errgroup"
 )
@@ -68,6 +71,10 @@ type Node struct {
 	storageCfg       *storage.StorageConfigService
 	debridSource     *source.Service
 	library          *library.Service
+	archive          *archive.Service
+
+	archiveMu  sync.RWMutex
+	archiveCfg config.ArchiveConfig
 
 	headlessSeedbox         bool
 	boundMetricsAddr        string
@@ -281,6 +288,17 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 			return nil, fmt.Errorf("init content library: %w", lerr)
 		}
 		n.library = librarySvc
+	}
+
+	n.archiveMu.Lock()
+	n.archiveCfg = fileCfg.Archive
+	n.archiveMu.Unlock()
+	if archiveHTTP, aerr := archiveHTTPClient(fileCfg.Archive); aerr != nil {
+		return nil, fmt.Errorf("init archive HTTP client: %w", aerr)
+	} else if archiveHTTP != nil {
+		archiveStore := archive.NewStore(n.db)
+		archiveProvider := archive.NewProvider(archiveHTTP, n.archiveRuntimeConfig, logger)
+		n.archive = archive.NewService(ctx, n.archiveConfig, archiveHTTP, archiveProvider, archiveStore, n.library, paths, logger, nil).WithConfigApplier(n.setArchiveConfig)
 	}
 
 	initialBWPolicy := loadInitialBandwidthPolicy(ctx, n.repo, fileCfg.Bandwidth)
@@ -709,6 +727,10 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		return nil, fmt.Errorf("start http stream server: %w", err)
 	}
 	n.httpStreamSrv = httpStreamSrv
+	if n.archive != nil {
+		n.archive.SetStreamBaseURL(httpStreamSrv.BaseURL())
+		httpStreamSrv.AttachArchiveStream(n.archive)
+	}
 
 	enableStremio := cfg.EnableStremioBridge || fileCfg.Stremio.Enabled
 	stremioToken := strings.TrimSpace(cfg.StremioToken)
@@ -764,6 +786,9 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	grpcSrv.SetPrivateBTAddr(authTransport.DirectAddr())
 	grpcSrv.AttachGlobalShares(globalReconciler)
 	grpcSrv.AttachLibrary(n.library, paths.ConfigPath)
+	if n.archive != nil {
+		grpcSrv.AttachArchive(n.archive, paths.ConfigPath)
+	}
 	grpcSrv.SetProtectedPaths(protectedSharePaths(paths))
 	storageCfgSvc, err := storage.NewStorageConfigService(storage.StorageConfigServiceConfig{
 		ActivePaths: paths,
@@ -1000,6 +1025,10 @@ func (n *Node) Stop(ctx context.Context) error {
 func (n *Node) closeResources(ctx context.Context) error {
 	var errs []error
 
+	if n.archive != nil {
+		n.archive.Close()
+		n.archive = nil
+	}
 	if n.grpcSrv != nil {
 		n.grpcSrv.Stop()
 		n.grpcSrv = nil
@@ -1321,4 +1350,51 @@ func sourceHintAddrs(addr string) []string {
 		return nil
 	}
 	return []string{net.JoinHostPort(hostPart, port)}
+}
+
+// archiveConfig returns a snapshot of the live archive configuration.
+func (n *Node) archiveConfig() config.ArchiveConfig {
+	n.archiveMu.RLock()
+	defer n.archiveMu.RUnlock()
+	return n.archiveCfg
+}
+
+func (n *Node) setArchiveConfig(cfg config.ArchiveConfig) {
+	n.archiveMu.Lock()
+	n.archiveCfg = cfg
+	n.archiveMu.Unlock()
+}
+
+func (n *Node) archiveRuntimeConfig() archive.RuntimeConfig {
+	c := n.archiveConfig()
+	return archive.RuntimeConfig{
+		Enabled: c.Enabled, DefaultTransport: c.DefaultTransport, HTTPFallback: c.HTTPFallback,
+		SeedTorrentDefault: c.SeedTorrentDefault, SeedHTTPMatched: c.SeedHTTPMatched,
+		MaxConcurrentJobs: c.MaxConcurrentJobs, MaxConcurrentDownloads: c.MaxConcurrentDownloads,
+		MaxFileBytes: c.MaxFileBytes, MaxAlbumBytes: c.MaxAlbumBytes,
+		AutoCacheEnabled: c.AutoCacheEnabled, AutoCacheMaxTotalBytes: c.AutoCacheMaxTotalBytes,
+		AutoCacheMaxAlbumBytes: c.AutoCacheMaxAlbumBytes, AutoCachePromptOverBytes: c.AutoCachePromptOverBytes,
+		CacheMaxBytes: c.CacheMaxBytes, CacheTTLSeconds: c.CacheTTLSeconds,
+		RequestTimeoutSeconds: c.RequestTimeoutSeconds, UserAgent: c.UserAgent,
+	}
+}
+
+func archiveHTTPClient(cfg config.ArchiveConfig) (*httpsource.Client, error) {
+	ua := strings.TrimSpace(cfg.UserAgent)
+	if ua == "" {
+		release := strings.TrimSuffix(version.Version, "+dev")
+		ua = "PeerPolis/" + release + " (+https://github.com/peerpolis/peerpolis)"
+	}
+	timeout := time.Duration(cfg.RequestTimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
+	return httpsource.New(httpsource.Config{
+		UserAgent: ua, Timeout: timeout, MaxBytes: cfg.MaxFileBytes,
+		Policy: httpsource.Policy{
+			Mode: cfg.HTTPPolicy.Mode, Allowlist: append([]string(nil), cfg.HTTPPolicy.Allowlist...),
+			Denylist:     append([]string(nil), cfg.HTTPPolicy.Denylist...),
+			AllowPrivate: cfg.HTTPPolicy.AllowPrivate, AllowLoopbackHTTP: cfg.HTTPPolicy.AllowLoopback,
+		},
+	})
 }
