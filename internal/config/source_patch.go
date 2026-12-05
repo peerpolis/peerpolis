@@ -62,6 +62,8 @@ func sourceConfigLines(cfg SourceConfig) [][2]string {
 		{"verification_grace_seconds", strconv.FormatUint(cfg.VerificationGraceSeconds, 10)},
 		{"history_retention_seconds", strconv.FormatUint(cfg.HistoryRetentionSeconds, 10)},
 		{"history_max_entries", strconv.Itoa(cfg.HistoryMaxEntries)},
+		{"discover_global", strconv.FormatBool(cfg.DiscoverGlobal)},
+		{"advertise_global", strconv.FormatBool(cfg.AdvertiseGlobal)},
 	}
 }
 

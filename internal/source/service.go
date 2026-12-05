@@ -43,6 +43,9 @@ type Config struct {
 	RetentionSeconds   uint64
 	MaxCacheBytes      uint64
 	FillTimeoutSeconds uint64
+	// Milestone 18.3 signed discovery (global opt-in + grants).
+	DiscoverGlobal  bool
+	AdvertiseGlobal bool
 	// Milestone 18.1 lifecycle bounds.
 	VerificationGraceSeconds uint64
 	HistoryRetentionSeconds  uint64
@@ -108,6 +111,7 @@ type Service struct {
 	retainedBytes map[string]uint64
 	retainedTotal uint64
 	store         Store
+	discovery     *discoveryManager
 }
 
 type dayBudget struct {
@@ -154,7 +158,7 @@ func New(cfg Config, deps Deps) (*Service, error) {
 		store = NewMemoryStore()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Service{
+	svc := &Service{
 		cfg:           cfg,
 		deps:          deps,
 		logger:        logger,
@@ -171,7 +175,9 @@ func New(cfg Config, deps Deps) (*Service, error) {
 		retention:     make(map[string]time.Time),
 		retainedBytes: make(map[string]uint64),
 		store:         store,
-	}, nil
+	}
+	svc.discovery = newDiscoveryManager(svc, cfg)
+	return svc, nil
 }
 
 func normalizeConfig(cfg *Config) {
@@ -240,6 +246,7 @@ func (s *Service) Start() {
 	if err := s.recoverInterrupted(s.ctx); err != nil {
 		s.logger.Warn("debrid source restart recovery failed", "err", err)
 	}
+	s.discovery.start(s.ctx)
 	if !enabled {
 		return
 	}
@@ -271,6 +278,9 @@ func (s *Service) Close() error {
 	s.closed = true
 	s.mu.Unlock()
 	s.cancel()
+	if s.discovery != nil {
+		s.discovery.stop()
+	}
 	s.deps.Host.Raw().RemoveStreamHandler(ProtocolID)
 	s.mu.Lock()
 	for _, f := range s.fills {

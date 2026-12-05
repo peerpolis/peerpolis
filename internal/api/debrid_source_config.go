@@ -73,6 +73,8 @@ func sourceConfigFromService(in source.Config) config.SourceConfig {
 		VerificationGraceSeconds: in.VerificationGraceSeconds,
 		HistoryRetentionSeconds:  in.HistoryRetentionSeconds,
 		HistoryMaxEntries:        in.HistoryMaxEntries,
+		DiscoverGlobal:           in.DiscoverGlobal,
+		AdvertiseGlobal:          in.AdvertiseGlobal,
 	}
 }
 
@@ -94,6 +96,8 @@ func sourceConfigToProto(cfg config.SourceConfig) *pbv1.DebridSourceConfig {
 		VerificationGraceSeconds: cfg.VerificationGraceSeconds,
 		HistoryRetentionSeconds:  cfg.HistoryRetentionSeconds,
 		HistoryMaxEntries:        uint32(cfg.HistoryMaxEntries),
+		DiscoverGlobal:           cfg.DiscoverGlobal,
+		AdvertiseGlobal:          cfg.AdvertiseGlobal,
 	}
 }
 
@@ -121,5 +125,7 @@ func sourceConfigFromProto(in *pbv1.DebridSourceConfig) config.SourceConfig {
 		VerificationGraceSeconds: in.GetVerificationGraceSeconds(),
 		HistoryRetentionSeconds:  in.GetHistoryRetentionSeconds(),
 		HistoryMaxEntries:        int(in.GetHistoryMaxEntries()),
+		DiscoverGlobal:           in.GetDiscoverGlobal(),
+		AdvertiseGlobal:          in.GetAdvertiseGlobal(),
 	}
 }

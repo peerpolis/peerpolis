@@ -65,6 +65,8 @@ enable_public_dht = true
 		`allowlist = ["user-a", "user-b"]`,
 		"max_file_bytes = 1073741824",
 		"verification_grace_seconds = 120",
+		"discover_global = false",
+		"advertise_global = false",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("patched config missing %q:\n%s", want, text)
@@ -94,7 +96,7 @@ func TestPatchSourceConfigFileAppendsMissingTable(t *testing.T) {
 	if !strings.Contains(text, "[source]") || !strings.Contains(text, "enabled = false") {
 		t.Fatalf("source table not appended:\n%s", text)
 	}
-	if !strings.HasSuffix(text, "history_max_entries = 2000") {
+	if !strings.HasSuffix(text, "advertise_global = false") {
 		t.Fatalf("unexpected trailing newline/content:\n%s", text)
 	}
 }

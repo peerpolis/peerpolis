@@ -83,3 +83,23 @@ func TestSetDebridSourceConfigRequiresPath(t *testing.T) {
 		t.Fatalf("code = %v", status.Code(err))
 	}
 }
+
+func TestDebridSourceDiscoveryRequiresService(t *testing.T) {
+	srv := &GRPCServer{}
+	ctx := context.Background()
+	if _, err := srv.GetDebridSourceDiscoveryConfig(ctx, &pbv1.GetDebridSourceDiscoveryConfigRequest{}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("get discovery code = %v", status.Code(err))
+	}
+	if _, err := srv.SetDebridSourceDiscoveryConfig(ctx, &pbv1.SetDebridSourceDiscoveryConfigRequest{}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("set discovery code = %v", status.Code(err))
+	}
+	if _, err := srv.ListDiscoveredSourcePeers(ctx, &pbv1.ListDiscoveredSourcePeersRequest{}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("list discovered code = %v", status.Code(err))
+	}
+	if _, err := srv.CreateSourcePeerGrant(ctx, &pbv1.CreateSourcePeerGrantRequest{}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("create grant code = %v", status.Code(err))
+	}
+	if _, err := srv.ImportSourcePeerGrant(ctx, &pbv1.ImportSourcePeerGrantRequest{}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("import grant code = %v", status.Code(err))
+	}
+}

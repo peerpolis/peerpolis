@@ -10,6 +10,44 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 - Artifact builds are deferred to milestone readiness and landing: `make verify` runs the full verification loop and writes a tree-keyed marker, `scripts/milestone.sh finish` refuses to land without it, and the `post-merge` landing build refreshes `bin/*`. The per-commit `post-commit` hook is removed because a rebase replays it once per commit (and `git commit --amend` fires it too); `PEERPOLIS_SKIP_VERIFY_GATE=1` and `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` remain emergency-only escape hatches.
 
+## [0.22.0] - 2026-12-05
+
+### Milestone
+
+Milestone 18.3 — Signed Source-Peer Discovery (Global Opt-In + Grants)
+([SPEC.md §8 M18.3](SPEC.md#milestone-183-core-repo-signed-source-peer-discovery-global-opt-in--grants)).
+
+### Added
+
+- Domain-separated Ed25519 device signing (`SignDomain`/`VerifyDomainSignature`)
+  for non-proto-message payloads.
+- Signed `DebridSourceAdvertisement` carrying only peer/UserID, bounded public
+  addresses and capability flags.
+- Opt-in global discovery over the `/peerpolis/source-ad/1.0.0` GossipSub topic
+  (default off, consent warnings, bounded cache, TTL and per-peer rate limits).
+- Out-of-band signed grants: create (default 7 days, max 30) and verify/import.
+- RPCs `Get/SetDebridSourceDiscoveryConfig`, `ListDiscoveredSourcePeers`,
+  `CreateSourcePeerGrant`, `ImportSourcePeerGrant`; discovery booleans in the
+  `[source]` configuration surface.
+
+### Changed
+
+- `[source]` gains `discover_global` and `advertise_global` (default false),
+  persisted by the existing atomic TOML patch and applied live.
+
+### Fixed
+
+- Source peers no longer have to be exchanged out of band only: verified,
+  short-lived advertisements and signed grants provide discovery without
+  searching for content.
+
+### Verification
+
+- Hermetic tests for sign/verify/tamper/cross-domain rejection, grant
+  round-trip and filtering, disabled-by-default, and global advertisement
+  propagation between two connected libp2p hosts (`CGO_ENABLED=0`, `-race`).
+- `make verify`, `make proto-check` and `make version-check` pass.
+
 ## [0.21.0] - 2026-12-05
 
 ### Milestone

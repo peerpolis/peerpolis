@@ -404,6 +404,8 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		VerificationGraceSeconds: fileCfg.Source.VerificationGraceSeconds,
 		HistoryRetentionSeconds:  fileCfg.Source.HistoryRetentionSeconds,
 		HistoryMaxEntries:        fileCfg.Source.HistoryMaxEntries,
+		DiscoverGlobal:           fileCfg.Source.DiscoverGlobal,
+		AdvertiseGlobal:          fileCfg.Source.AdvertiseGlobal,
 	}, source.Deps{
 		Host:         host,
 		Identity:     id,

@@ -67,6 +67,10 @@ not see it.
 | `ListDebridSourceRequests` | persisted requester requests and owner fills, role-scoped, keyset-paginated (M18.1) |
 | `GetDebridSourceConfig` | running `[source]` policy/limits plus the config path (M18.2) |
 | `SetDebridSourceConfig` | validate + patch the `[source]` TOML table atomically; `restart_required=true` (M18.2) |
+| `Get/SetDebridSourceDiscoveryConfig` | live global discovery preferences with consent warnings (M18.3) |
+| `ListDiscoveredSourcePeers` | verified, unexpired signed advertisements/grants (M18.3) |
+| `CreateSourcePeerGrant` | sign an out-of-band discovery grant (M18.3) |
+| `ImportSourcePeerGrant` | verify and add an out-of-band grant (M18.3) |
 
 `OpenDebridPublicStream` is unchanged and is how the owner client hands the
 minted link to its daemon. The handler links a successful transfer back to the
@@ -130,6 +134,25 @@ is persisted before verification.
   order and other tables preserved) and returns the normalized config with
   `restart_required=true` plus a restart warning: the role reads its policy at
   daemon start, so nothing is silently applied live.
+
+## Signed discovery (Milestone 18.3)
+
+Discovery exchanges a signed, short-lived `DebridSourceAdvertisement` that
+carries only the peer ID, UserID, bounded public addresses and capability flags
+(no provider, account, budget or policy data). Two scopes exist:
+
+* **Global opt-in** (`[source] discover_global` / `advertise_global`, both
+  default false) over `/peerpolis/source-ad/1.0.0`. Consent warnings state that
+  subscribing reveals your IP and advertising publishes your source-peer role.
+  Advertisements are published every two minutes with a 15-minute maximum TTL;
+  the receive path bounds message size, cache size and per-peer rate.
+* **Signed grants** exchanged out of band: the owner creates a base64 grant
+  (default 7 days, max 30) and the requester imports it; the signature/expiry/
+  peer binding are verified before the peer appears in the verified list.
+
+Discovery only lists peers. Requesting content remains explicit; allowlist,
+budgets and dial authorization are unchanged. Group-scoped discovery (a topic
+derived from `GroupSecret`) is deferred to M18.4.
 
 ## Verification and retention
 

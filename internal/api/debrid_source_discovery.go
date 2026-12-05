@@ -1,0 +1,99 @@
+package api
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/peerpolis/peerpolis/internal/config"
+	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+func discoveryWarnings(discover, advertise bool) []string {
+	warnings := make([]string, 0, 2)
+	if advertise {
+		warnings = append(warnings,
+			"global discovery advertises this peer as a Debrid source peer (peer ID, UserID, public IP/addresses); it never includes provider, account, budget or policy data")
+	}
+	if discover {
+		warnings = append(warnings,
+			"subscribing to the global discovery topic reveals your IP to other participants")
+	}
+	return warnings
+}
+
+// GetDebridSourceDiscoveryConfig returns the live signed-discovery preferences.
+func (s *GRPCServer) GetDebridSourceDiscoveryConfig(ctx context.Context, _ *pbv1.GetDebridSourceDiscoveryConfigRequest) (*pbv1.GetDebridSourceDiscoveryConfigResponse, error) {
+	if s.debridSource == nil {
+		return nil, status.Error(codes.FailedPrecondition, "debrid source role is not configured")
+	}
+	cfg := s.debridSource.DiscoveryConfig()
+	return &pbv1.GetDebridSourceDiscoveryConfigResponse{
+		DiscoverGlobal:  cfg.DiscoverGlobal,
+		AdvertiseGlobal: cfg.AdvertiseGlobal,
+		Warnings:        discoveryWarnings(cfg.DiscoverGlobal, cfg.AdvertiseGlobal),
+	}, nil
+}
+
+// SetDebridSourceDiscoveryConfig applies the preferences live and persists them
+// to the [source] TOML table when the config path is available.
+func (s *GRPCServer) SetDebridSourceDiscoveryConfig(ctx context.Context, req *pbv1.SetDebridSourceDiscoveryConfigRequest) (*pbv1.SetDebridSourceDiscoveryConfigResponse, error) {
+	if s.debridSource == nil {
+		return nil, status.Error(codes.FailedPrecondition, "debrid source role is not configured")
+	}
+	applied := s.debridSource.SetDiscoveryConfig(req.GetDiscoverGlobal(), req.GetAdvertiseGlobal())
+	warnings := discoveryWarnings(applied.DiscoverGlobal, applied.AdvertiseGlobal)
+	if path := strings.TrimSpace(s.debridSourceConfigPath); path != "" {
+		cfg := sourceConfigFromService(s.debridSource.PublicConfig())
+		cfg.DiscoverGlobal = applied.DiscoverGlobal
+		cfg.AdvertiseGlobal = applied.AdvertiseGlobal
+		cfg.Normalize()
+		if err := config.PatchSourceConfigFile(path, cfg); err != nil {
+			warnings = append(warnings, "the discovery preference is active for this process but could not be persisted: restart will revert it")
+		}
+	} else {
+		warnings = append(warnings, "no config path is available; the discovery preference will not survive a restart")
+	}
+	return &pbv1.SetDebridSourceDiscoveryConfigResponse{
+		DiscoverGlobal:  applied.DiscoverGlobal,
+		AdvertiseGlobal: applied.AdvertiseGlobal,
+		Warnings:        warnings,
+	}, nil
+}
+
+// ListDiscoveredSourcePeers returns verified, unexpired signed advertisements.
+func (s *GRPCServer) ListDiscoveredSourcePeers(ctx context.Context, req *pbv1.ListDiscoveredSourcePeersRequest) (*pbv1.ListDiscoveredSourcePeersResponse, error) {
+	if s.debridSource == nil {
+		return nil, status.Error(codes.FailedPrecondition, "debrid source role is not configured")
+	}
+	peers := s.debridSource.ListDiscoveredSourcePeers(req.GetIncludeGrants())
+	return &pbv1.ListDiscoveredSourcePeersResponse{Peers: peers}, nil
+}
+
+// CreateSourcePeerGrant signs an out-of-band discovery grant for this daemon.
+func (s *GRPCServer) CreateSourcePeerGrant(ctx context.Context, req *pbv1.CreateSourcePeerGrantRequest) (*pbv1.CreateSourcePeerGrantResponse, error) {
+	if s.debridSource == nil {
+		return nil, status.Error(codes.FailedPrecondition, "debrid source role is not configured")
+	}
+	ttl := time.Duration(req.GetTtlSeconds()) * time.Second
+	grant, expiresAt, err := s.debridSource.CreateSourcePeerGrant(ttl)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "create source peer grant: %v", err)
+	}
+	return &pbv1.CreateSourcePeerGrantResponse{Grant: grant, ExpiresAtMs: expiresAt}, nil
+}
+
+// ImportSourcePeerGrant verifies an out-of-band grant and adds it to the
+// verified discovered-peer list.
+func (s *GRPCServer) ImportSourcePeerGrant(ctx context.Context, req *pbv1.ImportSourcePeerGrantRequest) (*pbv1.ImportSourcePeerGrantResponse, error) {
+	if s.debridSource == nil {
+		return nil, status.Error(codes.FailedPrecondition, "debrid source role is not configured")
+	}
+	peer, err := s.debridSource.ImportSourcePeerGrant(req.GetGrant())
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "import source peer grant: %v", err)
+	}
+	return &pbv1.ImportSourcePeerGrantResponse{Peer: peer}, nil
+}

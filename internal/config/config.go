@@ -270,6 +270,9 @@ type SourceConfig struct {
 	// history (requester requests + owner fills) shown by ListDebridSourceRequests.
 	HistoryRetentionSeconds uint64 `toml:"history_retention_seconds"`
 	HistoryMaxEntries       int    `toml:"history_max_entries"`
+	// Milestone 18.3 signed discovery. Both default off.
+	DiscoverGlobal  bool `toml:"discover_global"`
+	AdvertiseGlobal bool `toml:"advertise_global"`
 }
 
 // Normalize fills zero values with conservative defaults.

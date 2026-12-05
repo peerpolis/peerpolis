@@ -106,6 +106,13 @@ service DaemonService {
   rpc GetDebridSourceConfig(GetDebridSourceConfigRequest) returns (GetDebridSourceConfigResponse);
   rpc SetDebridSourceConfig(SetDebridSourceConfigRequest) returns (SetDebridSourceConfigResponse);
 
+  // Milestone 18.3: signed source-peer discovery (global opt-in + direct grants)
+  rpc GetDebridSourceDiscoveryConfig(GetDebridSourceDiscoveryConfigRequest) returns (GetDebridSourceDiscoveryConfigResponse);
+  rpc SetDebridSourceDiscoveryConfig(SetDebridSourceDiscoveryConfigRequest) returns (SetDebridSourceDiscoveryConfigResponse);
+  rpc ListDiscoveredSourcePeers(ListDiscoveredSourcePeersRequest) returns (ListDiscoveredSourcePeersResponse);
+  rpc CreateSourcePeerGrant(CreateSourcePeerGrantRequest) returns (CreateSourcePeerGrantResponse);
+  rpc ImportSourcePeerGrant(ImportSourcePeerGrantRequest) returns (ImportSourcePeerGrantResponse);
+
   // Milestone 12: Global Shared Folders (Per-Group Overrides) & Storage Path RPCs
   rpc AddGlobalShareMount(AddGlobalShareMountRequest) returns (AddGlobalShareMountResponse);
   rpc ListGlobalShareMounts(ListGlobalShareMountsRequest) returns (ListGlobalShareMountsResponse);
@@ -1907,6 +1914,9 @@ message DebridSourceConfig {
   uint64 verification_grace_seconds = 14;
   uint64 history_retention_seconds = 15;
   uint32 history_max_entries = 16;
+  // Milestone 18.3 discovery preferences (live; persisted to [source]).
+  bool discover_global = 17;
+  bool advertise_global = 18;
 }
 
 message GetDebridSourceConfigRequest {}
@@ -1926,4 +1936,83 @@ message SetDebridSourceConfigResponse {
   DebridSourceConfig config = 1;           // Normalized configuration written to disk
   bool restart_required = 2;               // True: [source] is read at daemon start
   repeated string warnings = 3;
+}
+
+// ==========================================
+// Milestone 18.3: Signed source-peer discovery
+// ==========================================
+
+enum DebridSourceAdScope {
+  DEBRID_SOURCE_AD_SCOPE_UNSPECIFIED = 0;
+  DEBRID_SOURCE_AD_SCOPE_GLOBAL = 1;
+  DEBRID_SOURCE_AD_SCOPE_GRANT = 2;
+}
+
+message DebridSourceAdvertisement {
+  uint32 version = 1;
+  string peer_id = 2;
+  string user_id = 3;
+  repeated string addresses = 4;
+  repeated string capabilities = 5;
+  DebridSourceAdScope scope = 6;
+  int64 issued_at_ms = 7;
+  int64 expires_at_ms = 8;
+  bytes device_cert = 9;
+  bytes signature = 10;
+}
+
+message DiscoveredSourcePeer {
+  string peer_id = 1;
+  string user_id = 2;
+  repeated string addresses = 3;
+  repeated string capabilities = 4;
+  DebridSourceAdScope scope = 5;
+  int64 issued_at_ms = 6;
+  int64 expires_at_ms = 7;
+  bool verified = 8;
+}
+
+message GetDebridSourceDiscoveryConfigRequest {}
+
+message GetDebridSourceDiscoveryConfigResponse {
+  bool discover_global = 1;
+  bool advertise_global = 2;
+  repeated string warnings = 3;
+}
+
+message SetDebridSourceDiscoveryConfigRequest {
+  bool discover_global = 1;
+  bool advertise_global = 2;
+}
+
+message SetDebridSourceDiscoveryConfigResponse {
+  bool discover_global = 1;
+  bool advertise_global = 2;
+  repeated string warnings = 3;
+}
+
+message ListDiscoveredSourcePeersRequest {
+  bool include_grants = 1;
+}
+
+message ListDiscoveredSourcePeersResponse {
+  repeated DiscoveredSourcePeer peers = 1;
+}
+
+message CreateSourcePeerGrantRequest {
+  // Grant lifetime; 0 = default (7 days), max 30 days.
+  uint64 ttl_seconds = 1;
+}
+
+message CreateSourcePeerGrantResponse {
+  string grant = 1;
+  int64 expires_at_ms = 2;
+}
+
+message ImportSourcePeerGrantRequest {
+  string grant = 1;
+}
+
+message ImportSourcePeerGrantResponse {
+  DiscoveredSourcePeer peer = 1;
 }

@@ -19,93 +19,98 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	DaemonService_Ping_FullMethodName                       = "/peerpolis.v1.DaemonService/Ping"
-	DaemonService_GetIdentity_FullMethodName                = "/peerpolis.v1.DaemonService/GetIdentity"
-	DaemonService_CreateGroup_FullMethodName                = "/peerpolis.v1.DaemonService/CreateGroup"
-	DaemonService_CreateInvite_FullMethodName               = "/peerpolis.v1.DaemonService/CreateInvite"
-	DaemonService_JoinGroup_FullMethodName                  = "/peerpolis.v1.DaemonService/JoinGroup"
-	DaemonService_ListGroups_FullMethodName                 = "/peerpolis.v1.DaemonService/ListGroups"
-	DaemonService_ListGroupEvents_FullMethodName            = "/peerpolis.v1.DaemonService/ListGroupEvents"
-	DaemonService_PublishGroupEvent_FullMethodName          = "/peerpolis.v1.DaemonService/PublishGroupEvent"
-	DaemonService_AddShare_FullMethodName                   = "/peerpolis.v1.DaemonService/AddShare"
-	DaemonService_ListShares_FullMethodName                 = "/peerpolis.v1.DaemonService/ListShares"
-	DaemonService_DownloadContent_FullMethodName            = "/peerpolis.v1.DaemonService/DownloadContent"
-	DaemonService_GetSwarmStatus_FullMethodName             = "/peerpolis.v1.DaemonService/GetSwarmStatus"
-	DaemonService_Search_FullMethodName                     = "/peerpolis.v1.DaemonService/Search"
-	DaemonService_CreateChannel_FullMethodName              = "/peerpolis.v1.DaemonService/CreateChannel"
-	DaemonService_ListChannels_FullMethodName               = "/peerpolis.v1.DaemonService/ListChannels"
-	DaemonService_PublishChannelRelease_FullMethodName      = "/peerpolis.v1.DaemonService/PublishChannelRelease"
-	DaemonService_ListChannelReleases_FullMethodName        = "/peerpolis.v1.DaemonService/ListChannelReleases"
-	DaemonService_SetChannelSubscription_FullMethodName     = "/peerpolis.v1.DaemonService/SetChannelSubscription"
-	DaemonService_SetGroupPoolCap_FullMethodName            = "/peerpolis.v1.DaemonService/SetGroupPoolCap"
-	DaemonService_GetContractStatus_FullMethodName          = "/peerpolis.v1.DaemonService/GetContractStatus"
-	DaemonService_ListPoolLeases_FullMethodName             = "/peerpolis.v1.DaemonService/ListPoolLeases"
-	DaemonService_TriggerPoolAudit_FullMethodName           = "/peerpolis.v1.DaemonService/TriggerPoolAudit"
-	DaemonService_GetNodeStatus_FullMethodName              = "/peerpolis.v1.DaemonService/GetNodeStatus"
-	DaemonService_GetGroup_FullMethodName                   = "/peerpolis.v1.DaemonService/GetGroup"
-	DaemonService_ListGroupMembers_FullMethodName           = "/peerpolis.v1.DaemonService/ListGroupMembers"
-	DaemonService_RotateGroupKey_FullMethodName             = "/peerpolis.v1.DaemonService/RotateGroupKey"
-	DaemonService_UpdateGroupPoolCap_FullMethodName         = "/peerpolis.v1.DaemonService/UpdateGroupPoolCap"
-	DaemonService_AddShareMount_FullMethodName              = "/peerpolis.v1.DaemonService/AddShareMount"
-	DaemonService_ListShareMounts_FullMethodName            = "/peerpolis.v1.DaemonService/ListShareMounts"
-	DaemonService_RemoveShareMount_FullMethodName           = "/peerpolis.v1.DaemonService/RemoveShareMount"
-	DaemonService_ListStorageLeases_FullMethodName          = "/peerpolis.v1.DaemonService/ListStorageLeases"
-	DaemonService_GetSwarmHealth_FullMethodName             = "/peerpolis.v1.DaemonService/GetSwarmHealth"
-	DaemonService_GetPeerAccounting_FullMethodName          = "/peerpolis.v1.DaemonService/GetPeerAccounting"
-	DaemonService_WatchEvents_FullMethodName                = "/peerpolis.v1.DaemonService/WatchEvents"
-	DaemonService_InspectExternalTorrent_FullMethodName     = "/peerpolis.v1.DaemonService/InspectExternalTorrent"
-	DaemonService_OpenExternalPublicStream_FullMethodName   = "/peerpolis.v1.DaemonService/OpenExternalPublicStream"
-	DaemonService_CreatePairingSession_FullMethodName       = "/peerpolis.v1.DaemonService/CreatePairingSession"
-	DaemonService_JoinPairingSession_FullMethodName         = "/peerpolis.v1.DaemonService/JoinPairingSession"
-	DaemonService_ConfirmPairingSAS_FullMethodName          = "/peerpolis.v1.DaemonService/ConfirmPairingSAS"
-	DaemonService_GetPairingSession_FullMethodName          = "/peerpolis.v1.DaemonService/GetPairingSession"
-	DaemonService_ListDevices_FullMethodName                = "/peerpolis.v1.DaemonService/ListDevices"
-	DaemonService_RevokeDevice_FullMethodName               = "/peerpolis.v1.DaemonService/RevokeDevice"
-	DaemonService_ExportMnemonic_FullMethodName             = "/peerpolis.v1.DaemonService/ExportMnemonic"
-	DaemonService_RecoverFromMnemonic_FullMethodName        = "/peerpolis.v1.DaemonService/RecoverFromMnemonic"
-	DaemonService_CreateSocialRecoveryShares_FullMethodName = "/peerpolis.v1.DaemonService/CreateSocialRecoveryShares"
-	DaemonService_RecoverFromSocialShares_FullMethodName    = "/peerpolis.v1.DaemonService/RecoverFromSocialShares"
-	DaemonService_GetBandwidthPolicy_FullMethodName         = "/peerpolis.v1.DaemonService/GetBandwidthPolicy"
-	DaemonService_SetBandwidthPolicy_FullMethodName         = "/peerpolis.v1.DaemonService/SetBandwidthPolicy"
-	DaemonService_GetDiagnostics_FullMethodName             = "/peerpolis.v1.DaemonService/GetDiagnostics"
-	DaemonService_RunStorageGC_FullMethodName               = "/peerpolis.v1.DaemonService/RunStorageGC"
-	DaemonService_RunIntegrityAudit_FullMethodName          = "/peerpolis.v1.DaemonService/RunIntegrityAudit"
-	DaemonService_JoinGroupSession_FullMethodName           = "/peerpolis.v1.DaemonService/JoinGroupSession"
-	DaemonService_LeaveGroupSession_FullMethodName          = "/peerpolis.v1.DaemonService/LeaveGroupSession"
-	DaemonService_SendSessionCommand_FullMethodName         = "/peerpolis.v1.DaemonService/SendSessionCommand"
-	DaemonService_GetGroupSession_FullMethodName            = "/peerpolis.v1.DaemonService/GetGroupSession"
-	DaemonService_WatchGroupSession_FullMethodName          = "/peerpolis.v1.DaemonService/WatchGroupSession"
-	DaemonService_GetStremioBridgeInfo_FullMethodName       = "/peerpolis.v1.DaemonService/GetStremioBridgeInfo"
-	DaemonService_OpenDebridPublicStream_FullMethodName     = "/peerpolis.v1.DaemonService/OpenDebridPublicStream"
-	DaemonService_GetTransferStatus_FullMethodName          = "/peerpolis.v1.DaemonService/GetTransferStatus"
-	DaemonService_WatchTransfers_FullMethodName             = "/peerpolis.v1.DaemonService/WatchTransfers"
-	DaemonService_WatchDebridSourceFills_FullMethodName     = "/peerpolis.v1.DaemonService/WatchDebridSourceFills"
-	DaemonService_ReportDebridSourceFill_FullMethodName     = "/peerpolis.v1.DaemonService/ReportDebridSourceFill"
-	DaemonService_RequestDebridSource_FullMethodName        = "/peerpolis.v1.DaemonService/RequestDebridSource"
-	DaemonService_GetDebridSourceStatus_FullMethodName      = "/peerpolis.v1.DaemonService/GetDebridSourceStatus"
-	DaemonService_GetDebridSourceInfo_FullMethodName        = "/peerpolis.v1.DaemonService/GetDebridSourceInfo"
-	DaemonService_CancelDebridSource_FullMethodName         = "/peerpolis.v1.DaemonService/CancelDebridSource"
-	DaemonService_ListDebridSourceRequests_FullMethodName   = "/peerpolis.v1.DaemonService/ListDebridSourceRequests"
-	DaemonService_GetDebridSourceConfig_FullMethodName      = "/peerpolis.v1.DaemonService/GetDebridSourceConfig"
-	DaemonService_SetDebridSourceConfig_FullMethodName      = "/peerpolis.v1.DaemonService/SetDebridSourceConfig"
-	DaemonService_AddGlobalShareMount_FullMethodName        = "/peerpolis.v1.DaemonService/AddGlobalShareMount"
-	DaemonService_ListGlobalShareMounts_FullMethodName      = "/peerpolis.v1.DaemonService/ListGlobalShareMounts"
-	DaemonService_RemoveGlobalShareMount_FullMethodName     = "/peerpolis.v1.DaemonService/RemoveGlobalShareMount"
-	DaemonService_SetGroupShareOverride_FullMethodName      = "/peerpolis.v1.DaemonService/SetGroupShareOverride"
-	DaemonService_GetStorageConfig_FullMethodName           = "/peerpolis.v1.DaemonService/GetStorageConfig"
-	DaemonService_SetStorageConfig_FullMethodName           = "/peerpolis.v1.DaemonService/SetStorageConfig"
-	DaemonService_CloseTransfer_FullMethodName              = "/peerpolis.v1.DaemonService/CloseTransfer"
-	DaemonService_GetLibraryConfig_FullMethodName           = "/peerpolis.v1.DaemonService/GetLibraryConfig"
-	DaemonService_SetLibraryConfig_FullMethodName           = "/peerpolis.v1.DaemonService/SetLibraryConfig"
-	DaemonService_PinLibraryItems_FullMethodName            = "/peerpolis.v1.DaemonService/PinLibraryItems"
-	DaemonService_UnpinLibraryItems_FullMethodName          = "/peerpolis.v1.DaemonService/UnpinLibraryItems"
-	DaemonService_ListLibraryPins_FullMethodName            = "/peerpolis.v1.DaemonService/ListLibraryPins"
-	DaemonService_ResolveLibraryPath_FullMethodName         = "/peerpolis.v1.DaemonService/ResolveLibraryPath"
-	DaemonService_ScanLibraryRoot_FullMethodName            = "/peerpolis.v1.DaemonService/ScanLibraryRoot"
-	DaemonService_GetLibraryStats_FullMethodName            = "/peerpolis.v1.DaemonService/GetLibraryStats"
-	DaemonService_ImportLibraryLegacy_FullMethodName        = "/peerpolis.v1.DaemonService/ImportLibraryLegacy"
-	DaemonService_ConsolidateLibrary_FullMethodName         = "/peerpolis.v1.DaemonService/ConsolidateLibrary"
-	DaemonService_VerifyLibraryRefs_FullMethodName          = "/peerpolis.v1.DaemonService/VerifyLibraryRefs"
+	DaemonService_Ping_FullMethodName                           = "/peerpolis.v1.DaemonService/Ping"
+	DaemonService_GetIdentity_FullMethodName                    = "/peerpolis.v1.DaemonService/GetIdentity"
+	DaemonService_CreateGroup_FullMethodName                    = "/peerpolis.v1.DaemonService/CreateGroup"
+	DaemonService_CreateInvite_FullMethodName                   = "/peerpolis.v1.DaemonService/CreateInvite"
+	DaemonService_JoinGroup_FullMethodName                      = "/peerpolis.v1.DaemonService/JoinGroup"
+	DaemonService_ListGroups_FullMethodName                     = "/peerpolis.v1.DaemonService/ListGroups"
+	DaemonService_ListGroupEvents_FullMethodName                = "/peerpolis.v1.DaemonService/ListGroupEvents"
+	DaemonService_PublishGroupEvent_FullMethodName              = "/peerpolis.v1.DaemonService/PublishGroupEvent"
+	DaemonService_AddShare_FullMethodName                       = "/peerpolis.v1.DaemonService/AddShare"
+	DaemonService_ListShares_FullMethodName                     = "/peerpolis.v1.DaemonService/ListShares"
+	DaemonService_DownloadContent_FullMethodName                = "/peerpolis.v1.DaemonService/DownloadContent"
+	DaemonService_GetSwarmStatus_FullMethodName                 = "/peerpolis.v1.DaemonService/GetSwarmStatus"
+	DaemonService_Search_FullMethodName                         = "/peerpolis.v1.DaemonService/Search"
+	DaemonService_CreateChannel_FullMethodName                  = "/peerpolis.v1.DaemonService/CreateChannel"
+	DaemonService_ListChannels_FullMethodName                   = "/peerpolis.v1.DaemonService/ListChannels"
+	DaemonService_PublishChannelRelease_FullMethodName          = "/peerpolis.v1.DaemonService/PublishChannelRelease"
+	DaemonService_ListChannelReleases_FullMethodName            = "/peerpolis.v1.DaemonService/ListChannelReleases"
+	DaemonService_SetChannelSubscription_FullMethodName         = "/peerpolis.v1.DaemonService/SetChannelSubscription"
+	DaemonService_SetGroupPoolCap_FullMethodName                = "/peerpolis.v1.DaemonService/SetGroupPoolCap"
+	DaemonService_GetContractStatus_FullMethodName              = "/peerpolis.v1.DaemonService/GetContractStatus"
+	DaemonService_ListPoolLeases_FullMethodName                 = "/peerpolis.v1.DaemonService/ListPoolLeases"
+	DaemonService_TriggerPoolAudit_FullMethodName               = "/peerpolis.v1.DaemonService/TriggerPoolAudit"
+	DaemonService_GetNodeStatus_FullMethodName                  = "/peerpolis.v1.DaemonService/GetNodeStatus"
+	DaemonService_GetGroup_FullMethodName                       = "/peerpolis.v1.DaemonService/GetGroup"
+	DaemonService_ListGroupMembers_FullMethodName               = "/peerpolis.v1.DaemonService/ListGroupMembers"
+	DaemonService_RotateGroupKey_FullMethodName                 = "/peerpolis.v1.DaemonService/RotateGroupKey"
+	DaemonService_UpdateGroupPoolCap_FullMethodName             = "/peerpolis.v1.DaemonService/UpdateGroupPoolCap"
+	DaemonService_AddShareMount_FullMethodName                  = "/peerpolis.v1.DaemonService/AddShareMount"
+	DaemonService_ListShareMounts_FullMethodName                = "/peerpolis.v1.DaemonService/ListShareMounts"
+	DaemonService_RemoveShareMount_FullMethodName               = "/peerpolis.v1.DaemonService/RemoveShareMount"
+	DaemonService_ListStorageLeases_FullMethodName              = "/peerpolis.v1.DaemonService/ListStorageLeases"
+	DaemonService_GetSwarmHealth_FullMethodName                 = "/peerpolis.v1.DaemonService/GetSwarmHealth"
+	DaemonService_GetPeerAccounting_FullMethodName              = "/peerpolis.v1.DaemonService/GetPeerAccounting"
+	DaemonService_WatchEvents_FullMethodName                    = "/peerpolis.v1.DaemonService/WatchEvents"
+	DaemonService_InspectExternalTorrent_FullMethodName         = "/peerpolis.v1.DaemonService/InspectExternalTorrent"
+	DaemonService_OpenExternalPublicStream_FullMethodName       = "/peerpolis.v1.DaemonService/OpenExternalPublicStream"
+	DaemonService_CreatePairingSession_FullMethodName           = "/peerpolis.v1.DaemonService/CreatePairingSession"
+	DaemonService_JoinPairingSession_FullMethodName             = "/peerpolis.v1.DaemonService/JoinPairingSession"
+	DaemonService_ConfirmPairingSAS_FullMethodName              = "/peerpolis.v1.DaemonService/ConfirmPairingSAS"
+	DaemonService_GetPairingSession_FullMethodName              = "/peerpolis.v1.DaemonService/GetPairingSession"
+	DaemonService_ListDevices_FullMethodName                    = "/peerpolis.v1.DaemonService/ListDevices"
+	DaemonService_RevokeDevice_FullMethodName                   = "/peerpolis.v1.DaemonService/RevokeDevice"
+	DaemonService_ExportMnemonic_FullMethodName                 = "/peerpolis.v1.DaemonService/ExportMnemonic"
+	DaemonService_RecoverFromMnemonic_FullMethodName            = "/peerpolis.v1.DaemonService/RecoverFromMnemonic"
+	DaemonService_CreateSocialRecoveryShares_FullMethodName     = "/peerpolis.v1.DaemonService/CreateSocialRecoveryShares"
+	DaemonService_RecoverFromSocialShares_FullMethodName        = "/peerpolis.v1.DaemonService/RecoverFromSocialShares"
+	DaemonService_GetBandwidthPolicy_FullMethodName             = "/peerpolis.v1.DaemonService/GetBandwidthPolicy"
+	DaemonService_SetBandwidthPolicy_FullMethodName             = "/peerpolis.v1.DaemonService/SetBandwidthPolicy"
+	DaemonService_GetDiagnostics_FullMethodName                 = "/peerpolis.v1.DaemonService/GetDiagnostics"
+	DaemonService_RunStorageGC_FullMethodName                   = "/peerpolis.v1.DaemonService/RunStorageGC"
+	DaemonService_RunIntegrityAudit_FullMethodName              = "/peerpolis.v1.DaemonService/RunIntegrityAudit"
+	DaemonService_JoinGroupSession_FullMethodName               = "/peerpolis.v1.DaemonService/JoinGroupSession"
+	DaemonService_LeaveGroupSession_FullMethodName              = "/peerpolis.v1.DaemonService/LeaveGroupSession"
+	DaemonService_SendSessionCommand_FullMethodName             = "/peerpolis.v1.DaemonService/SendSessionCommand"
+	DaemonService_GetGroupSession_FullMethodName                = "/peerpolis.v1.DaemonService/GetGroupSession"
+	DaemonService_WatchGroupSession_FullMethodName              = "/peerpolis.v1.DaemonService/WatchGroupSession"
+	DaemonService_GetStremioBridgeInfo_FullMethodName           = "/peerpolis.v1.DaemonService/GetStremioBridgeInfo"
+	DaemonService_OpenDebridPublicStream_FullMethodName         = "/peerpolis.v1.DaemonService/OpenDebridPublicStream"
+	DaemonService_GetTransferStatus_FullMethodName              = "/peerpolis.v1.DaemonService/GetTransferStatus"
+	DaemonService_WatchTransfers_FullMethodName                 = "/peerpolis.v1.DaemonService/WatchTransfers"
+	DaemonService_WatchDebridSourceFills_FullMethodName         = "/peerpolis.v1.DaemonService/WatchDebridSourceFills"
+	DaemonService_ReportDebridSourceFill_FullMethodName         = "/peerpolis.v1.DaemonService/ReportDebridSourceFill"
+	DaemonService_RequestDebridSource_FullMethodName            = "/peerpolis.v1.DaemonService/RequestDebridSource"
+	DaemonService_GetDebridSourceStatus_FullMethodName          = "/peerpolis.v1.DaemonService/GetDebridSourceStatus"
+	DaemonService_GetDebridSourceInfo_FullMethodName            = "/peerpolis.v1.DaemonService/GetDebridSourceInfo"
+	DaemonService_CancelDebridSource_FullMethodName             = "/peerpolis.v1.DaemonService/CancelDebridSource"
+	DaemonService_ListDebridSourceRequests_FullMethodName       = "/peerpolis.v1.DaemonService/ListDebridSourceRequests"
+	DaemonService_GetDebridSourceConfig_FullMethodName          = "/peerpolis.v1.DaemonService/GetDebridSourceConfig"
+	DaemonService_SetDebridSourceConfig_FullMethodName          = "/peerpolis.v1.DaemonService/SetDebridSourceConfig"
+	DaemonService_GetDebridSourceDiscoveryConfig_FullMethodName = "/peerpolis.v1.DaemonService/GetDebridSourceDiscoveryConfig"
+	DaemonService_SetDebridSourceDiscoveryConfig_FullMethodName = "/peerpolis.v1.DaemonService/SetDebridSourceDiscoveryConfig"
+	DaemonService_ListDiscoveredSourcePeers_FullMethodName      = "/peerpolis.v1.DaemonService/ListDiscoveredSourcePeers"
+	DaemonService_CreateSourcePeerGrant_FullMethodName          = "/peerpolis.v1.DaemonService/CreateSourcePeerGrant"
+	DaemonService_ImportSourcePeerGrant_FullMethodName          = "/peerpolis.v1.DaemonService/ImportSourcePeerGrant"
+	DaemonService_AddGlobalShareMount_FullMethodName            = "/peerpolis.v1.DaemonService/AddGlobalShareMount"
+	DaemonService_ListGlobalShareMounts_FullMethodName          = "/peerpolis.v1.DaemonService/ListGlobalShareMounts"
+	DaemonService_RemoveGlobalShareMount_FullMethodName         = "/peerpolis.v1.DaemonService/RemoveGlobalShareMount"
+	DaemonService_SetGroupShareOverride_FullMethodName          = "/peerpolis.v1.DaemonService/SetGroupShareOverride"
+	DaemonService_GetStorageConfig_FullMethodName               = "/peerpolis.v1.DaemonService/GetStorageConfig"
+	DaemonService_SetStorageConfig_FullMethodName               = "/peerpolis.v1.DaemonService/SetStorageConfig"
+	DaemonService_CloseTransfer_FullMethodName                  = "/peerpolis.v1.DaemonService/CloseTransfer"
+	DaemonService_GetLibraryConfig_FullMethodName               = "/peerpolis.v1.DaemonService/GetLibraryConfig"
+	DaemonService_SetLibraryConfig_FullMethodName               = "/peerpolis.v1.DaemonService/SetLibraryConfig"
+	DaemonService_PinLibraryItems_FullMethodName                = "/peerpolis.v1.DaemonService/PinLibraryItems"
+	DaemonService_UnpinLibraryItems_FullMethodName              = "/peerpolis.v1.DaemonService/UnpinLibraryItems"
+	DaemonService_ListLibraryPins_FullMethodName                = "/peerpolis.v1.DaemonService/ListLibraryPins"
+	DaemonService_ResolveLibraryPath_FullMethodName             = "/peerpolis.v1.DaemonService/ResolveLibraryPath"
+	DaemonService_ScanLibraryRoot_FullMethodName                = "/peerpolis.v1.DaemonService/ScanLibraryRoot"
+	DaemonService_GetLibraryStats_FullMethodName                = "/peerpolis.v1.DaemonService/GetLibraryStats"
+	DaemonService_ImportLibraryLegacy_FullMethodName            = "/peerpolis.v1.DaemonService/ImportLibraryLegacy"
+	DaemonService_ConsolidateLibrary_FullMethodName             = "/peerpolis.v1.DaemonService/ConsolidateLibrary"
+	DaemonService_VerifyLibraryRefs_FullMethodName              = "/peerpolis.v1.DaemonService/VerifyLibraryRefs"
 )
 
 // DaemonServiceClient is the client API for DaemonService service.
@@ -198,6 +203,12 @@ type DaemonServiceClient interface {
 	// Milestone 18.2: Debrid Source configuration (local [source] policy + limits)
 	GetDebridSourceConfig(ctx context.Context, in *GetDebridSourceConfigRequest, opts ...grpc.CallOption) (*GetDebridSourceConfigResponse, error)
 	SetDebridSourceConfig(ctx context.Context, in *SetDebridSourceConfigRequest, opts ...grpc.CallOption) (*SetDebridSourceConfigResponse, error)
+	// Milestone 18.3: signed source-peer discovery (global opt-in + direct grants)
+	GetDebridSourceDiscoveryConfig(ctx context.Context, in *GetDebridSourceDiscoveryConfigRequest, opts ...grpc.CallOption) (*GetDebridSourceDiscoveryConfigResponse, error)
+	SetDebridSourceDiscoveryConfig(ctx context.Context, in *SetDebridSourceDiscoveryConfigRequest, opts ...grpc.CallOption) (*SetDebridSourceDiscoveryConfigResponse, error)
+	ListDiscoveredSourcePeers(ctx context.Context, in *ListDiscoveredSourcePeersRequest, opts ...grpc.CallOption) (*ListDiscoveredSourcePeersResponse, error)
+	CreateSourcePeerGrant(ctx context.Context, in *CreateSourcePeerGrantRequest, opts ...grpc.CallOption) (*CreateSourcePeerGrantResponse, error)
+	ImportSourcePeerGrant(ctx context.Context, in *ImportSourcePeerGrantRequest, opts ...grpc.CallOption) (*ImportSourcePeerGrantResponse, error)
 	// Milestone 12: Global Shared Folders (Per-Group Overrides) & Storage Path RPCs
 	AddGlobalShareMount(ctx context.Context, in *AddGlobalShareMountRequest, opts ...grpc.CallOption) (*AddGlobalShareMountResponse, error)
 	ListGlobalShareMounts(ctx context.Context, in *ListGlobalShareMountsRequest, opts ...grpc.CallOption) (*ListGlobalShareMountsResponse, error)
@@ -957,6 +968,56 @@ func (c *daemonServiceClient) SetDebridSourceConfig(ctx context.Context, in *Set
 	return out, nil
 }
 
+func (c *daemonServiceClient) GetDebridSourceDiscoveryConfig(ctx context.Context, in *GetDebridSourceDiscoveryConfigRequest, opts ...grpc.CallOption) (*GetDebridSourceDiscoveryConfigResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetDebridSourceDiscoveryConfigResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetDebridSourceDiscoveryConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) SetDebridSourceDiscoveryConfig(ctx context.Context, in *SetDebridSourceDiscoveryConfigRequest, opts ...grpc.CallOption) (*SetDebridSourceDiscoveryConfigResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetDebridSourceDiscoveryConfigResponse)
+	err := c.cc.Invoke(ctx, DaemonService_SetDebridSourceDiscoveryConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ListDiscoveredSourcePeers(ctx context.Context, in *ListDiscoveredSourcePeersRequest, opts ...grpc.CallOption) (*ListDiscoveredSourcePeersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListDiscoveredSourcePeersResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ListDiscoveredSourcePeers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) CreateSourcePeerGrant(ctx context.Context, in *CreateSourcePeerGrantRequest, opts ...grpc.CallOption) (*CreateSourcePeerGrantResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateSourcePeerGrantResponse)
+	err := c.cc.Invoke(ctx, DaemonService_CreateSourcePeerGrant_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ImportSourcePeerGrant(ctx context.Context, in *ImportSourcePeerGrantRequest, opts ...grpc.CallOption) (*ImportSourcePeerGrantResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ImportSourcePeerGrantResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ImportSourcePeerGrant_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *daemonServiceClient) AddGlobalShareMount(ctx context.Context, in *AddGlobalShareMountRequest, opts ...grpc.CallOption) (*AddGlobalShareMountResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AddGlobalShareMountResponse)
@@ -1227,6 +1288,12 @@ type DaemonServiceServer interface {
 	// Milestone 18.2: Debrid Source configuration (local [source] policy + limits)
 	GetDebridSourceConfig(context.Context, *GetDebridSourceConfigRequest) (*GetDebridSourceConfigResponse, error)
 	SetDebridSourceConfig(context.Context, *SetDebridSourceConfigRequest) (*SetDebridSourceConfigResponse, error)
+	// Milestone 18.3: signed source-peer discovery (global opt-in + direct grants)
+	GetDebridSourceDiscoveryConfig(context.Context, *GetDebridSourceDiscoveryConfigRequest) (*GetDebridSourceDiscoveryConfigResponse, error)
+	SetDebridSourceDiscoveryConfig(context.Context, *SetDebridSourceDiscoveryConfigRequest) (*SetDebridSourceDiscoveryConfigResponse, error)
+	ListDiscoveredSourcePeers(context.Context, *ListDiscoveredSourcePeersRequest) (*ListDiscoveredSourcePeersResponse, error)
+	CreateSourcePeerGrant(context.Context, *CreateSourcePeerGrantRequest) (*CreateSourcePeerGrantResponse, error)
+	ImportSourcePeerGrant(context.Context, *ImportSourcePeerGrantRequest) (*ImportSourcePeerGrantResponse, error)
 	// Milestone 12: Global Shared Folders (Per-Group Overrides) & Storage Path RPCs
 	AddGlobalShareMount(context.Context, *AddGlobalShareMountRequest) (*AddGlobalShareMountResponse, error)
 	ListGlobalShareMounts(context.Context, *ListGlobalShareMountsRequest) (*ListGlobalShareMountsResponse, error)
@@ -1466,6 +1533,21 @@ func (UnimplementedDaemonServiceServer) GetDebridSourceConfig(context.Context, *
 }
 func (UnimplementedDaemonServiceServer) SetDebridSourceConfig(context.Context, *SetDebridSourceConfigRequest) (*SetDebridSourceConfigResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetDebridSourceConfig not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetDebridSourceDiscoveryConfig(context.Context, *GetDebridSourceDiscoveryConfigRequest) (*GetDebridSourceDiscoveryConfigResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetDebridSourceDiscoveryConfig not implemented")
+}
+func (UnimplementedDaemonServiceServer) SetDebridSourceDiscoveryConfig(context.Context, *SetDebridSourceDiscoveryConfigRequest) (*SetDebridSourceDiscoveryConfigResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetDebridSourceDiscoveryConfig not implemented")
+}
+func (UnimplementedDaemonServiceServer) ListDiscoveredSourcePeers(context.Context, *ListDiscoveredSourcePeersRequest) (*ListDiscoveredSourcePeersResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListDiscoveredSourcePeers not implemented")
+}
+func (UnimplementedDaemonServiceServer) CreateSourcePeerGrant(context.Context, *CreateSourcePeerGrantRequest) (*CreateSourcePeerGrantResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateSourcePeerGrant not implemented")
+}
+func (UnimplementedDaemonServiceServer) ImportSourcePeerGrant(context.Context, *ImportSourcePeerGrantRequest) (*ImportSourcePeerGrantResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ImportSourcePeerGrant not implemented")
 }
 func (UnimplementedDaemonServiceServer) AddGlobalShareMount(context.Context, *AddGlobalShareMountRequest) (*AddGlobalShareMountResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AddGlobalShareMount not implemented")
@@ -2756,6 +2838,96 @@ func _DaemonService_SetDebridSourceConfig_Handler(srv interface{}, ctx context.C
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_GetDebridSourceDiscoveryConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetDebridSourceDiscoveryConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetDebridSourceDiscoveryConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetDebridSourceDiscoveryConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetDebridSourceDiscoveryConfig(ctx, req.(*GetDebridSourceDiscoveryConfigRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_SetDebridSourceDiscoveryConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetDebridSourceDiscoveryConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).SetDebridSourceDiscoveryConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_SetDebridSourceDiscoveryConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).SetDebridSourceDiscoveryConfig(ctx, req.(*SetDebridSourceDiscoveryConfigRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ListDiscoveredSourcePeers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListDiscoveredSourcePeersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ListDiscoveredSourcePeers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ListDiscoveredSourcePeers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ListDiscoveredSourcePeers(ctx, req.(*ListDiscoveredSourcePeersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_CreateSourcePeerGrant_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateSourcePeerGrantRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).CreateSourcePeerGrant(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_CreateSourcePeerGrant_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).CreateSourcePeerGrant(ctx, req.(*CreateSourcePeerGrantRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ImportSourcePeerGrant_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ImportSourcePeerGrantRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ImportSourcePeerGrant(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ImportSourcePeerGrant_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ImportSourcePeerGrant(ctx, req.(*ImportSourcePeerGrantRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _DaemonService_AddGlobalShareMount_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(AddGlobalShareMountRequest)
 	if err := dec(in); err != nil {
@@ -3346,6 +3518,26 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetDebridSourceConfig",
 			Handler:    _DaemonService_SetDebridSourceConfig_Handler,
+		},
+		{
+			MethodName: "GetDebridSourceDiscoveryConfig",
+			Handler:    _DaemonService_GetDebridSourceDiscoveryConfig_Handler,
+		},
+		{
+			MethodName: "SetDebridSourceDiscoveryConfig",
+			Handler:    _DaemonService_SetDebridSourceDiscoveryConfig_Handler,
+		},
+		{
+			MethodName: "ListDiscoveredSourcePeers",
+			Handler:    _DaemonService_ListDiscoveredSourcePeers_Handler,
+		},
+		{
+			MethodName: "CreateSourcePeerGrant",
+			Handler:    _DaemonService_CreateSourcePeerGrant_Handler,
+		},
+		{
+			MethodName: "ImportSourcePeerGrant",
+			Handler:    _DaemonService_ImportSourcePeerGrant_Handler,
 		},
 		{
 			MethodName: "AddGlobalShareMount",
