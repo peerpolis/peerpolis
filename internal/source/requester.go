@@ -121,7 +121,7 @@ func (s *Service) RequestSource(parent context.Context, req RequesterRequest) (s
 		DeviceCert:   mustMarshalCert(s.deps.Identity),
 		ClientNonce:  mustRandom(16),
 		IssuedAtMS:   s.clock().UTC().UnixMilli(),
-		Capabilities: []string{capabilityCancelFillV1},
+		Capabilities: []string{capabilityCancelFillV1, capabilitySeedingStateV1},
 	}
 	_ = stream.SetDeadline(time.Now().Add(handshakeTimeout))
 	if err := writeFrame(stream, wireTypeHello, hello); err != nil {

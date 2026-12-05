@@ -86,6 +86,8 @@ const (
 	DaemonService_GetDebridSourceInfo_FullMethodName        = "/peerpolis.v1.DaemonService/GetDebridSourceInfo"
 	DaemonService_CancelDebridSource_FullMethodName         = "/peerpolis.v1.DaemonService/CancelDebridSource"
 	DaemonService_ListDebridSourceRequests_FullMethodName   = "/peerpolis.v1.DaemonService/ListDebridSourceRequests"
+	DaemonService_GetDebridSourceConfig_FullMethodName      = "/peerpolis.v1.DaemonService/GetDebridSourceConfig"
+	DaemonService_SetDebridSourceConfig_FullMethodName      = "/peerpolis.v1.DaemonService/SetDebridSourceConfig"
 	DaemonService_AddGlobalShareMount_FullMethodName        = "/peerpolis.v1.DaemonService/AddGlobalShareMount"
 	DaemonService_ListGlobalShareMounts_FullMethodName      = "/peerpolis.v1.DaemonService/ListGlobalShareMounts"
 	DaemonService_RemoveGlobalShareMount_FullMethodName     = "/peerpolis.v1.DaemonService/RemoveGlobalShareMount"
@@ -193,6 +195,9 @@ type DaemonServiceClient interface {
 	// Milestone 18.1: Debrid Source completion (dead-torrent fills + lifecycle)
 	CancelDebridSource(ctx context.Context, in *CancelDebridSourceRequest, opts ...grpc.CallOption) (*CancelDebridSourceResponse, error)
 	ListDebridSourceRequests(ctx context.Context, in *ListDebridSourceRequestsRequest, opts ...grpc.CallOption) (*ListDebridSourceRequestsResponse, error)
+	// Milestone 18.2: Debrid Source configuration (local [source] policy + limits)
+	GetDebridSourceConfig(ctx context.Context, in *GetDebridSourceConfigRequest, opts ...grpc.CallOption) (*GetDebridSourceConfigResponse, error)
+	SetDebridSourceConfig(ctx context.Context, in *SetDebridSourceConfigRequest, opts ...grpc.CallOption) (*SetDebridSourceConfigResponse, error)
 	// Milestone 12: Global Shared Folders (Per-Group Overrides) & Storage Path RPCs
 	AddGlobalShareMount(ctx context.Context, in *AddGlobalShareMountRequest, opts ...grpc.CallOption) (*AddGlobalShareMountResponse, error)
 	ListGlobalShareMounts(ctx context.Context, in *ListGlobalShareMountsRequest, opts ...grpc.CallOption) (*ListGlobalShareMountsResponse, error)
@@ -932,6 +937,26 @@ func (c *daemonServiceClient) ListDebridSourceRequests(ctx context.Context, in *
 	return out, nil
 }
 
+func (c *daemonServiceClient) GetDebridSourceConfig(ctx context.Context, in *GetDebridSourceConfigRequest, opts ...grpc.CallOption) (*GetDebridSourceConfigResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetDebridSourceConfigResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetDebridSourceConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) SetDebridSourceConfig(ctx context.Context, in *SetDebridSourceConfigRequest, opts ...grpc.CallOption) (*SetDebridSourceConfigResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetDebridSourceConfigResponse)
+	err := c.cc.Invoke(ctx, DaemonService_SetDebridSourceConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *daemonServiceClient) AddGlobalShareMount(ctx context.Context, in *AddGlobalShareMountRequest, opts ...grpc.CallOption) (*AddGlobalShareMountResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AddGlobalShareMountResponse)
@@ -1199,6 +1224,9 @@ type DaemonServiceServer interface {
 	// Milestone 18.1: Debrid Source completion (dead-torrent fills + lifecycle)
 	CancelDebridSource(context.Context, *CancelDebridSourceRequest) (*CancelDebridSourceResponse, error)
 	ListDebridSourceRequests(context.Context, *ListDebridSourceRequestsRequest) (*ListDebridSourceRequestsResponse, error)
+	// Milestone 18.2: Debrid Source configuration (local [source] policy + limits)
+	GetDebridSourceConfig(context.Context, *GetDebridSourceConfigRequest) (*GetDebridSourceConfigResponse, error)
+	SetDebridSourceConfig(context.Context, *SetDebridSourceConfigRequest) (*SetDebridSourceConfigResponse, error)
 	// Milestone 12: Global Shared Folders (Per-Group Overrides) & Storage Path RPCs
 	AddGlobalShareMount(context.Context, *AddGlobalShareMountRequest) (*AddGlobalShareMountResponse, error)
 	ListGlobalShareMounts(context.Context, *ListGlobalShareMountsRequest) (*ListGlobalShareMountsResponse, error)
@@ -1432,6 +1460,12 @@ func (UnimplementedDaemonServiceServer) CancelDebridSource(context.Context, *Can
 }
 func (UnimplementedDaemonServiceServer) ListDebridSourceRequests(context.Context, *ListDebridSourceRequestsRequest) (*ListDebridSourceRequestsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListDebridSourceRequests not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetDebridSourceConfig(context.Context, *GetDebridSourceConfigRequest) (*GetDebridSourceConfigResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetDebridSourceConfig not implemented")
+}
+func (UnimplementedDaemonServiceServer) SetDebridSourceConfig(context.Context, *SetDebridSourceConfigRequest) (*SetDebridSourceConfigResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetDebridSourceConfig not implemented")
 }
 func (UnimplementedDaemonServiceServer) AddGlobalShareMount(context.Context, *AddGlobalShareMountRequest) (*AddGlobalShareMountResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AddGlobalShareMount not implemented")
@@ -2686,6 +2720,42 @@ func _DaemonService_ListDebridSourceRequests_Handler(srv interface{}, ctx contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_GetDebridSourceConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetDebridSourceConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetDebridSourceConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetDebridSourceConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetDebridSourceConfig(ctx, req.(*GetDebridSourceConfigRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_SetDebridSourceConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetDebridSourceConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).SetDebridSourceConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_SetDebridSourceConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).SetDebridSourceConfig(ctx, req.(*SetDebridSourceConfigRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _DaemonService_AddGlobalShareMount_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(AddGlobalShareMountRequest)
 	if err := dec(in); err != nil {
@@ -3268,6 +3338,14 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListDebridSourceRequests",
 			Handler:    _DaemonService_ListDebridSourceRequests_Handler,
+		},
+		{
+			MethodName: "GetDebridSourceConfig",
+			Handler:    _DaemonService_GetDebridSourceConfig_Handler,
+		},
+		{
+			MethodName: "SetDebridSourceConfig",
+			Handler:    _DaemonService_SetDebridSourceConfig_Handler,
 		},
 		{
 			MethodName: "AddGlobalShareMount",

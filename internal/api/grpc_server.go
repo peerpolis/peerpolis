@@ -37,34 +37,35 @@ import (
 type GRPCServer struct {
 	pbv1.UnimplementedDaemonServiceServer
 
-	host              *control.Host
-	groups            *control.GroupManager
-	repo              *storage.Repository
-	swarm             *data.SwarmEngine
-	watcher           *indexer.Watcher
-	searchIdx         search.SearchIndex
-	ultrapeer         *search.UltrapeerRouter
-	channels          *control.ChannelManager
-	contracts         *contract.Engine
-	identityMgr       *identity.Manager
-	bandwidthGov      *ppnet.BandwidthGovernor
-	storageGC         *storage.StorageGC
-	integrityAuditor  *storage.IntegrityAuditor
-	diagCollector     *diag.Collector
-	sessionMgr        *session.Manager
-	stremioBridge     *StremioBridge
-	globalShares      *GlobalShareReconciler
-	storageCfg        *storage.StorageConfigService
-	debridSource      *source.Service
-	library           *library.Service
-	libraryConfigPath string
-	protectedPaths    []string
-	httpStreamBaseURL string
-	privateBTAddr     string
-	startedAt         time.Time
-	server            *grpc.Server
-	listener          net.Listener
-	unixPath          string
+	host                   *control.Host
+	groups                 *control.GroupManager
+	repo                   *storage.Repository
+	swarm                  *data.SwarmEngine
+	watcher                *indexer.Watcher
+	searchIdx              search.SearchIndex
+	ultrapeer              *search.UltrapeerRouter
+	channels               *control.ChannelManager
+	contracts              *contract.Engine
+	identityMgr            *identity.Manager
+	bandwidthGov           *ppnet.BandwidthGovernor
+	storageGC              *storage.StorageGC
+	integrityAuditor       *storage.IntegrityAuditor
+	diagCollector          *diag.Collector
+	sessionMgr             *session.Manager
+	stremioBridge          *StremioBridge
+	globalShares           *GlobalShareReconciler
+	storageCfg             *storage.StorageConfigService
+	debridSource           *source.Service
+	debridSourceConfigPath string
+	library                *library.Service
+	libraryConfigPath      string
+	protectedPaths         []string
+	httpStreamBaseURL      string
+	privateBTAddr          string
+	startedAt              time.Time
+	server                 *grpc.Server
+	listener               net.Listener
+	unixPath               string
 }
 
 // AttachDataPlane wires the Milestone 2 storage repository, SwarmEngine, and mount Watcher
@@ -114,8 +115,12 @@ func (s *GRPCServer) AttachDiagnostics(collector *diag.Collector) {
 }
 
 // AttachDebridSource wires the Milestone 18 owner-account Debrid source role.
-func (s *GRPCServer) AttachDebridSource(svc *source.Service) {
+// The optional config path enables the Milestone 18.2 local configuration RPCs.
+func (s *GRPCServer) AttachDebridSource(svc *source.Service, configPath ...string) {
 	s.debridSource = svc
+	if len(configPath) > 0 {
+		s.debridSourceConfigPath = strings.TrimSpace(configPath[0])
+	}
 }
 
 // AttachLibrary wires the Milestone 19 unified content library into the RPC surface.

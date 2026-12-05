@@ -751,7 +751,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	grpcSrv.AttachIdentityManager(identityMgr)
 	grpcSrv.AttachBandwidthGovernor(bandwidthGov)
 	grpcSrv.AttachStorageHygiene(storageGC, integrityAuditor)
-	grpcSrv.AttachDebridSource(sourceSvc)
+	grpcSrv.AttachDebridSource(sourceSvc, paths.ConfigPath)
 	grpcSrv.AttachDiagnostics(diagCollector)
 	grpcSrv.AttachSessionManager(sessionMgr)
 	grpcSrv.AttachStremioBridge(stremioBridge)

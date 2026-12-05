@@ -102,6 +102,10 @@ service DaemonService {
   rpc CancelDebridSource(CancelDebridSourceRequest) returns (CancelDebridSourceResponse);
   rpc ListDebridSourceRequests(ListDebridSourceRequestsRequest) returns (ListDebridSourceRequestsResponse);
 
+  // Milestone 18.2: Debrid Source configuration (local [source] policy + limits)
+  rpc GetDebridSourceConfig(GetDebridSourceConfigRequest) returns (GetDebridSourceConfigResponse);
+  rpc SetDebridSourceConfig(SetDebridSourceConfigRequest) returns (SetDebridSourceConfigResponse);
+
   // Milestone 12: Global Shared Folders (Per-Group Overrides) & Storage Path RPCs
   rpc AddGlobalShareMount(AddGlobalShareMountRequest) returns (AddGlobalShareMountResponse);
   rpc ListGlobalShareMounts(ListGlobalShareMountsRequest) returns (ListGlobalShareMountsResponse);
@@ -1880,4 +1884,46 @@ message ListDebridSourceRequestsRequest {
 message ListDebridSourceRequestsResponse {
   repeated DebridSourceRequestInfo requests = 1;
   string next_page_token = 2;            // Empty when exhausted
+}
+
+// ==========================================
+// Milestone 18.2: Debrid Source configuration
+// ==========================================
+
+message DebridSourceConfig {
+  bool enabled = 1;
+  string policy = 2;                       // "open" | "allowlist"
+  repeated string allowlist = 3;
+  uint64 max_file_bytes = 4;
+  uint32 max_concurrent_fills = 5;
+  uint32 queue_size = 6;
+  uint32 requests_per_minute = 7;
+  uint32 max_requests_per_day = 8;
+  uint64 daily_budget_bytes = 9;
+  uint32 daily_max_fills = 10;
+  uint64 retention_seconds = 11;
+  uint64 max_cache_bytes = 12;
+  uint32 fill_timeout_seconds = 13;
+  uint64 verification_grace_seconds = 14;
+  uint64 history_retention_seconds = 15;
+  uint32 history_max_entries = 16;
+}
+
+message GetDebridSourceConfigRequest {}
+
+message GetDebridSourceConfigResponse {
+  DebridSourceConfig config = 1;           // Effective RUNNING configuration
+  bool restart_required = 2;               // False for Get; the file may differ
+  string config_path = 3;
+  repeated string warnings = 4;
+}
+
+message SetDebridSourceConfigRequest {
+  DebridSourceConfig config = 1;
+}
+
+message SetDebridSourceConfigResponse {
+  DebridSourceConfig config = 1;           // Normalized configuration written to disk
+  bool restart_required = 2;               // True: [source] is read at daemon start
+  repeated string warnings = 3;
 }

@@ -287,6 +287,17 @@ func (s *Service) Close() error {
 // Enabled reports whether the role is configured on.
 func (s *Service) Enabled() bool { return s.cfg.Enabled }
 
+// PublicConfig returns a copy of the running [source] configuration. The role
+// reads its policy at start; changes require a daemon restart.
+func (s *Service) PublicConfig() Config {
+	if s == nil {
+		return Config{}
+	}
+	cfg := s.cfg
+	cfg.Allowlist = append([]string(nil), s.cfg.Allowlist...)
+	return cfg
+}
+
 // WatchFills streams owner-side fill events to the local client. The client is
 // expected to mint the provider link with its own account and call
 // OpenDebridPublicStream; completion is observed through the transfer tracker.
@@ -453,17 +464,28 @@ func (s *Service) recordRequesterUsageLocked(now time.Time, userID string) {
 func (s *Service) sweepRetention(now time.Time) {
 	s.mu.Lock()
 	expired := make([]*fillState, 0)
+	retained := make([]*fillState, 0)
 	for key, until := range s.retention {
 		if !now.Before(until) {
 			delete(s.retention, key)
 			if f := s.fills[key]; f != nil {
 				expired = append(expired, f)
 			}
+			continue
+		}
+		if f := s.fills[key]; f != nil {
+			retained = append(retained, f)
 		}
 	}
 	s.mu.Unlock()
 	for _, f := range expired {
 		s.finishFill(f, stateExpired, "", 0)
+	}
+	// Core M18.2: post-verification heartbeat. Retained fills re-announce their
+	// wire state (SEEDING for capable requesters) so a requester that lost a
+	// status frame does not fall back to a local timeout.
+	for _, f := range retained {
+		s.pushStatus(f)
 	}
 }
 

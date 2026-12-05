@@ -230,9 +230,22 @@ type ownerSession struct {
 	// that actually serves it (they differ for attached duplicate requests).
 	requestID     string
 	fillRequestID string
+	capabilities  []string
 
 	mu     sync.Mutex
 	closed bool
+}
+
+func (o *ownerSession) supports(capability string) bool {
+	if o == nil {
+		return false
+	}
+	for _, c := range o.capabilities {
+		if c == capability {
+			return true
+		}
+	}
+	return false
 }
 
 func (o *ownerSession) send(typ string, payload any) error {
@@ -358,7 +371,13 @@ func (s *Service) handleStream(st network.Stream) {
 	if requestID == "" {
 		requestID = randomID()
 	}
-	session := &ownerSession{stream: st, userID: userID, peerID: remote.String(), requestID: requestID}
+	session := &ownerSession{
+		stream:       st,
+		userID:       userID,
+		peerID:       remote.String(),
+		requestID:    requestID,
+		capabilities: append([]string(nil), hello.Capabilities...),
+	}
 	f := s.acceptRequest(session, requestID, hash, req.FileIndex, req.ExpectedSize, req.Metainfo, userID, remote, meta)
 	if f == nil {
 		return
@@ -805,11 +824,32 @@ func (s *Service) pushStatus(f *fillState) {
 	}
 }
 
+// wireStateFor projects the internal retained VERIFIED state to the wire. A
+// requester that advertised seeding_state_v1 sees SEEDING (verified and actively
+// seeding); legacy requesters keep receiving VERIFIED so their M26 UI keeps the
+// play action.
+func wireStateFor(f *fillState, sess *ownerSession) string {
+	if f == nil {
+		return ""
+	}
+	f.mu.Lock()
+	state := f.state
+	f.mu.Unlock()
+	if state == stateVerified && sess != nil && sess.supports(capabilitySeedingStateV1) {
+		return stateSeeding
+	}
+	return state
+}
+
 func (s *Service) pushStatusTo(f *fillState, sess *ownerSession) {
 	state, verified, errCode, _, metainfo := f.snapshot()
+	wireState := state
+	if state == stateVerified && sess != nil && sess.supports(capabilitySeedingStateV1) {
+		wireState = stateSeeding
+	}
 	status := wireStatus{
 		RequestID:     f.requestID,
-		State:         state,
+		State:         wireState,
 		VerifiedBytes: verified,
 		PeerAddrs:     s.publicPeerAddrs(),
 		Metainfo:      metainfo,

@@ -42,7 +42,8 @@ const (
 // Wire capabilities are additive strings exchanged in hello/hello_ack. Unknown
 // values are ignored and the absence of a value means "not supported".
 const (
-	capabilityCancelFillV1 = "cancel_fill_v1"
+	capabilityCancelFillV1   = "cancel_fill_v1"
+	capabilitySeedingStateV1 = "seeding_state_v1"
 )
 
 // Cancel outcomes carried by wireStatus.cancel_outcome (Milestone 18.1).

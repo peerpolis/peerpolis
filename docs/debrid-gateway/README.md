@@ -65,6 +65,8 @@ not see it.
 | `GetDebridSourceInfo` | owner counters/policy for diagnostics and UI |
 | `CancelDebridSource` | cancel a local requester request and/or owner fill with honest spend/retention booleans (M18.1) |
 | `ListDebridSourceRequests` | persisted requester requests and owner fills, role-scoped, keyset-paginated (M18.1) |
+| `GetDebridSourceConfig` | running `[source]` policy/limits plus the config path (M18.2) |
+| `SetDebridSourceConfig` | validate + patch the `[source]` TOML table atomically; `restart_required=true` (M18.2) |
 
 `OpenDebridPublicStream` is unchanged and is how the owner client hands the
 minted link to its daemon. The handler links a successful transfer back to the
@@ -114,6 +116,20 @@ is persisted before verification.
 * Both sides persist the lifecycle in `debrid_source_requests` (migration `009`).
   On restart every non-terminal row becomes `FAILED`/`INTERRUPTED`, retention
   markers are released, and nothing resumes or silently spends provider quota.
+
+## Seeding state and configuration (Milestone 18.2)
+
+* A verified, retained fill is reported as `SEEDING` to requesters that advertised
+  the additive `seeding_state_v1` wire capability; legacy requesters keep seeing
+  `VERIFIED`. The one-minute retention sweep re-announces the state as a
+  post-verification heartbeat, so a requester does not fall back to a local
+  timeout while the owner keeps seeding.
+* `GetDebridSourceConfig` returns the **running** `[source]` configuration and
+  the config file path. `SetDebridSourceConfig` validates/normalizes the values,
+  patches only the `[source]` table of the TOML file atomically (comments, key
+  order and other tables preserved) and returns the normalized config with
+  `restart_required=true` plus a restart warning: the role reads its policy at
+  daemon start, so nothing is silently applied live.
 
 ## Verification and retention
 

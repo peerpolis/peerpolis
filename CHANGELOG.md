@@ -10,6 +10,43 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 - Artifact builds are deferred to milestone readiness and landing: `make verify` runs the full verification loop and writes a tree-keyed marker, `scripts/milestone.sh finish` refuses to land without it, and the `post-merge` landing build refreshes `bin/*`. The per-commit `post-commit` hook is removed because a rebase replays it once per commit (and `git commit --amend` fires it too); `PEERPOLIS_SKIP_VERIFY_GATE=1` and `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` remain emergency-only escape hatches.
 
+## [0.21.0] - 2026-12-05
+
+### Milestone
+
+Milestone 18.2 — Debrid Source Seeding State & Configuration RPC
+([SPEC.md §8 M18.2](SPEC.md#milestone-182-core-repo-debrid-source-seeding-state--configuration-rpc)).
+
+### Added
+
+- Additive wire capability `seeding_state_v1`: a retained verified Debrid fill
+  is reported to capable requesters as `SEEDING`, while legacy requesters keep
+  receiving `VERIFIED`.
+- A post-verification heartbeat: retained fills re-announce their state on the
+  one-minute retention sweep, and re-attaching requesters receive it
+  immediately.
+- `GetDebridSourceConfig`/`SetDebridSourceConfig` local RPCs exposing the
+  `[source]` policy and limits, including the M18.1 verification/history fields.
+
+### Changed
+
+- The daemon can now update the `[source]` TOML table in place, preserving
+  comments, key order and all other tables; every write requires a daemon
+  restart (`restart_required=true`) because the role reads its policy at start.
+
+### Fixed
+
+- Requesters no longer time out locally after a verified fill: they receive a
+  truthful seeding state and periodic heartbeats for the whole retention window.
+
+### Verification
+
+- Hermetic tests for capability-gated `SEEDING` vs legacy `VERIFIED`, heartbeat
+  pushes on the retention sweep, `[source]` patch round-trips that preserve
+  comments/other tables and append a missing table, validation/normalization,
+  and the get/set gRPC contract (`CGO_ENABLED=0`, `-race`, `vet`).
+- `make verify`, `make proto-check` and `make version-check` pass.
+
 ## [0.20.0] - 2026-12-05
 
 ### Milestone

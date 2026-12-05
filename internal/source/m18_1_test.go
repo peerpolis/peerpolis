@@ -225,7 +225,7 @@ func TestCancelVerifiedKeepsSeedingUntilOwnerRevokes(t *testing.T) {
 		t.Fatal("ObserveTransferOpened returned false")
 	}
 	transfers.set("tx-verified", pbv1.TransferState_TRANSFER_STATE_SEEDING, 5000)
-	waitSourceState(t, requester.svc, requestID, stateVerified)
+	waitSourceState(t, requester.svc, requestID, stateSeeding)
 	if !retention.isRetained(hash, 0) {
 		t.Fatal("verified fill not retained")
 	}

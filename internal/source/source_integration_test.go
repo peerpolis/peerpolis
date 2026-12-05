@@ -208,7 +208,7 @@ func TestSourceFillEndToEnd(t *testing.T) {
 		t.Fatalf("ObserveTransferOpened returned false")
 	}
 	transfers.set("transfer-1", pbv1.TransferState_TRANSFER_STATE_SEEDING, 12345)
-	resp := waitSourceState(t, requester.svc, requestID, stateVerified)
+	resp := waitSourceState(t, requester.svc, requestID, stateSeeding)
 	if resp.GetVerifiedBytes() != 12345 {
 		t.Fatalf("verified bytes = %d, want 12345", resp.GetVerifiedBytes())
 	}
@@ -351,7 +351,7 @@ func TestSourceCacheBudgetEvictsOldestRetained(t *testing.T) {
 		t.Fatalf("observe A")
 	}
 	transfers.set("tx-a", pbv1.TransferState_TRANSFER_STATE_SEEDING, 80)
-	waitSourceState(t, requester.svc, reqA, stateVerified)
+	waitSourceState(t, requester.svc, reqA, stateSeeding)
 
 	reqB, _, err := requester.svc.RequestSource(ctx, RequesterRequest{PeerID: owner.host.PeerID().String(), InfoHash: hashB, Timeout: 20 * time.Second})
 	if err != nil {
@@ -362,7 +362,7 @@ func TestSourceCacheBudgetEvictsOldestRetained(t *testing.T) {
 		t.Fatalf("observe B")
 	}
 	transfers.set("tx-b", pbv1.TransferState_TRANSFER_STATE_SEEDING, 80)
-	waitSourceState(t, requester.svc, reqB, stateVerified)
+	waitSourceState(t, requester.svc, reqB, stateSeeding)
 
 	respA := waitSourceState(t, requester.svc, reqA, stateExpired)
 	if respA.GetState() != protoState(stateExpired) {
