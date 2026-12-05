@@ -10,6 +10,60 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 - Artifact builds are deferred to milestone readiness and landing: `make verify` runs the full verification loop and writes a tree-keyed marker, `scripts/milestone.sh finish` refuses to land without it, and the `post-merge` landing build refreshes `bin/*`. The per-commit `post-commit` hook is removed because a rebase replays it once per commit (and `git commit --amend` fires it too); `PEERPOLIS_SKIP_VERIFY_GATE=1` and `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` remain emergency-only escape hatches.
 
+## [0.24.0] - 2026-12-05
+
+### Milestone
+
+Milestone 20 — External HTTP Source Engine & Archive.org Provider
+([SPEC.md §8 M20](SPEC.md#milestone-20-core-repo-external-http-source-engine--archiveorg-provider)).
+
+### Added
+
+- Generic hardened external HTTP data plane (`internal/httpsource`): HTTPS-only
+  host policy with allowlist priority over denylist, wildcard public hosts,
+  loopback/private/link-local/metadata SSRF floor, redirect revalidation,
+  cross-origin secret stripping, Range/resume, size/hash caps and lazy Range
+  readers for loopback playback and archive boundary/webseed fills.
+- Archive.org provider (`internal/archive`): advanced-search/scrape discovery,
+  item metadata, `_files.xml` checksums/btih, v1 archive torrent parsing,
+  restricted/private classification, per-file seedability, and a source plan
+  with torrent/HTTP-file/HTTP-ZIP options, quality/format selection, boundary
+  estimates and fallback reasons.
+- Durable archive jobs and SQLite migration `010_external_http_archive.sql`
+  (`archive_items`, `archive_jobs`, `archive_job_files`, `archive_seed_files`,
+  library provenance columns), with restart-interrupted recovery, cancel,
+  retry, remove, per-file state and an archive job watch stream.
+- Archive HTTP/ZIP ingestion into the M19 unified library through a new batch
+  `IngestStaged` API: origin `archive_org`, archive scope/provenance, canonical
+  library paths, deliberate/auto_cache pins, content dedupe and safe ZIP
+  extraction (path/symlink/device rejection, entry/central-directory/ratio/size
+  caps, CRC verification, media filter).
+- Torrent transport through the existing public swarm and verified archive
+  metainfo, with reciprocal seeding and BEP 19 webseeds; HTTP fallback when
+  torrent transport is unavailable.
+- Loopback archive playback proxy at `/stream/archive/<token>` backed by the
+  generic Range reader, so clients can play archive HTTP files without direct
+  upstream URLs.
+- New archive RPCs and `peerpolis-cli archive ...` commands; `[archive]` and
+  `[archive.http_policy]` configuration plus `storage.archive_cache_dir`.
+
+### Changed
+
+- `internal/config.Paths` gains the managed `archive_cache` root; node wiring
+  protects it from user shares.
+- Auto-cache archive downloads honor owner-approved defaults (100 GiB total,
+  10 GiB per album, prompt above 2 GiB) and select a single format family from
+  multi-format archive torrents/ZIPs.
+
+### Verification
+
+- Hermetic `httptest`/temp-dir tests for HTTP policy/SSRF/hash/resume/range,
+  archive search/metadata/files.xml/torrent fixtures, source plan
+  quality/seedability/fallback, ZIP hardening, durable job lifecycle, library
+  batch ingestion/dedupe/pins, and archive download → library import.
+- `go test ./...`, `go test -race`, `make proto-check`, `make version-check`
+  and `make verify` pass; no live archive.org calls in automated tests.
+
 ## [0.23.0] - 2026-12-05
 
 ### Milestone
