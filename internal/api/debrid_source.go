@@ -156,7 +156,28 @@ func (s *GRPCServer) CancelDebridSource(ctx context.Context, req *pbv1.CancelDeb
 		}
 		return nil, mapDebridSourceError("cancel debrid source", err)
 	}
+	if err := cancelOutcomesTerminalError(outcomes); err != nil {
+		return nil, err
+	}
 	return &pbv1.CancelDebridSourceResponse{Outcomes: outcomes}, nil
+}
+
+// cancelOutcomesTerminalError maps "nothing was cancelled because every target
+// was already terminal in a non-CANCELLED state" to FailedPrecondition. A
+// repeated cancel of an already-CANCELLED target stays idempotent OK.
+func cancelOutcomesTerminalError(outcomes []*pbv1.DebridSourceCancelOutcome) error {
+	if len(outcomes) == 0 {
+		return nil
+	}
+	for _, out := range outcomes {
+		if !out.GetAlreadyTerminal() {
+			return nil
+		}
+		if out.GetState() == pbv1.DebridSourceState_DEBRID_SOURCE_STATE_CANCELLED {
+			return nil
+		}
+	}
+	return status.Error(codes.FailedPrecondition, "cancel debrid source: ALREADY_TERMINAL")
 }
 
 // ListDebridSourceRequests returns persisted requester requests and/or owner

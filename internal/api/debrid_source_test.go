@@ -46,3 +46,30 @@ func TestMapDebridSourceErrorCategories(t *testing.T) {
 		}
 	}
 }
+
+func TestCancelOutcomesTerminalError(t *testing.T) {
+	cancelled := &pbv1.DebridSourceCancelOutcome{
+		State: pbv1.DebridSourceState_DEBRID_SOURCE_STATE_CANCELLED, AlreadyTerminal: true,
+	}
+	failed := &pbv1.DebridSourceCancelOutcome{
+		State: pbv1.DebridSourceState_DEBRID_SOURCE_STATE_FAILED, AlreadyTerminal: true,
+	}
+	live := &pbv1.DebridSourceCancelOutcome{State: pbv1.DebridSourceState_DEBRID_SOURCE_STATE_CANCELLED}
+	cases := []struct {
+		name     string
+		outcomes []*pbv1.DebridSourceCancelOutcome
+		wantCode codes.Code
+	}{
+		{"empty", nil, codes.OK},
+		{"first cancel", []*pbv1.DebridSourceCancelOutcome{live}, codes.OK},
+		{"idempotent cancelled", []*pbv1.DebridSourceCancelOutcome{cancelled}, codes.OK},
+		{"already failed", []*pbv1.DebridSourceCancelOutcome{failed}, codes.FailedPrecondition},
+		{"mixed", []*pbv1.DebridSourceCancelOutcome{failed, live}, codes.OK},
+	}
+	for _, tc := range cases {
+		err := cancelOutcomesTerminalError(tc.outcomes)
+		if got := status.Code(err); got != tc.wantCode {
+			t.Fatalf("%s: code = %v, want %v (err=%v)", tc.name, got, tc.wantCode, err)
+		}
+	}
+}
