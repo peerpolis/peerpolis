@@ -485,6 +485,8 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		Network:         host,
 		Search:          ultrapeer,
 		Data:            &dataTelemetryAdapter{engine: swarmEngine},
+		Connections:     connectionTelemetryAdapter{host: host},
+		Trackers:        trackerTelemetryAdapter{engine: swarmEngine},
 		Bandwidth:       bandwidthGov,
 		Storage:         &storageTelemetryAdapter{gc: storageGC, repo: n.repo},
 		HeadlessSeedbox: headlessSeedbox,
@@ -496,7 +498,10 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		metricsSrv, err := diag.NewMetricsServer(diag.MetricsConfig{
 			ListenAddr: metricsAddr,
 			Renderer: func(rctx context.Context) (string, error) {
-				snap, serr := diagCollector.Snapshot(rctx)
+				snap, serr := diagCollector.SnapshotPage(rctx, diag.PageOptions{
+					ConnectionsLimit: diag.MaxConnectionsLimit,
+					TrackersLimit:    diag.MaxTrackersLimit,
+				})
 				if serr != nil {
 					return "", serr
 				}

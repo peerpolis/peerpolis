@@ -78,7 +78,17 @@ type Host struct {
 
 	mu              sync.RWMutex
 	onPeerConnected func(peer.ID)
-	closed          bool
+	// peerUserIDResolver is the optional bulk authenticated-user resolver consulted by
+	// ConnectionSnapshots. It is guarded by mu so registration is safe while diagnostics
+	// read snapshots, and it is invoked outside mu.
+	peerUserIDResolver func([]string) map[string]string
+	closed             bool
+
+	// peerSourcesMu guards the bounded discovery-source registry. It is deliberately
+	// separate from mu so mDNS/DHT/PrivatePEX hooks never contend with connection
+	// callbacks or diagnostics resolver access.
+	peerSourcesMu sync.Mutex
+	peerSources   map[peer.ID]peerSourceRecord
 }
 
 // NewHost initializes a pure-Go (CGO_ENABLED=0) libp2p host with QUIC + TCP/Noise transports,
@@ -177,6 +187,7 @@ func NewHost(ctx context.Context, id *ppcrypto.Identity, cfg HostConfig) (*Host,
 		logger:            logger,
 		ctx:               hostCtx,
 		cancel:            cancel,
+		peerSources:       make(map[peer.ID]peerSourceRecord),
 	}
 
 	rawHost.Network().Notify(&network.NotifyBundle{
@@ -251,6 +262,7 @@ func (n *mdnsNotifee) HandlePeerFound(pi peer.AddrInfo) {
 	if pi.ID == n.host.raw.ID() {
 		return
 	}
+	n.host.recordPeerSource(pi.ID, "mdns")
 	go func() {
 		dialCtx, cancel := context.WithTimeout(n.host.ctx, 5*time.Second)
 		defer cancel()
@@ -331,6 +343,7 @@ func (h *Host) ConnectMultiaddr(ctx context.Context, addrStr string) (peer.ID, e
 	if err := h.raw.Connect(ctx, *ai); err != nil {
 		return "", fmt.Errorf("connect peer %s: %w", ai.ID.String(), err)
 	}
+	h.recordPeerSource(ai.ID, "manual")
 	return ai.ID, nil
 }
 

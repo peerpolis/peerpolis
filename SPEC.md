@@ -1026,6 +1026,8 @@ Development is structured into seven incremental milestones. Each milestone prod
   * **Limits:** cap entries and payload sizes, deduplicate, and make output deterministic for tests.
 * **Verification:** Hermetic tests using fake libp2p connections and tracker fixtures covering direction classification, protocol counts, sanitization, pagination/limits, and empty states, under `CGO_ENABLED=0` and `-race`.
 
+`anacrolix/torrent` v1.63.0 does not expose announce scheduling or scrape results, so `next_announce_estimate` is `0` (unknown) and `last_error` is limited to transport/dial-layer failures recorded through the public client's `TrackerDialContext`; no synthetic announce, scrape, or DNS probe is ever emitted.
+
 ### Milestone 18 (Core Repo): Debrid Gateway Role — Proposal & Protocol Design (Phase 0)
 * **Goal:** Evaluate and specify an optional "Debrid gateway" role in which a peer with provider credentials caches content and serves it (and search results) to other authorized peers, without violating reciprocity, privacy, or provider terms.
 * **Packages:** `SPEC.md` (new design section), `proto/peerpolis/v1/` (draft messages only if approved), `internal/data/` (analysis of existing external/Debrid handoff), `docs/` (threat model).

@@ -188,6 +188,11 @@ func NewGroupManager(ctx context.Context, host *Host, repo *storage.Repository, 
 		DeviceName: gm.identity.DeviceCertificate().GetDeviceName(),
 	}
 
+	// Milestone 17: bulk PeerID -> UserID resolution for the connection diagnostics
+	// snapshot. One gm.mu.RLock() serves every requested peer ID; it never runs under a
+	// libp2p network lock.
+	host.SetPeerUserIDResolver(gm.resolvePeerUserIDs)
+
 	nowUnix := clock().UTC().Unix()
 	if err := repo.UpsertPeer(ctx, storage.PeerRecord{
 		UserID:      gm.identity.UserID(),
@@ -897,6 +902,7 @@ func (gm *GroupManager) recordObservedPEX(ann *pbv1.PrivatePEXAnnouncement) {
 
 	var userID string
 	if pid, err := peer.Decode(ann.Libp2PPeerId); err == nil {
+		gm.host.recordPeerSource(pid, "private_pex")
 		if ap, ok := gm.peerUsers[pid]; ok {
 			userID = ap.UserID
 		}
@@ -929,6 +935,39 @@ func (gm *GroupManager) PeerUserID(peerID string) (string, bool) {
 		return "", false
 	}
 	return ap.UserID, true
+}
+
+// resolvePeerUserIDs resolves a batch of libp2p PeerID strings to their verified UserIDs
+// with ONE gm.mu.RLock() acquisition, as required by the Milestone 17 connection snapshot.
+// Unknown/unauthenticated peers are simply absent from the result.
+func (gm *GroupManager) resolvePeerUserIDs(peerIDs []string) map[string]string {
+	if len(peerIDs) == 0 {
+		return nil
+	}
+	type requestedPeer struct {
+		raw string
+		pid peer.ID
+	}
+	requested := make([]requestedPeer, 0, len(peerIDs))
+	for _, raw := range peerIDs {
+		pid, err := peer.Decode(raw)
+		if err != nil {
+			continue
+		}
+		requested = append(requested, requestedPeer{raw: raw, pid: pid})
+	}
+	if len(requested) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(requested))
+	gm.mu.RLock()
+	defer gm.mu.RUnlock()
+	for _, entry := range requested {
+		if ap, ok := gm.peerUsers[entry.pid]; ok && ap.UserID != "" {
+			out[entry.raw] = ap.UserID
+		}
+	}
+	return out
 }
 
 // UserPeerIDs returns all currently connected libp2p PeerID strings authenticated for userID.
@@ -2528,6 +2567,7 @@ func (gm *GroupManager) advertiseAndDiscoverAll(ctx context.Context) {
 		for _, pi := range peers {
 			dialCtx, dialCancel := context.WithTimeout(ctx, 5*time.Second)
 			if err := gm.host.Raw().Connect(dialCtx, pi); err == nil {
+				gm.host.recordPeerSource(pi.ID, "dht")
 				gm.triggerAsyncSync(rt.groupID, pi.ID)
 			}
 			dialCancel()

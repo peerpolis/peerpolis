@@ -897,7 +897,133 @@ message SwarmBottleneckSummary {
   string bottleneck = 13; // "healthy", "no_seeders", "no_peers", "upload_throttled", "download_throttled", "stalled"
 }
 
-message GetDiagnosticsRequest {}
+// Milestone 17: Connection & Tracker Diagnostics Telemetry
+
+message GetDiagnosticsRequest {
+  uint32 connections_offset = 1; // 0-based; past the end returns an empty page
+  uint32 connections_limit  = 2; // 0 => server default 50; clamped to [1..200]
+  uint32 trackers_offset    = 3;
+  uint32 trackers_limit     = 4; // 0 => server default 100; clamped to [1..500]
+}
+
+enum PeerConnectionDirection {
+  PEER_CONNECTION_DIRECTION_UNSPECIFIED = 0;
+  PEER_CONNECTION_DIRECTION_INBOUND = 1;
+  PEER_CONNECTION_DIRECTION_OUTBOUND = 2;
+}
+
+enum PeerTransport {
+  PEER_TRANSPORT_UNSPECIFIED = 0;
+  PEER_TRANSPORT_TCP = 1;
+  PEER_TRANSPORT_QUIC = 2;
+  PEER_TRANSPORT_WEBTRANSPORT = 3;
+  PEER_TRANSPORT_OTHER = 4;
+}
+
+enum PeerDiscoverySource {
+  PEER_DISCOVERY_SOURCE_UNSPECIFIED = 0;
+  PEER_DISCOVERY_SOURCE_INBOUND = 1;     // remote dialed us and no local record exists
+  PEER_DISCOVERY_SOURCE_MDNS = 2;
+  PEER_DISCOVERY_SOURCE_DHT = 3;         // rotative rendezvous lookup
+  PEER_DISCOVERY_SOURCE_PRIVATE_PEX = 4; // verified PrivatePEXAnnouncement
+  PEER_DISCOVERY_SOURCE_MANUAL = 5;      // invite token / CLI connect
+  PEER_DISCOVERY_SOURCE_UNKNOWN = 6;
+}
+
+enum TrackerProtocol {
+  TRACKER_PROTOCOL_UNSPECIFIED = 0;
+  TRACKER_PROTOCOL_HTTP = 1;
+  TRACKER_PROTOCOL_HTTPS = 2;
+  TRACKER_PROTOCOL_UDP = 3;
+  TRACKER_PROTOCOL_WS = 4;
+  TRACKER_PROTOCOL_WSS = 5;
+  TRACKER_PROTOCOL_OTHER = 6;
+}
+
+enum TrackerOrigin {
+  TRACKER_ORIGIN_UNSPECIFIED = 0;
+  TRACKER_ORIGIN_METAINFO = 1; // announce / announce-list of fetched metainfo
+  TRACKER_ORIGIN_MAGNET = 2;   // magnet tr= parameters
+  TRACKER_ORIGIN_REQUEST = 3;  // per-call trackers[] from the client
+  TRACKER_ORIGIN_CONFIG = 4;   // [data_plane] extra_trackers fallback
+}
+
+enum TrackerState {
+  TRACKER_STATE_UNSPECIFIED = 0;
+  TRACKER_STATE_ACTIVE = 1;   // configured, no recorded failure, swarm has peers
+  TRACKER_STATE_IDLE = 2;     // configured, no recorded failure, swarm has no peers yet
+  TRACKER_STATE_ERROR = 3;    // last observed transport/dial failure
+  TRACKER_STATE_DISABLED = 4; // present but intentionally not applied to this swarm
+}
+
+message PeerConnectionInfo {
+  string peer_id = 1;                 // full base58 libp2p peer ID (stable identity)
+  string peer_id_short = 2;           // display form: first 8 chars of peer_id
+  string user_id = 3;                 // verified UserID, empty when unauthenticated
+  PeerConnectionDirection direction = 4;
+  PeerTransport transport = 5;
+  bool relayed = 6;                   // remote multiaddr contains /p2p-circuit
+  string remote_addr = 7;             // sanitized multiaddr, /p2p/<short> only
+  int64 opened_at = 8;                // unix seconds
+  int64 last_activity_at = 9;         // unix seconds, best-effort (see 3.9)
+  repeated string protocols = 10;     // sorted, deduped, capped at 16 open-stream IDs
+  uint32 active_streams = 11;
+  uint64 bytes_in = 12;
+  uint64 bytes_out = 13;
+  uint64 rate_in_bps = 14;
+  uint64 rate_out_bps = 15;
+  PeerDiscoverySource discovery_source = 16;
+  bool limited = 17;                  // libp2p Conn.Stat().Limited (relay resource caps)
+}
+
+message ProtocolConnectionCounter {
+  string protocol = 1;   // e.g. "/peerpolis/sync/1.0.0"; sorted, capped at 32 entries
+  uint32 connections = 2;
+  uint32 inbound = 3;
+  uint32 outbound = 4;
+}
+
+message PlaneConnectionCounter {
+  string plane = 1;             // "private" | "public" (from swarm telemetry)
+  uint32 active_peers = 2;      // sum of ActivePeers in that plane
+  uint32 connected_seeders = 3;
+  uint64 bytes_uploaded = 4;
+  uint64 bytes_downloaded = 5;
+}
+
+message DiscoverySourceCounter {
+  PeerDiscoverySource source = 1;
+  uint32 peers = 2;
+}
+
+message ConnectionSummary {
+  uint32 total = 1;
+  uint32 inbound = 2;
+  uint32 outbound = 3;
+  uint32 relayed = 4;
+  uint64 bytes_in_total = 5;
+  uint64 bytes_out_total = 6;
+  repeated ProtocolConnectionCounter by_protocol = 7;
+  repeated PlaneConnectionCounter by_plane = 8;
+  repeated DiscoverySourceCounter by_discovery = 9;
+}
+
+message TrackerStatusInfo {
+  string info_hash_hex = 1;          // 40 or 64 lowercase hex chars
+  string tracker_id = 2;             // hex(SHA-256(canonical URL))[:16]
+  string tracker_host = 3;           // "https://tracker.example:443" or "https://[redacted]"
+  TrackerProtocol protocol = 4;
+  uint32 tier = 5;                   // announce-list tier index; 0 when unknown
+  TrackerOrigin origin = 6;
+  TrackerState state = 7;
+  int64 last_result_at = 8;          // unix seconds; 0 = never observed
+  string last_error = 9;             // fixed vocabulary: dns|timeout|refused|tls|http_error|unsupported|""
+  int64 next_announce_estimate = 10; // unix seconds; 0 = unknown (documented, never fabricated)
+  uint32 swarm_seeders = 11;         // swarm-level, NOT per-tracker
+  uint32 swarm_peers = 12;
+  bool private = 13;                 // credential-bearing URL: never displayed raw
+  bool injected = 14;                // applied from [data_plane] extra_trackers fallback
+}
 
 message GetDiagnosticsResponse {
   NATReachability nat_reachability = 1;
@@ -921,6 +1047,13 @@ message GetDiagnosticsResponse {
   bool internet_reachable = 19;
   PortMappingStatus port_mapping = 20;
   bool nat_reachability_forced = 21;
+  repeated PeerConnectionInfo connections = 22;
+  ConnectionSummary connection_summary = 23;
+  repeated TrackerStatusInfo trackers = 24;
+  uint32 connections_total = 25;  // full pre-pagination count
+  uint32 trackers_total = 26;
+  uint32 connections_limit = 27;  // effective clamp actually applied
+  uint32 trackers_limit = 28;
 }
 
 message RunStorageGCRequest {

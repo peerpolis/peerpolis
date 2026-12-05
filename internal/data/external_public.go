@@ -115,6 +115,21 @@ type cachedExternalInfo struct {
 
 type parsedExternalTorrent struct {
 	spec *torrent.TorrentSpec
+	// specTrackerTiers holds the source trackers attributable to the request
+	// itself: magnet announce-list entries (origin "magnet") or metainfo announce
+	// entries (origin "metainfo"). Trackers merged from locally cached metainfo are
+	// kept separate in cachedMetainfoTrackerTiers so their origin stays accurate.
+	// Both are sanitized by Milestone 17 tracker diagnostics.
+	specTrackerTiers  [][]string
+	specTrackerOrigin string
+	// cachedMetainfoTrackerTiers holds trackers merged from locally cached metainfo
+	// for the same info hash (origin "metainfo").
+	cachedMetainfoTrackerTiers [][]string
+	// suppressedFallbackTrackers holds the operator-configured fallback trackers
+	// that were intentionally skipped because the request/metainfo already supplied
+	// trackers. They are recorded as injected + not applied ("disabled") so the
+	// operator can see why the fallback was skipped. Never applied to a torrent.
+	suppressedFallbackTrackers []string
 	// requestTrackers holds trackers supplied by the RPC request (`trackers`
 	// field) after trimming and deduplication. They are deliberately kept out of
 	// spec.Trackers: AddTorrentSpec merges spec trackers even when the torrent
@@ -836,21 +851,37 @@ func (e *SwarmEngine) parseExternalTorrentSpec(req ExternalTorrentRequest) (*par
 		return nil, err
 	}
 
+	suppressedFallback := false
 	if cachedTiers, ok := e.loadCachedMetainfoTrackerTiers(parsed); ok && len(cachedTiers) > 0 {
 		parsed.spec.Trackers = mergeTrackerLists(parsed.spec.Trackers, flattenTrackerTiers(cachedTiers))
+		parsed.cachedMetainfoTrackerTiers = cachedTiers
 		// Cached metainfo counts as locally supplied trackers; do not add the
 		// operator fallback on top of a torrent that already has trackers.
+		if len(parsed.fallbackTrackerTiers) > 0 {
+			suppressedFallback = true
+		}
 		parsed.fallbackTrackerTiers = nil
 	}
 
+	privateOwned := false
 	if len(parsed.fallbackTrackerTiers) > 0 {
-		var privateOwned bool
 		if e.privateClient != nil {
 			_, privateOwned = e.privateClient.Torrent(parsed.shortHash)
 		}
 		if privateOwned {
 			parsed.fallbackTrackerTiers = nil
 		}
+	}
+	// The fallback is skipped whenever explicit trackers already exist (request or
+	// metainfo) or the hash belongs to an ISOLATED/private swarm. Record the explicit-
+	// tracker suppression as a disabled diagnostics entry; the private-owned case is
+	// rejected downstream by the registry's privateClient guard.
+	if !privateOwned && len(e.extraTrackers) > 0 &&
+		(len(parsed.specTrackerTiers) > 0 || len(parsed.requestTrackers) > 0) {
+		suppressedFallback = true
+	}
+	if suppressedFallback {
+		parsed.suppressedFallbackTrackers = append([]string(nil), e.extraTrackers...)
 	}
 	return parsed, nil
 }
@@ -882,6 +913,7 @@ func (e *SwarmEngine) addExternalPublicTorrent(spec *torrent.TorrentSpec, parsed
 	if !isNew || parsed == nil {
 		return t, isNew, nil
 	}
+	e.recordExternalTrackerConfiguration(parsed)
 	if tiers := requestTrackerTiers(parsed); len(tiers) > 0 {
 		t.AddTrackers(tiers)
 		if e.logger != nil {
@@ -903,6 +935,36 @@ func (e *SwarmEngine) addExternalPublicTorrent(spec *torrent.TorrentSpec, parsed
 		}
 	}
 	return t, isNew, nil
+}
+
+// recordExternalTrackerConfiguration records the sanitized Milestone 17 tracker
+// diagnostics for a brand-new external public swarm. It records the source/magnet
+// spec trackers, cached-metainfo trackers, and applied operator fallbacks, and marks
+// a suppressed operator fallback as injected + not applied ("disabled"). Nothing is
+// recorded for an existing torrent: its tracker configuration is not ours.
+func (e *SwarmEngine) recordExternalTrackerConfiguration(parsed *parsedExternalTorrent) {
+	if e == nil || parsed == nil {
+		return
+	}
+	infoHashHex := trackerRecordInfoHashHex(parsed)
+	if infoHashHex == "" {
+		return
+	}
+	if len(parsed.specTrackerTiers) > 0 {
+		e.recordTrackers(infoHashHex, parsed.specTrackerTiers, parsed.specTrackerOrigin, false)
+	}
+	if len(parsed.cachedMetainfoTrackerTiers) > 0 {
+		e.recordTrackers(infoHashHex, parsed.cachedMetainfoTrackerTiers, "metainfo", false)
+	}
+	if tiers := requestTrackerTiers(parsed); len(tiers) > 0 {
+		e.recordTrackers(infoHashHex, tiers, "request", false)
+	}
+	if len(parsed.fallbackTrackerTiers) > 0 {
+		e.recordTrackers(infoHashHex, parsed.fallbackTrackerTiers, "config", true)
+	}
+	if len(parsed.suppressedFallbackTrackers) > 0 {
+		e.recordTrackersWithState(infoHashHex, [][]string{parsed.suppressedFallbackTrackers}, "config", true, false)
+	}
 }
 
 // parseExternalTorrentSpec is the pure request parser. The optional variadic
@@ -966,9 +1028,15 @@ func parseExternalTorrentSpec(req ExternalTorrentRequest, fallbackTrackers ...[]
 	// AddTorrentSpec/MergeSpec can never merge them into an existing (possibly
 	// group-owned) public swarm. They are applied only when a brand-new external
 	// swarm is created and are still echoed in inspect responses.
+	origin := "metainfo"
+	if magnetURI != "" {
+		origin = "magnet"
+	}
 	res := &parsedExternalTorrent{
-		spec:            spec,
-		requestTrackers: cleanRequestTrackers(req.Trackers),
+		spec:              spec,
+		specTrackerTiers:  cleanTrackerTiers(spec.Trackers),
+		specTrackerOrigin: origin,
+		requestTrackers:   cleanRequestTrackers(req.Trackers),
 	}
 	if !spec.InfoHash.IsZero() {
 		res.hasV1 = true

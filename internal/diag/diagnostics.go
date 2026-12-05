@@ -43,6 +43,83 @@ type DataTelemetryProvider interface {
 	SwarmTelemetrySnapshots() []SwarmTelemetryEntry
 }
 
+// ConnectionTelemetryEntry is a read-only view of one live libp2p connection.
+//
+// LastActivityAt is best-effort: it is the newest of the connection open time and the
+// open time of its newest still-open stream. It is not an idle heuristic and must not be
+// presented as one.
+type ConnectionTelemetryEntry struct {
+	PeerID          string
+	PeerIDShort     string
+	UserID          string
+	Direction       string // "inbound" | "outbound"
+	Transport       string // "tcp" | "quic" | "webtransport" | "other"
+	Relayed         bool
+	RemoteAddr      string
+	OpenedAt        int64
+	LastActivityAt  int64
+	Protocols       []string
+	ActiveStreams   uint32
+	BytesIn         uint64
+	BytesOut        uint64
+	RateInBps       uint64
+	RateOutBps      uint64
+	DiscoverySource string // "inbound"|"mdns"|"dht"|"private_pex"|"manual"|"unknown"
+	Limited         bool
+}
+
+// ConnectionsTelemetryProvider supplies a bounded, point-in-time view of live libp2p connections.
+type ConnectionsTelemetryProvider interface {
+	ConnectionSnapshots() []ConnectionTelemetryEntry
+}
+
+// TrackerTelemetryEntry is a sanitized, read-only view of one external-swarm tracker.
+//
+// NextAnnounceEstimate is always zero (unknown) in Milestone 17: anacrolix/torrent
+// v1.63.0 exposes no announce scheduler. LastError is limited to the fixed transport
+// vocabulary recorded through the public client's TrackerDialContext hook.
+type TrackerTelemetryEntry struct {
+	InfoHashHex          string
+	TrackerID            string
+	Host                 string
+	Protocol             string // "http"|"https"|"udp"|"ws"|"wss"|"other"
+	Tier                 uint32
+	Origin               string // "metainfo"|"magnet"|"request"|"config"
+	State                string // "active"|"idle"|"error"|"disabled"
+	LastResultAt         int64
+	LastError            string
+	NextAnnounceEstimate int64
+	SwarmSeeders         uint32
+	SwarmPeers           uint32
+	Private              bool
+	Injected             bool
+}
+
+// TrackerTelemetryProvider supplies a bounded, deterministic view of trackers configured
+// for external public/hybrid swarms. Private/ISOLATED swarms never appear here.
+type TrackerTelemetryProvider interface {
+	TrackerStatusSnapshots() []TrackerTelemetryEntry
+}
+
+// PageOptions carries GetDiagnostics request pagination. Zero limits select the defaults.
+type PageOptions struct {
+	ConnectionsOffset, ConnectionsLimit uint32
+	TrackersOffset, TrackersLimit       uint32
+}
+
+const (
+	DefaultConnectionsLimit = 50
+	MaxConnectionsLimit     = 200
+	DefaultTrackersLimit    = 100
+	MaxTrackersLimit        = 500
+)
+
+// TrackerStateCounter is computed over the full bounded tracker set, never over a page.
+type TrackerStateCounter struct {
+	State string // "active"|"idle"|"error"|"disabled"
+	Count uint32
+}
+
 // BandwidthTelemetryProvider supplies the active BandwidthPolicy and effective limits.
 type BandwidthTelemetryProvider interface {
 	Policy() *pbv1.BandwidthPolicy
@@ -59,6 +136,8 @@ type CollectorConfig struct {
 	Network         NetworkTelemetryProvider
 	Search          SearchTelemetryProvider
 	Data            DataTelemetryProvider
+	Connections     ConnectionsTelemetryProvider
+	Trackers        TrackerTelemetryProvider
 	Bandwidth       BandwidthTelemetryProvider
 	Storage         StorageTelemetryProvider
 	HeadlessSeedbox bool
@@ -89,6 +168,14 @@ type DiagnosticsSnapshot struct {
 	InternetReachable        bool
 	PortMapping              *pbv1.PortMappingStatus
 	NATReachabilityForced    bool
+	Connections              []ConnectionTelemetryEntry
+	ConnectionSummary        *pbv1.ConnectionSummary // full bounded set, built pre-pagination
+	Trackers                 []TrackerTelemetryEntry
+	TrackerStates            []TrackerStateCounter // full bounded set
+	ConnectionsTotal         uint32
+	TrackersTotal            uint32
+	ConnectionsLimit         uint32
+	TrackersLimit            uint32
 }
 
 // Collector aggregates live telemetry across network, search, data, bandwidth, and storage subsystems.
@@ -96,6 +183,8 @@ type Collector struct {
 	network         NetworkTelemetryProvider
 	search          SearchTelemetryProvider
 	data            DataTelemetryProvider
+	connections     ConnectionsTelemetryProvider
+	trackers        TrackerTelemetryProvider
 	bandwidth       BandwidthTelemetryProvider
 	storage         StorageTelemetryProvider
 	headlessSeedbox bool
@@ -108,6 +197,8 @@ func NewCollector(cfg CollectorConfig) *Collector {
 		network:         cfg.Network,
 		search:          cfg.Search,
 		data:            cfg.Data,
+		connections:     cfg.Connections,
+		trackers:        cfg.Trackers,
 		bandwidth:       cfg.Bandwidth,
 		storage:         cfg.Storage,
 		headlessSeedbox: cfg.HeadlessSeedbox,
@@ -115,12 +206,20 @@ func NewCollector(cfg CollectorConfig) *Collector {
 	}
 }
 
-// Snapshot collects a consistent diagnostics snapshot across all configured subsystems.
+// Snapshot collects a consistent diagnostics snapshot with default pagination.
+// It is the zero-options wrapper for SnapshotPage and keeps existing callers unchanged.
 func (c *Collector) Snapshot(ctx context.Context) (*DiagnosticsSnapshot, error) {
+	return c.SnapshotPage(ctx, PageOptions{})
+}
+
+// SnapshotPage collects a consistent diagnostics snapshot across all configured
+// subsystems and applies GetDiagnostics pagination after deterministic sorting.
+func (c *Collector) SnapshotPage(ctx context.Context, opts PageOptions) (*DiagnosticsSnapshot, error) {
 	snap := &DiagnosticsSnapshot{
 		NATReachability: pbv1.NATReachability_NAT_REACHABILITY_UNKNOWN,
 		HeadlessSeedbox: c.headlessSeedbox,
 	}
+	effective := normalizePageOptions(opts)
 	if c.metricsAddrFunc != nil {
 		snap.MetricsAddr = c.metricsAddrFunc()
 	}
@@ -165,8 +264,9 @@ func (c *Collector) Snapshot(ctx context.Context) (*DiagnosticsSnapshot, error) 
 		}
 	}
 
+	var rawSwarms []SwarmTelemetryEntry
 	if c.data != nil {
-		rawSwarms := c.data.SwarmTelemetrySnapshots()
+		rawSwarms = c.data.SwarmTelemetrySnapshots()
 		summaries := make([]*pbv1.SwarmBottleneckSummary, 0, len(rawSwarms))
 		for _, sw := range rawSwarms {
 			summaries = append(summaries, &pbv1.SwarmBottleneckSummary{
@@ -194,6 +294,26 @@ func (c *Collector) Snapshot(ctx context.Context) (*DiagnosticsSnapshot, error) 
 		snap.ActiveSwarms = summaries
 	}
 
+	if c.connections != nil || c.data != nil {
+		var fullConnections []ConnectionTelemetryEntry
+		if c.connections != nil {
+			fullConnections = prepareConnections(c.connections.ConnectionSnapshots())
+		}
+		snap.ConnectionSummary = buildConnectionSummary(fullConnections, rawSwarms)
+		snap.ConnectionsTotal = uint32(len(fullConnections))
+		snap.Connections = paginateConnections(fullConnections, effective.ConnectionsOffset, effective.ConnectionsLimit)
+	}
+
+	if c.trackers != nil {
+		fullTrackers := prepareTrackers(c.trackers.TrackerStatusSnapshots())
+		snap.TrackersTotal = uint32(len(fullTrackers))
+		snap.TrackerStates = buildTrackerStateCounters(fullTrackers)
+		snap.Trackers = paginateTrackers(fullTrackers, effective.TrackersOffset, effective.TrackersLimit)
+	}
+
+	snap.ConnectionsLimit = effective.ConnectionsLimit
+	snap.TrackersLimit = effective.TrackersLimit
+
 	return snap, nil
 }
 
@@ -201,6 +321,47 @@ func (c *Collector) Snapshot(ctx context.Context) (*DiagnosticsSnapshot, error) 
 func (s *DiagnosticsSnapshot) ToProto() *pbv1.GetDiagnosticsResponse {
 	if s == nil {
 		return &pbv1.GetDiagnosticsResponse{}
+	}
+	connections := make([]*pbv1.PeerConnectionInfo, 0, len(s.Connections))
+	for _, entry := range s.Connections {
+		connections = append(connections, &pbv1.PeerConnectionInfo{
+			PeerId:          entry.PeerID,
+			PeerIdShort:     entry.PeerIDShort,
+			UserId:          entry.UserID,
+			Direction:       peerConnectionDirectionToProto(entry.Direction),
+			Transport:       peerTransportToProto(entry.Transport),
+			Relayed:         entry.Relayed,
+			RemoteAddr:      entry.RemoteAddr,
+			OpenedAt:        entry.OpenedAt,
+			LastActivityAt:  entry.LastActivityAt,
+			Protocols:       append([]string(nil), entry.Protocols...),
+			ActiveStreams:   entry.ActiveStreams,
+			BytesIn:         entry.BytesIn,
+			BytesOut:        entry.BytesOut,
+			RateInBps:       entry.RateInBps,
+			RateOutBps:      entry.RateOutBps,
+			DiscoverySource: peerDiscoverySourceToProto(entry.DiscoverySource),
+			Limited:         entry.Limited,
+		})
+	}
+	trackers := make([]*pbv1.TrackerStatusInfo, 0, len(s.Trackers))
+	for _, entry := range s.Trackers {
+		trackers = append(trackers, &pbv1.TrackerStatusInfo{
+			InfoHashHex:          entry.InfoHashHex,
+			TrackerId:            entry.TrackerID,
+			TrackerHost:          entry.Host,
+			Protocol:             trackerProtocolToProto(entry.Protocol),
+			Tier:                 entry.Tier,
+			Origin:               trackerOriginToProto(entry.Origin),
+			State:                trackerStateToProto(entry.State),
+			LastResultAt:         entry.LastResultAt,
+			LastError:            entry.LastError,
+			NextAnnounceEstimate: entry.NextAnnounceEstimate,
+			SwarmSeeders:         entry.SwarmSeeders,
+			SwarmPeers:           entry.SwarmPeers,
+			Private:              entry.Private,
+			Injected:             entry.Injected,
+		})
 	}
 	return &pbv1.GetDiagnosticsResponse{
 		NatReachability:          s.NATReachability,
@@ -224,6 +385,13 @@ func (s *DiagnosticsSnapshot) ToProto() *pbv1.GetDiagnosticsResponse {
 		InternetReachable:        s.InternetReachable,
 		PortMapping:              s.PortMapping,
 		NatReachabilityForced:    s.NATReachabilityForced,
+		Connections:              connections,
+		ConnectionSummary:        s.ConnectionSummary,
+		Trackers:                 trackers,
+		ConnectionsTotal:         s.ConnectionsTotal,
+		TrackersTotal:            s.TrackersTotal,
+		ConnectionsLimit:         s.ConnectionsLimit,
+		TrackersLimit:            s.TrackersLimit,
 	}
 }
 

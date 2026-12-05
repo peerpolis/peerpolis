@@ -10,6 +10,71 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 - Artifact builds are deferred to milestone readiness and landing: `make verify` runs the full verification loop and writes a tree-keyed marker, `scripts/milestone.sh finish` refuses to land without it, and the `post-merge` landing build refreshes `bin/*`. The per-commit `post-commit` hook is removed because a rebase replays it once per commit (and `git commit --amend` fires it too); `PEERPOLIS_SKIP_VERIFY_GATE=1` and `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` remain emergency-only escape hatches.
 
+## [0.17.0] - 2026-12-05
+
+### Milestone
+
+Milestone 17 — Connection & Tracker Diagnostics Telemetry
+([SPEC.md §8 M17](SPEC.md#milestone-17-core-repo-connection--tracker-diagnostics-telemetry)).
+
+### Added
+
+- `GetDiagnostics` contract extension: request pagination fields 1–4 and response
+  fields 22–28 (`connections`, `connection_summary`, `trackers`,
+  `connections_total`, `trackers_total`, `connections_limit`,
+  `trackers_limit`) with six additive enums/messages. Fields 1–21 are unchanged.
+- Bounded connection inventory (`internal/control`): full and short peer ID,
+  verified `user_id`, direction, transport (TCP/QUIC/WebTransport),
+  relayed/direct, sanitized remote multiaddr, opened/last-activity timestamps,
+  sorted open-stream protocols, active streams, bytes and rate counters,
+  discovery source, and the libp2p limited flag. Bounded to 1000 entries.
+- Direction/protocol/plane/discovery summary computed over the full bounded set,
+  with fixed deterministic ordering and pre-pagination totals.
+- Discovery-source attribution registry (`mdns`, `dht`, `private_pex`, `manual`,
+  `inbound`, `unknown`) with priority upgrades, a 4096-peer cap, and 1h TTL
+  eviction.
+- Tracker status registry (`internal/data`) for external public/hybrid swarms:
+  stable `tracker_id`, sanitized scheme/host, protocol, tier, origin,
+  categorized state and error, last observation time, injected/private flags,
+  and swarm-level seeder/peer counts. Bounded to 2048 entries, sorted
+  deterministically, and never recorded for private/ISOLATED/group swarms.
+- Bounded Prometheus sections (`peerpolis_libp2p_connections`,
+  `peerpolis_libp2p_streams`, `peerpolis_libp2p_bytes_total`,
+  `peerpolis_trackers`) labelled only by direction/transport/relayed/protocol/
+  state, and deterministic `peerpolis-cli diag` connection/tracker sections with
+  `--connections-limit` (default 20, max 200) and `--trackers-limit`
+  (default 20, max 500).
+
+### Changed
+
+- `internal/diag.Collector` accepts optional `Connections`/`Trackers` providers
+  and exposes `SnapshotPage`; `Snapshot` remains the zero-options wrapper, so
+  M0–M16 callers compile and behave unchanged (nil providers yield empty
+  sections).
+- The public BitTorrent client's `TrackerDialContext` is wrapped only when
+  public trackers are enabled, to record sanitized dial-layer observations; the
+  dial result and error are returned unchanged and no announce/scrape/DNS probe
+  traffic is added.
+- Tracker telemetry is honest about library limits: `next_announce_estimate` is
+  always `0` (unknown) and `last_error` only carries transport/dial-layer
+  failures observed through `TrackerDialContext` (`dns`, `timeout`, `refused`,
+  `tls`, `http_error`, `unsupported`); raw URLs, userinfo, passkeys, query
+  strings, and raw library errors are never exposed in protobuf, logs, CLI, or
+  metrics.
+
+### Verification
+
+`make proto`, `make proto-check`, `CGO_ENABLED=0 go build ./...`,
+`CGO_ENABLED=0 go test -count=1 ./...`, `go test -race -count=1 ./internal/...
+./cmd/... ./pkg/...`, `gofmt -s -l .`, `go vet ./...`, and `make version-check`
+pass. New M17 tests cover deterministic ordering and summary math, pagination
+clamps, full-set tracker state counters, nil-provider backward compatibility,
+secret absence in the serialized response, byte-identical repeated snapshots,
+transport/direction classification, discovery-source priority and bounds,
+connection snapshot bounds, tracker URL normalization/redaction, error
+categorization, dial-hook error preservation, zero entries for private/ISOLATED
+swarms, end-to-end gRPC pagination, CLI sections, and bounded metrics labels.
+
 ## [0.16.0] - 2026-12-04
 
 ### Milestone

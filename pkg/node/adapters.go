@@ -346,6 +346,81 @@ func (a *dataTelemetryAdapter) SwarmTelemetrySnapshots() []diag.SwarmTelemetryEn
 	return out
 }
 
+// connectionTelemetryAdapter bridges the control-plane connection inventory to the frozen
+// diagnostics provider interface (Milestone 17).
+type connectionTelemetryAdapter struct {
+	host *control.Host
+}
+
+func (a connectionTelemetryAdapter) ConnectionSnapshots() []diag.ConnectionTelemetryEntry {
+	if a.host == nil {
+		return nil
+	}
+	raw := a.host.ConnectionSnapshots()
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]diag.ConnectionTelemetryEntry, 0, len(raw))
+	for _, c := range raw {
+		out = append(out, diag.ConnectionTelemetryEntry{
+			PeerID:          c.PeerID,
+			PeerIDShort:     c.PeerIDShort,
+			UserID:          c.UserID,
+			Direction:       c.Direction,
+			Transport:       c.Transport,
+			Relayed:         c.Relayed,
+			RemoteAddr:      c.RemoteAddr,
+			OpenedAt:        c.OpenedAt,
+			LastActivityAt:  c.LastActivityAt,
+			Protocols:       append([]string(nil), c.Protocols...),
+			ActiveStreams:   c.ActiveStreams,
+			BytesIn:         c.BytesIn,
+			BytesOut:        c.BytesOut,
+			RateInBps:       c.RateInBps,
+			RateOutBps:      c.RateOutBps,
+			DiscoverySource: c.DiscoverySource,
+			Limited:         c.Limited,
+		})
+	}
+	return out
+}
+
+// trackerTelemetryAdapter bridges the data-plane tracker status registry to the frozen
+// diagnostics provider interface (Milestone 17).
+type trackerTelemetryAdapter struct {
+	engine *data.SwarmEngine
+}
+
+func (a trackerTelemetryAdapter) TrackerStatusSnapshots() []diag.TrackerTelemetryEntry {
+	if a.engine == nil {
+		return nil
+	}
+	raw := a.engine.TrackerStatusSnapshots()
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]diag.TrackerTelemetryEntry, 0, len(raw))
+	for _, t := range raw {
+		out = append(out, diag.TrackerTelemetryEntry{
+			InfoHashHex:          t.InfoHashHex,
+			TrackerID:            t.TrackerID,
+			Host:                 t.Host,
+			Protocol:             t.Protocol,
+			Tier:                 t.Tier,
+			Origin:               t.Origin,
+			State:                t.State,
+			LastResultAt:         t.LastResultAt,
+			LastError:            t.LastError,
+			NextAnnounceEstimate: t.NextAnnounceEstimate,
+			SwarmSeeders:         t.SwarmSeeders,
+			SwarmPeers:           t.SwarmPeers,
+			Private:              t.Private,
+			Injected:             t.Injected,
+		})
+	}
+	return out
+}
+
 type storageTelemetryAdapter struct {
 	gc   *storage.StorageGC
 	repo *storage.Repository

@@ -1358,10 +1358,20 @@ func (e *SwarmEngine) buildDebridTorrentSpec(parsed *parsedExternalTorrent, disp
 			// swarm is created, so a Debrid conflict against an existing
 			// group/public torrent can never merge them. cleanTrackerTiers
 			// preserves tier structure and drops duplicates by first occurrence.
+			// Milestone 17: cached metainfo trackers are recorded as origin
+			// "metainfo"; request/source trackers are recorded by
+			// addExternalPublicTorrent so the diagnostics registry sees the same
+			// combined configuration without double-recording request trackers.
+			cachedMetainfoTiers := cleanTrackerTiers(spec.Trackers)
 			combined := make([][]string, 0, len(parsed.spec.Trackers)+len(spec.Trackers))
 			combined = append(combined, parsed.spec.Trackers...)
 			combined = append(combined, spec.Trackers...)
 			spec.Trackers = cleanTrackerTiers(combined)
+			if len(cachedMetainfoTiers) > 0 {
+				if infoHashHex := trackerRecordInfoHashHex(parsed); infoHashHex != "" {
+					e.recordTrackers(infoHashHex, cachedMetainfoTiers, "metainfo", false)
+				}
+			}
 			return spec, nil
 		}
 	}

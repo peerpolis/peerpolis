@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -365,6 +367,86 @@ func RenderNodeMetrics(snap *DiagnosticsSnapshot) string {
 	b.WriteString("# HELP peerpolis_swarm_download_bytes_total Cumulative data bytes downloaded across active swarms.\n")
 	b.WriteString("# TYPE peerpolis_swarm_download_bytes_total counter\n")
 	fmt.Fprintf(&b, "peerpolis_swarm_download_bytes_total %d\n", totalDownBytes)
+
+	// Milestone 17 connection/tracker telemetry. Label cardinality is bounded to low-entropy
+	// dimensions: never peer_id, tracker_host, info_hash, or group_id.
+	type connLabelKey struct {
+		direction string
+		transport string
+		relayed   bool
+	}
+	connCounts := make(map[connLabelKey]uint32)
+	protocolCounts := make(map[string]uint32)
+	for _, conn := range snap.Connections {
+		direction := strings.ToLower(strings.TrimSpace(conn.Direction))
+		if direction == "" {
+			direction = "unspecified"
+		}
+		transport := strings.ToLower(strings.TrimSpace(conn.Transport))
+		if transport == "" {
+			transport = "unspecified"
+		}
+		connCounts[connLabelKey{direction: direction, transport: transport, relayed: conn.Relayed}]++
+		for _, protocolID := range conn.Protocols {
+			protocolID = strings.TrimSpace(protocolID)
+			if protocolID == "" {
+				continue
+			}
+			protocolCounts[protocolID]++
+		}
+	}
+
+	b.WriteString("# HELP peerpolis_libp2p_connections Live libp2p connections grouped by direction, transport, and relay use.\n")
+	b.WriteString("# TYPE peerpolis_libp2p_connections gauge\n")
+	connKeys := make([]connLabelKey, 0, len(connCounts))
+	for key := range connCounts {
+		connKeys = append(connKeys, key)
+	}
+	sort.Slice(connKeys, func(i, j int) bool {
+		if connKeys[i].direction != connKeys[j].direction {
+			return connKeys[i].direction < connKeys[j].direction
+		}
+		if connKeys[i].transport != connKeys[j].transport {
+			return connKeys[i].transport < connKeys[j].transport
+		}
+		return !connKeys[i].relayed && connKeys[j].relayed
+	})
+	for _, key := range connKeys {
+		fmt.Fprintf(&b, "peerpolis_libp2p_connections{direction=%q,transport=%q,relayed=%q} %d\n",
+			key.direction, key.transport, strconv.FormatBool(key.relayed), connCounts[key])
+	}
+
+	b.WriteString("# HELP peerpolis_libp2p_streams Live libp2p connections carrying each open-stream protocol.\n")
+	b.WriteString("# TYPE peerpolis_libp2p_streams gauge\n")
+	protocols := make([]string, 0, len(protocolCounts))
+	for protocolID := range protocolCounts {
+		protocols = append(protocols, protocolID)
+	}
+	sort.Strings(protocols)
+	for _, protocolID := range protocols {
+		fmt.Fprintf(&b, "peerpolis_libp2p_streams{protocol=%q} %d\n", protocolID, protocolCounts[protocolID])
+	}
+
+	b.WriteString("# HELP peerpolis_libp2p_bytes_total Cumulative libp2p transport bytes across the connection inventory.\n")
+	b.WriteString("# TYPE peerpolis_libp2p_bytes_total counter\n")
+	fmt.Fprintf(&b, "peerpolis_libp2p_bytes_total{direction=%q} %d\n", "in", snap.ConnectionSummary.GetBytesInTotal())
+	fmt.Fprintf(&b, "peerpolis_libp2p_bytes_total{direction=%q} %d\n", "out", snap.ConnectionSummary.GetBytesOutTotal())
+
+	b.WriteString("# HELP peerpolis_trackers Configured external-swarm trackers grouped by sanitized state.\n")
+	b.WriteString("# TYPE peerpolis_trackers gauge\n")
+	trackerStateCounts := make(map[string]uint32, len(snap.TrackerStates))
+	for _, counter := range snap.TrackerStates {
+		state := strings.ToLower(strings.TrimSpace(counter.State))
+		if state == "" {
+			continue
+		}
+		trackerStateCounts[state] += counter.Count
+	}
+	for _, state := range []string{"active", "idle", "error", "disabled"} {
+		if count, ok := trackerStateCounts[state]; ok {
+			fmt.Fprintf(&b, "peerpolis_trackers{state=%q} %d\n", state, count)
+		}
+	}
 
 	seedboxVal := 0
 	if snap.HeadlessSeedbox {

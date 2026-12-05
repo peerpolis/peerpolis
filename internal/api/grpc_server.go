@@ -1594,11 +1594,16 @@ func (s *GRPCServer) SetBandwidthPolicy(ctx context.Context, req *pbv1.SetBandwi
 	}, nil
 }
 
-func (s *GRPCServer) GetDiagnostics(ctx context.Context, _ *pbv1.GetDiagnosticsRequest) (*pbv1.GetDiagnosticsResponse, error) {
+func (s *GRPCServer) GetDiagnostics(ctx context.Context, req *pbv1.GetDiagnosticsRequest) (*pbv1.GetDiagnosticsResponse, error) {
 	if s.diagCollector == nil {
 		return nil, status.Error(codes.FailedPrecondition, "diagnostics collector is not initialized")
 	}
-	snap, err := s.diagCollector.Snapshot(ctx)
+	snap, err := s.diagCollector.SnapshotPage(ctx, diag.PageOptions{
+		ConnectionsOffset: req.GetConnectionsOffset(),
+		ConnectionsLimit:  req.GetConnectionsLimit(),
+		TrackersOffset:    req.GetTrackersOffset(),
+		TrackersLimit:     req.GetTrackersLimit(),
+	})
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "get diagnostics: %v", err)
 	}

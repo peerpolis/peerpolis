@@ -1726,10 +1726,19 @@ func runIdentityCommand(ctx context.Context, client pbv1.DaemonServiceClient, ar
 
 func runDiagCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
 	fs := flag.NewFlagSet("diag", flag.ContinueOnError)
+	var (
+		connectionsLimit int
+		trackersLimit    int
+	)
+	fs.IntVar(&connectionsLimit, "connections-limit", 20, "Maximum number of live connections to display")
+	fs.IntVar(&trackersLimit, "trackers-limit", 20, "Maximum number of external-swarm trackers to display")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	resp, err := client.GetDiagnostics(ctx, &pbv1.GetDiagnosticsRequest{})
+	resp, err := client.GetDiagnostics(ctx, &pbv1.GetDiagnosticsRequest{
+		ConnectionsLimit: uint32(clampDiagnosticsLimit(connectionsLimit, 20, 200)),
+		TrackersLimit:    uint32(clampDiagnosticsLimit(trackersLimit, 20, 500)),
+	})
 	if err != nil {
 		return fmt.Errorf("diag: %w", err)
 	}
@@ -1797,6 +1806,154 @@ func runDiagCommand(ctx context.Context, client pbv1.DaemonServiceClient, args [
 			sw.GetInfoHashV2Hex(), sw.GetGroupId(), sw.GetClientPlane(), sw.GetSwarmVisibility().String(),
 			sw.GetActivePeers(), sw.GetConnectedSeeders(), sw.GetUploadRateBps(), sw.GetDownloadRateBps(),
 			sw.GetCompletedBytes(), sw.GetTotalBytes(), sw.GetBottleneck()); err != nil {
+			return err
+		}
+	}
+	if err := printDiagnosticsConnections(out, resp.GetConnections(), resp.GetConnectionsTotal()); err != nil {
+		return err
+	}
+	if err := printDiagnosticsTrackers(out, resp.GetTrackers(), resp.GetTrackersTotal()); err != nil {
+		return err
+	}
+	return nil
+}
+
+// cliNow is the relative-time seam for tracker last-result rendering (overridden in tests).
+var cliNow = time.Now
+
+// clampDiagnosticsLimit normalizes one diag pagination flag: <=0 selects the client default
+// and oversized values are clamped to the server-side maximum.
+func clampDiagnosticsLimit(value, defaultLimit, maxLimit int) int {
+	if value <= 0 {
+		return defaultLimit
+	}
+	if value > maxLimit {
+		return maxLimit
+	}
+	return value
+}
+
+// formatDiagnosticsBytes renders a byte count with binary units (B/KiB/MiB/GiB).
+func formatDiagnosticsBytes(n uint64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	value := float64(n) / 1024
+	units := []string{"KiB", "MiB", "GiB"}
+	idx := 0
+	for value >= 1024 && idx < len(units)-1 {
+		value /= 1024
+		idx++
+	}
+	return fmt.Sprintf("%.1f %s", value, units[idx])
+}
+
+// diagnosticsPeerShort returns the display peer ID: the explicit short form when present,
+// otherwise the first eight characters of the full peer ID.
+func diagnosticsPeerShort(conn *pbv1.PeerConnectionInfo) string {
+	if short := strings.TrimSpace(conn.GetPeerIdShort()); short != "" {
+		return short
+	}
+	full := conn.GetPeerId()
+	if len(full) > 8 {
+		return full[:8]
+	}
+	return full
+}
+
+// diagnosticsRelayLabel renders the relayed flag without implying a transport.
+func diagnosticsRelayLabel(relayed bool) string {
+	if relayed {
+		return "yes"
+	}
+	return "no"
+}
+
+// diagnosticsShortInfoHash renders the first eight hex characters plus an ellipsis.
+func diagnosticsShortInfoHash(infoHash string) string {
+	if len(infoHash) > 8 {
+		return infoHash[:8] + "…"
+	}
+	return infoHash
+}
+
+// diagnosticsLastSeen renders the tracker last-result timestamp relative to now.
+func diagnosticsLastSeen(lastResultAt int64, now time.Time) string {
+	if lastResultAt <= 0 {
+		return "never"
+	}
+	delta := now.Unix() - lastResultAt
+	if delta < 0 {
+		delta = 0
+	}
+	switch {
+	case delta < 60:
+		return fmt.Sprintf("%ds ago", delta)
+	case delta < 3600:
+		return fmt.Sprintf("%dm ago", delta/60)
+	case delta < 86400:
+		return fmt.Sprintf("%dh ago", delta/3600)
+	default:
+		return fmt.Sprintf("%dd ago", delta/86400)
+	}
+}
+
+// printDiagnosticsConnections renders the bounded connection table.
+func printDiagnosticsConnections(out io.Writer, connections []*pbv1.PeerConnectionInfo, total uint32) error {
+	if total == 0 && len(connections) == 0 {
+		_, err := fmt.Fprintf(out, "CONNECTIONS (0)\n")
+		return err
+	}
+	if _, err := fmt.Fprintf(out, "CONNECTIONS (showing %d of %d)\n", len(connections), total); err != nil {
+		return err
+	}
+	if len(connections) == 0 {
+		return nil
+	}
+	if _, err := fmt.Fprintf(out, "%-10s %-9s %-10s %-6s %-8s %-17s %s\n",
+		"PEER", "DIR", "TRANSPORT", "RELAY", "STREAMS", "IN/OUT", "DISCOVERED"); err != nil {
+		return err
+	}
+	for _, conn := range connections {
+		if _, err := fmt.Fprintf(out, "%-10s %-9s %-10s %-6s %-8d %-17s %s\n",
+			diagnosticsPeerShort(conn),
+			enumLabel(conn.GetDirection().String(), "peer_connection_direction_"),
+			enumLabel(conn.GetTransport().String(), "peer_transport_"),
+			diagnosticsRelayLabel(conn.GetRelayed()),
+			conn.GetActiveStreams(),
+			formatDiagnosticsBytes(conn.GetBytesIn())+"/"+formatDiagnosticsBytes(conn.GetBytesOut()),
+			enumLabel(conn.GetDiscoverySource().String(), "peer_discovery_source_")); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// printDiagnosticsTrackers renders the bounded tracker table.
+func printDiagnosticsTrackers(out io.Writer, trackers []*pbv1.TrackerStatusInfo, total uint32) error {
+	if total == 0 && len(trackers) == 0 {
+		_, err := fmt.Fprintf(out, "TRACKERS (0)\n")
+		return err
+	}
+	if _, err := fmt.Fprintf(out, "TRACKERS (showing %d of %d)\n", len(trackers), total); err != nil {
+		return err
+	}
+	if len(trackers) == 0 {
+		return nil
+	}
+	if _, err := fmt.Fprintf(out, "%-16s %-29s %-9s %-7s %-10s %s\n",
+		"INFO_HASH", "HOST", "ORIGIN", "STATE", "SEED/PEER", "LAST"); err != nil {
+		return err
+	}
+	now := cliNow()
+	for _, tracker := range trackers {
+		if _, err := fmt.Fprintf(out, "%-16s %-29s %-9s %-7s %-10s %s\n",
+			diagnosticsShortInfoHash(tracker.GetInfoHashHex()),
+			tracker.GetTrackerHost(),
+			enumLabel(tracker.GetOrigin().String(), "tracker_origin_"),
+			enumLabel(tracker.GetState().String(), "tracker_state_"),
+			fmt.Sprintf("%d/%d", tracker.GetSwarmSeeders(), tracker.GetSwarmPeers()),
+			diagnosticsLastSeen(tracker.GetLastResultAt(), now)); err != nil {
 			return err
 		}
 	}

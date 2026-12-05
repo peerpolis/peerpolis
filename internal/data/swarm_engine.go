@@ -190,6 +190,9 @@ type SwarmEngine struct {
 	externalAliases   map[string]string                  // lowercase hex alias (v1/v2/short) -> canonical externalSwarms key
 	externalInspects  map[metainfo.Hash]*externalInspect // key: short infohash
 	externalInfoCache map[metainfo.Hash]cachedExternalInfo
+	// Milestone 17 tracker diagnostics: bounded, sanitized tracker status registry
+	// for external public/hybrid swarms. Never populated for group/ISOLATED swarms.
+	trackerStatus *trackerStatusRegistry
 	// Milestone 14 lifecycle tombstones: hashes currently being torn down by
 	// CloseTransfer/eviction. Open paths must not adopt or resurrect a swarm that
 	// is between map detach and torrent Drop.
@@ -275,6 +278,7 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 	if clock == nil {
 		clock = time.Now
 	}
+	trackerStatus := newTrackerStatusRegistry(clock)
 
 	// 1. privateClient: STRICT ISOLATION (SWARM_VISIBILITY_ISOLATED ONLY).
 	privCfg := torrent.NewDefaultClientConfig()
@@ -342,6 +346,19 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		pubCfg.DownloadRateLimiter = cfg.DownloadRateLimiter
 	}
 	pubCfg.Slogger = slog.New(slog.DiscardHandler)
+	// Milestone 17: sanitized tracker diagnostics dial hook. Installed ONLY when
+	// public trackers are enabled so M0-M16 behavior is preserved when they are
+	// disabled (TrackerDialContext stays nil). The wrapper returns the real dial
+	// result/error unchanged and only records one sanitized observation.
+	var engine *SwarmEngine
+	if cfg.EnablePublicTrackers {
+		pubCfg.TrackerDialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if engine == nil {
+				return defaultTrackerDialContext(ctx, network, addr)
+			}
+			return engine.dialAndRecord(ctx, network, addr, defaultTrackerDialContext)
+		}
+	}
 
 	publicClient, err := torrent.NewClient(pubCfg)
 	if err != nil {
@@ -362,7 +379,7 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		debridHTTPClient = newDebridHTTPClient(cfg.AllowLoopbackDebridHTTP)
 	}
 
-	return &SwarmEngine{
+	engine = &SwarmEngine{
 		identity:                cfg.Identity,
 		manifestsDir:            cfg.ManifestsDir,
 		streamCacheDir:          streamCacheDir,
@@ -383,6 +400,7 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		externalAliases:         make(map[string]string),
 		externalInspects:        make(map[metainfo.Hash]*externalInspect),
 		externalInfoCache:       make(map[metainfo.Hash]cachedExternalInfo),
+		trackerStatus:           trackerStatus,
 		externalClosing:         make(map[string]struct{}),
 		debridClosing:           make(map[string]struct{}),
 		rateSamples:             make(map[string]swarmRateSample),
@@ -397,7 +415,8 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		telemetryInterval:       telemetryInterval,
 		rootCtx:                 rootCtx,
 		rootCancel:              rootCancel,
-	}, nil
+	}
+	return engine, nil
 }
 
 // SetStreamCatalog wires or updates the StreamCatalogProvider used by OpenStream.
@@ -1287,6 +1306,10 @@ func (e *SwarmEngine) DropSwarm(_ context.Context, groupID string, infoHashV2 []
 	e.mu.Unlock()
 
 	e.completeGroupTransfer(groupID, infoHashV2)
+	// Milestone 17: drop any (defensive) tracker diagnostics for this info hash.
+	if len(infoHashV2) > 0 {
+		e.trackerStatus.evictInfoHash(hex.EncodeToString(infoHashV2))
+	}
 	if !ok {
 		if deleteData && e.dedupStore != nil && len(infoHashV2) == sha256.Size {
 			holderKey := "lease:" + groupID + ":" + hex.EncodeToString(infoHashV2)
