@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/peerpolis/peerpolis/internal/diag"
 	"github.com/peerpolis/peerpolis/internal/identity"
 	"github.com/peerpolis/peerpolis/internal/indexer"
+	"github.com/peerpolis/peerpolis/internal/library"
 	ppnet "github.com/peerpolis/peerpolis/internal/network"
 	"github.com/peerpolis/peerpolis/internal/search"
 	"github.com/peerpolis/peerpolis/internal/session"
@@ -65,6 +67,7 @@ type Node struct {
 	globalShares     *api.GlobalShareReconciler
 	storageCfg       *storage.StorageConfigService
 	debridSource     *source.Service
+	library          *library.Service
 
 	headlessSeedbox         bool
 	boundMetricsAddr        string
@@ -254,6 +257,32 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		return nil, err
 	}
 
+	// Milestone 19: the unified content library owns one physical copy per content and
+	// seeds pool manifests in place through reference leases. The root must never live
+	// inside the daemon pool, stream cache, or manifest store.
+	if paths.LibraryDir != "" {
+		libraryStore, lerr := library.NewStore(n.db)
+		if lerr != nil {
+			return nil, fmt.Errorf("init content library store: %w", lerr)
+		}
+		librarySvc, lerr := library.New(paths.LibraryDir, libraryStore, library.Options{
+			StoreUUID: storeUUID,
+			UserID:    id.UserID(),
+			ProtectedPaths: []string{
+				paths.GroupPoolDir,
+				paths.StreamCacheDir,
+				paths.ManifestsDir,
+			},
+			PoolDir:    paths.GroupPoolDir,
+			ActivePath: func(absPath string) bool { return nodeActiveStoragePath(n, absPath) },
+			Logger:     logger,
+		})
+		if lerr != nil {
+			return nil, fmt.Errorf("init content library: %w", lerr)
+		}
+		n.library = librarySvc
+	}
+
 	initialBWPolicy := loadInitialBandwidthPolicy(ctx, n.repo, fileCfg.Bandwidth)
 	bandwidthGov, err := ppnet.NewBandwidthGovernor(ppnet.BandwidthGovernorConfig{
 		InitialPolicy: initialBWPolicy,
@@ -342,6 +371,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		DownloadRateLimiter:       bandwidthGov.TorrentDownloadLimiter(),
 		AllowLoopbackDebridHTTP:   fileCfg.DataPlane.AllowLoopbackDebridHTTP,
 		TransferTelemetryInterval: cfg.TransferTelemetryInterval,
+		Library:                   libraryResolverOrNil(n.library),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start swarm engine: %w", err)
@@ -446,6 +476,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		&contractSwarmAdapter{engine: swarmEngine},
 		contract.EngineConfig{
 			GroupPoolDir:       paths.GroupPoolDir,
+			Library:            n.library,
 			HeadlessSeedbox:    headlessSeedbox,
 			MaxConcurrentPulls: fileCfg.Seedbox.ProactiveSeedConcurrency,
 			Logger:             logger,
@@ -473,6 +504,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	storageGC, err := storage.NewStorageGC(n.repo, storage.GCConfig{
 		GroupPoolDir:        paths.GroupPoolDir,
 		StreamCacheDir:      paths.StreamCacheDir,
+		LibraryDir:          paths.LibraryDir,
 		StreamCacheMaxAge:   streamCacheTTL,
 		StreamCacheMaxBytes: fileCfg.Storage.StreamCacheMaxBytes,
 		GracePeriod:         cfg.GCGracePeriod,
@@ -713,6 +745,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	grpcSrv.SetHTTPStreamBaseURL(httpStreamSrv.BaseURL())
 	grpcSrv.SetPrivateBTAddr(authTransport.DirectAddr())
 	grpcSrv.AttachGlobalShares(globalReconciler)
+	grpcSrv.AttachLibrary(n.library, paths.ConfigPath)
 	grpcSrv.SetProtectedPaths(protectedSharePaths(paths))
 	storageCfgSvc, err := storage.NewStorageConfigService(storage.StorageConfigServiceConfig{
 		ActivePaths: paths,
@@ -1104,6 +1137,60 @@ func mergeTrimmedAddrs(base, extra []string) []string {
 		}
 	}
 	return out
+}
+
+// libraryResolverOrNil returns a non-nil data.LibraryResolver only when the library exists,
+// so a missing library never becomes a typed-nil interface the swarm engine would call.
+func libraryResolverOrNil(svc *library.Service) data.LibraryResolver {
+	if svc == nil {
+		return nil
+	}
+	return svc
+}
+
+// nodeActiveStoragePath reports whether absPath is currently used by a swarm/reader. It is
+// deliberately nil-safe: consolidation must never delete a pool duplicate while the swarm
+// engine is absent or shutting down.
+func nodeActiveStoragePath(n *Node, absPath string) bool {
+	if n == nil || n.swarmEngine == nil {
+		return false
+	}
+	clean := filepath.Clean(absPath)
+	streamDirs, poolDirs, dedupRoots := n.swarmEngine.ActiveStorageSnapshot()
+	for _, dir := range streamDirs {
+		if storagePathWithin(clean, dir) {
+			return true
+		}
+	}
+	for _, dir := range poolDirs {
+		if storagePathWithin(clean, dir) {
+			return true
+		}
+	}
+	if len(dedupRoots) > 0 {
+		base := filepath.Base(clean)
+		if strings.HasSuffix(base, ".blob") {
+			rootHex := strings.TrimSuffix(base, ".blob")
+			for _, active := range dedupRoots {
+				if strings.EqualFold(active, rootHex) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// storagePathWithin reports whether child is parent itself or strictly inside parent.
+func storagePathWithin(child, parent string) bool {
+	if strings.TrimSpace(parent) == "" || strings.TrimSpace(child) == "" {
+		return false
+	}
+	rel, err := filepath.Rel(filepath.Clean(parent), filepath.Clean(child))
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 func loadInitialBandwidthPolicy(ctx context.Context, repo *storage.Repository, cfg config.BandwidthConfig) *pbv1.BandwidthPolicy {

@@ -447,11 +447,20 @@ func (s *StorageConfigService) AcceptRelocation(ctx context.Context) error {
 	if s.repo == nil {
 		return fmt.Errorf("accept storage relocation: repository is required")
 	}
-	return s.repo.UpsertStorageLayout(ctxBackground(), StorageLayoutRecord{
+	rec := StorageLayoutRecord{
 		StoreUUID: s.storeUUID,
 		PoolDir:   filepath.Clean(pool),
 		CacheDir:  filepath.Clean(cache),
-	})
+	}
+	// Preserve the observed unified-library root: relocating pool/cache must never erase
+	// library_dir from the singleton layout row.
+	layout, lerr := s.repo.GetStorageLayout(ctxBackground())
+	if lerr == nil {
+		rec.LibraryDir = layout.LibraryDir
+	} else if !errors.Is(lerr, ErrNotFound) {
+		return fmt.Errorf("accept storage relocation: load layout: %w", lerr)
+	}
+	return s.repo.UpsertStorageLayout(ctxBackground(), rec)
 }
 
 // ctxBackground is a tiny indirection so validation helpers do not require a caller context.

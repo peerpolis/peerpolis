@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/peerpolis/peerpolis/internal/config"
 	"github.com/peerpolis/peerpolis/internal/storage"
@@ -82,10 +83,22 @@ func initializeStorageRoots(ctx context.Context, repo *storage.Repository, paths
 		}
 	}
 
+	// The observed library root is recorded alongside the pool/cache roots. An empty
+	// configured library dir keeps whatever the layout already recorded, and a library
+	// relocation is intentionally not rejected here: the ownership-marker check in
+	// library.New guards a foreign root instead (relocating pool/cache is a separate,
+	// explicit consent in cfg.AcceptStorageRelocation).
+	libraryDir := ""
+	if strings.TrimSpace(paths.LibraryDir) != "" {
+		libraryDir = filepath.Clean(paths.LibraryDir)
+	} else if layout != nil {
+		libraryDir = layout.LibraryDir
+	}
 	return repo.UpsertStorageLayout(ctx, storage.StorageLayoutRecord{
-		StoreUUID: storeUUID,
-		PoolDir:   filepath.Clean(paths.GroupPoolDir),
-		CacheDir:  filepath.Clean(paths.StreamCacheDir),
+		StoreUUID:  storeUUID,
+		PoolDir:    filepath.Clean(paths.GroupPoolDir),
+		CacheDir:   filepath.Clean(paths.StreamCacheDir),
+		LibraryDir: libraryDir,
 	})
 }
 
@@ -100,5 +113,6 @@ func protectedSharePaths(paths config.Paths) []string {
 		paths.GRPCSocketPath,
 		paths.GroupPoolDir,
 		paths.StreamCacheDir,
+		paths.LibraryDir,
 	}
 }

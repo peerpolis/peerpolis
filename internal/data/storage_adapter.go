@@ -109,6 +109,144 @@ type readOnlyPieceImpl struct {
 	inner storage.PieceImpl
 }
 
+const libraryMappedStorageName = "library mapped storage"
+
+// libraryMappedStorage serves pool content in place from the unified library: it maps every
+// torrent-relative file path to its canonical library file instead of a copy under the pool
+// lease directory. A torrent file that is missing from the seed plan is rejected when the
+// torrent opens, so a partial mapping can never fall through to a pool path. Writes are
+// rejected because the library is the daemon's single canonical content store.
+type libraryMappedStorage struct {
+	inner   storage.ClientImplCloser
+	baseDir string
+	// files maps torrent-relative POSIX paths to library-relative OS paths.
+	files map[string]string
+}
+
+// newLibraryMappedStorage builds a read-only storage rooted at baseDir that serves torrent
+// files from the canonical library paths in hits (torrent-relative POSIX path -> absolute
+// library path). It never creates baseDir or any pool lease directory, and it keeps an
+// in-memory piece completion map with part files and mmap disabled.
+func newLibraryMappedStorage(baseDir string, hits map[string]string) *libraryMappedStorage {
+	cleanBase := filepath.Clean(baseDir)
+	m := &libraryMappedStorage{
+		baseDir: cleanBase,
+		files:   make(map[string]string, len(hits)),
+	}
+	for key, absPath := range hits {
+		rel, err := libraryRelativePath(cleanBase, absPath)
+		if err != nil {
+			// Unmappable entries surface as misses in OpenTorrent and abort the swarm
+			// instead of silently pointing at an unplanned path.
+			continue
+		}
+		m.files[path.Clean(key)] = rel
+	}
+	m.inner = storage.NewFileOpts(storage.NewFileClientOpts{
+		ClientBaseDir:   cleanBase,
+		PieceCompletion: storage.NewMapPieceCompletion(),
+		UsePartFiles:    g.Some(false),
+		DisableMmap:     true,
+		TorrentDirMaker: func(dir string, _ *metainfo.Info, _ metainfo.Hash) string {
+			return dir
+		},
+		FilePathMaker: func(opts storage.FilePathMakerOpts) string {
+			rel, ok := m.files[torrentFileRelPOSIX(opts.Info, opts.File)]
+			if !ok {
+				// OpenTorrent rejects misses before the path maker is reached; return an
+				// empty path so a future caller can never escape the library root.
+				return ""
+			}
+			return filepath.FromSlash(rel)
+		},
+	})
+	return m
+}
+
+func (m *libraryMappedStorage) OpenTorrent(ctx context.Context, info *metainfo.Info, infoHash metainfo.Hash) (storage.TorrentImpl, error) {
+	if info == nil {
+		return storage.TorrentImpl{}, fmt.Errorf("%s: nil metainfo info", libraryMappedStorageName)
+	}
+	for _, fi := range info.UpvertedFiles() {
+		key := torrentFileRelPOSIX(info, &fi)
+		if _, ok := m.files[key]; !ok {
+			return storage.TorrentImpl{}, fmt.Errorf("%s: file %q is not present in the library seed plan", libraryMappedStorageName, key)
+		}
+	}
+	ti, err := m.inner.OpenTorrent(ctx, info, infoHash)
+	if err != nil {
+		return storage.TorrentImpl{}, err
+	}
+	origPiece := ti.Piece
+	ti.Piece = func(p metainfo.Piece) storage.PieceImpl {
+		return readOnlyPieceImpl{inner: origPiece(p)}
+	}
+	if ti.PieceWithHash != nil {
+		origPieceWithHash := ti.PieceWithHash
+		ti.PieceWithHash = func(p metainfo.Piece, pieceHash g.Option[[]byte]) storage.PieceImpl {
+			return readOnlyPieceImpl{inner: origPieceWithHash(p, pieceHash)}
+		}
+	}
+	return ti, nil
+}
+
+func (m *libraryMappedStorage) Close() error {
+	return m.inner.Close()
+}
+
+// relativePath resolves a torrent-relative POSIX file path to its library-relative OS path.
+func (m *libraryMappedStorage) relativePath(relPOSIX string) (string, bool) {
+	rel, ok := m.files[path.Clean(relPOSIX)]
+	return rel, ok
+}
+
+// filePath returns the absolute canonical library path that serves the given
+// torrent-relative POSIX file path, or an error when the path is not in the seed plan.
+func (m *libraryMappedStorage) filePath(relPOSIX string) (string, error) {
+	rel, ok := m.relativePath(relPOSIX)
+	if !ok {
+		return "", fmt.Errorf("%s: file %q is not present in the library seed plan", libraryMappedStorageName, relPOSIX)
+	}
+	return filepath.Join(m.baseDir, rel), nil
+}
+
+// libraryRelativePath maps an absolute canonical library path to a path relative to the
+// library root, rejecting anything that escapes it.
+func libraryRelativePath(baseDir, absPath string) (string, error) {
+	if baseDir == "" {
+		return "", fmt.Errorf("%s: library root is empty", libraryMappedStorageName)
+	}
+	cleanAbs := filepath.Clean(absPath)
+	if !filepath.IsAbs(cleanAbs) {
+		return "", fmt.Errorf("%s: canonical path %q is not absolute", libraryMappedStorageName, absPath)
+	}
+	rel, err := filepath.Rel(baseDir, cleanAbs)
+	if err != nil {
+		return "", fmt.Errorf("%s: canonical path %q: %w", libraryMappedStorageName, absPath, err)
+	}
+	if rel == "." || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("%s: canonical path %q escapes library root %q", libraryMappedStorageName, absPath, baseDir)
+	}
+	return rel, nil
+}
+
+// torrentFileRelPOSIX returns the torrent-relative POSIX path that identifies one metainfo
+// file. Indexed PeerPolis manifests use the same path relative to the share root, so plan
+// keys line up for both single-file and directory torrents.
+func torrentFileRelPOSIX(info *metainfo.Info, fi *metainfo.FileInfo) string {
+	if fi == nil {
+		return ""
+	}
+	parts := fi.BestPath()
+	if len(parts) == 0 {
+		if info == nil {
+			return ""
+		}
+		return path.Clean(info.BestName())
+	}
+	return path.Clean(strings.Join(parts, "/"))
+}
+
 func (p readOnlyPieceImpl) ReadAt(b []byte, off int64) (int, error) {
 	return p.inner.ReadAt(b, off)
 }

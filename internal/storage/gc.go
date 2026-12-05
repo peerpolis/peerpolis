@@ -45,8 +45,11 @@ type ActiveStorageTracker interface {
 
 // GCConfig configures background and on-demand StorageGC behavior.
 type GCConfig struct {
-	GroupPoolDir        string
-	StreamCacheDir      string
+	GroupPoolDir   string
+	StreamCacheDir string
+	// LibraryDir is the unified content library root. GC never sweeps the library and
+	// skips any managed sweep root it overlaps (Milestone 19).
+	LibraryDir          string
 	StreamCacheMaxAge   time.Duration
 	StreamCacheMaxBytes uint64
 	GracePeriod         time.Duration
@@ -77,6 +80,7 @@ type StorageGC struct {
 	repo                *Repository
 	groupPoolDir        string
 	streamCacheDir      string
+	libraryDir          string
 	streamCacheMaxAge   time.Duration
 	streamCacheMaxBytes uint64
 	gracePeriod         time.Duration
@@ -130,11 +134,16 @@ func NewStorageGC(repo *Repository, cfg GCConfig) (*StorageGC, error) {
 			cacheDir = filepath.Clean(cfg.StreamCacheDir)
 		}
 	}
+	var libraryDir string
+	if strings.TrimSpace(cfg.LibraryDir) != "" {
+		libraryDir = cleanAbsPath(cfg.LibraryDir)
+	}
 
 	return &StorageGC{
 		repo:                repo,
 		groupPoolDir:        poolDir,
 		streamCacheDir:      cacheDir,
+		libraryDir:          libraryDir,
 		streamCacheMaxAge:   cfg.StreamCacheMaxAge,
 		streamCacheMaxBytes: cfg.StreamCacheMaxBytes,
 		gracePeriod:         grace,
@@ -243,6 +252,43 @@ func (g *StorageGC) RunOnce(ctx context.Context, dryRun bool) (*GCResult, error)
 			protectedRoots[strings.ToLower(hex.EncodeToString(l.PiecesRoot))] = struct{}{}
 		}
 	}
+	// Reference-mode leases seed an existing library file in place. Protect the exact file and
+	// the whole library root so GC can never unlink library content (Milestone 19).
+	if g.libraryDir != "" {
+		protectedDirs = append(protectedDirs, g.libraryDir)
+	}
+	for _, l := range leases {
+		if l.Mode != LeaseModeReference || l.LocalDiskPath == "" {
+			continue
+		}
+		cleanRefPath := cleanAbsPath(l.LocalDiskPath)
+		protectedPaths[cleanRefPath] = struct{}{}
+		if st, serr := os.Stat(cleanRefPath); serr == nil && st.IsDir() {
+			protectedDirs = append(protectedDirs, cleanRefPath)
+		}
+	}
+
+	// A library root inside a managed sweep root is protected per-path (see protectedDirs);
+	// a sweep root inside (or equal to) the library root would delete library content, so that
+	// sweep is skipped entirely.
+	skipStreamCache := g.sweepRootInsideLibrary(g.streamCacheDir)
+	skipGroupPool := g.sweepRootInsideLibrary(g.groupPoolDir)
+	if skipStreamCache {
+		g.logger.Warn("storage gc: stream_cache root is inside the library root, skipping sweep",
+			"library_dir", g.libraryDir, "stream_cache_dir", g.streamCacheDir)
+	}
+	if skipGroupPool {
+		g.logger.Warn("storage gc: group_pool root is inside the library root, skipping sweep",
+			"library_dir", g.libraryDir, "group_pool_dir", g.groupPoolDir)
+	}
+	if g.libraryDir != "" && dirsOverlap(g.streamCacheDir, g.libraryDir) && !skipStreamCache {
+		g.logger.Warn("storage gc: library root is inside stream_cache root; its subtree is protected",
+			"library_dir", g.libraryDir, "stream_cache_dir", g.streamCacheDir)
+	}
+	if g.libraryDir != "" && dirsOverlap(g.groupPoolDir, g.libraryDir) && !skipGroupPool {
+		g.logger.Warn("storage gc: library root is inside group_pool root; its subtree is protected",
+			"library_dir", g.libraryDir, "group_pool_dir", g.groupPoolDir)
+	}
 
 	var (
 		activeStreamDirs []string
@@ -269,7 +315,7 @@ func (g *StorageGC) RunOnce(ctx context.Context, dryRun bool) (*GCResult, error)
 	}
 
 	// 3. Sweep orphaned / expired files in storage/stream_cache/.
-	if g.streamCacheDir != "" {
+	if g.streamCacheDir != "" && !skipStreamCache {
 		rb, rf, serr := g.sweepStreamCache(ctx, now, dryRun, activeStreamDirs, protectedDirs, protectedPaths)
 		reclaimedBytes += rb
 		reclaimedFiles += rf
@@ -279,7 +325,7 @@ func (g *StorageGC) RunOnce(ctx context.Context, dryRun bool) (*GCResult, error)
 	}
 
 	// 4. Sweep orphaned / unreferenced files in storage/group_pool/.
-	if g.groupPoolDir != "" {
+	if g.groupPoolDir != "" && !skipGroupPool {
 		rb, rf, perr := g.sweepGroupPool(ctx, now, dryRun, activePoolDirs, activeDedupRoots, protectedDirs, protectedPaths, protectedRoots)
 		reclaimedBytes += rb
 		reclaimedFiles += rf
@@ -402,7 +448,7 @@ func (g *StorageGC) sweepStreamCache(
 	if !dryRun {
 		pruneEmptyDirs(g.streamCacheDir, map[string]struct{}{
 			g.streamCacheDir: {},
-		})
+		}, g.libraryPruneDirs())
 	}
 	return reclaimedBytes, reclaimedFiles, errors.Join(errs...)
 }
@@ -544,7 +590,7 @@ func (g *StorageGC) sweepGroupPool(
 		pruneEmptyDirs(g.groupPoolDir, map[string]struct{}{
 			g.groupPoolDir: {},
 			dedupDir:       {},
-		})
+		}, g.libraryPruneDirs())
 	}
 
 	return reclaimedBytes, reclaimedFiles, errors.Join(errs...)
@@ -614,6 +660,31 @@ func isWithinOrEqualDir(root, candidate string) bool {
 	return isStrictSubpath(cleanRoot, cleanCand)
 }
 
+// dirsOverlap reports whether a and b are equal or one contains the other.
+func dirsOverlap(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	return isWithinOrEqualDir(a, b) || isWithinOrEqualDir(b, a)
+}
+
+// sweepRootInsideLibrary reports whether sweepRoot is equal to or inside the library root,
+// where sweeping could unlink in-place library content.
+func (g *StorageGC) sweepRootInsideLibrary(sweepRoot string) bool {
+	if g.libraryDir == "" || sweepRoot == "" {
+		return false
+	}
+	return isWithinOrEqualDir(g.libraryDir, sweepRoot)
+}
+
+// libraryPruneDirs lists directories whose empty subtrees must never be pruned.
+func (g *StorageGC) libraryPruneDirs() []string {
+	if g.libraryDir == "" {
+		return nil
+	}
+	return []string{g.libraryDir}
+}
+
 func isWithinAnyDir(candidate string, dirs []string) bool {
 	for _, d := range dirs {
 		if isWithinOrEqualDir(d, candidate) {
@@ -623,7 +694,7 @@ func isWithinAnyDir(candidate string, dirs []string) bool {
 	return false
 }
 
-func pruneEmptyDirs(root string, keep map[string]struct{}) {
+func pruneEmptyDirs(root string, keep map[string]struct{}, protected []string) {
 	if root == "" {
 		return
 	}
@@ -640,7 +711,10 @@ func pruneEmptyDirs(root string, keep map[string]struct{}) {
 		return len(dirs[i]) > len(dirs[j])
 	})
 	for _, d := range dirs {
-		if _, protected := keep[d]; protected {
+		if _, kept := keep[d]; kept {
+			continue
+		}
+		if isWithinAnyDir(d, protected) {
 			continue
 		}
 		entries, err := os.ReadDir(d)

@@ -23,6 +23,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
+	"github.com/peerpolis/peerpolis/internal/library"
 	"github.com/peerpolis/peerpolis/internal/storage"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"google.golang.org/protobuf/proto"
@@ -125,7 +126,11 @@ type ContractStatusSnapshot struct {
 
 // EngineConfig configures ContractEngine lifecycle intervals, audit deadlines, seedbox concurrency, and test hooks.
 type EngineConfig struct {
-	GroupPoolDir       string
+	GroupPoolDir string
+	// Library is the daemon's unified content library. When set, manifests whose files are all
+	// already held in the library are seeded in place through reference leases instead of being
+	// copied into the collective pool. It may be nil when no library is configured.
+	Library            *library.Service
 	ReconcileInterval  time.Duration
 	AuditTimeout       time.Duration
 	PEXSeedTTL         time.Duration
@@ -153,6 +158,7 @@ type Engine struct {
 	repo     *storage.Repository
 	control  ControlBridge
 	swarm    SwarmBridge
+	library  *library.Service
 	ledger   *AccountingLedger
 	auditor  *Auditor
 
@@ -232,6 +238,7 @@ func NewEngine(
 		repo:                   repo,
 		control:                ctrl,
 		swarm:                  swarm,
+		library:                cfg.Library,
 		ledger:                 ledger,
 		poolDir:                filepath.Clean(cfg.GroupPoolDir),
 		reconcileInterval:      reconcileInterval,
@@ -729,6 +736,8 @@ func (e *Engine) startPoolSeed(
 		}
 	}
 
+	// destDir is only a hint for copy-mode pool storage. When the whole manifest already lives
+	// in the library, the Data Plane seeds it in place and contract code creates no directory.
 	destDir := e.poolDestDir(group.GroupID, infoHex, leaseType, vis)
 	handle, err := e.swarm.EnsurePoolSwarm(ctx, group.GroupID, manifest, destDir)
 	if err != nil {
@@ -820,6 +829,43 @@ func (e *Engine) poolDestDir(groupID, infoHex string, leaseType int, vis pbv1.Sw
 	}
 }
 
+// libraryFileRef is one manifest file already held by the unified library.
+type libraryFileRef struct {
+	absPath   string
+	contentID string
+}
+
+// manifestFullyInLibrary reports whether every file of manifest is already present in the
+// unified library, resolved by its 32-byte BEP 52 pieces_root. A manifest with no files, with
+// any file missing a pieces_root, or with any unresolved file is not fully held: the Data Plane
+// can only map read-only library storage when ALL files resolve, so such manifests stay copies.
+func (e *Engine) manifestFullyInLibrary(ctx context.Context, manifest *pbv1.ContentManifest) bool {
+	_, ok := e.resolveManifestInLibrary(ctx, manifest)
+	return ok
+}
+
+// resolveManifestInLibrary resolves every manifest file to its absolute library path and
+// content identity. It returns ok=false unless the resolver is configured, the manifest has at
+// least one file, every file carries a 32-byte pieces_root, and every pieces_root resolves to a
+// present library file.
+func (e *Engine) resolveManifestInLibrary(ctx context.Context, manifest *pbv1.ContentManifest) ([]libraryFileRef, bool) {
+	if e == nil || e.library == nil || manifest == nil || len(manifest.Files) == 0 {
+		return nil, false
+	}
+	refs := make([]libraryFileRef, 0, len(manifest.Files))
+	for _, f := range manifest.Files {
+		if f == nil || len(f.PiecesRoot) != sha256.Size {
+			return nil, false
+		}
+		absPath, contentID, ok, err := e.library.ResolveByPiecesRoot(ctx, f.PiecesRoot)
+		if err != nil || !ok || absPath == "" || contentID == "" {
+			return nil, false
+		}
+		refs = append(refs, libraryFileRef{absPath: absPath, contentID: contentID})
+	}
+	return refs, true
+}
+
 func (e *Engine) recordManifestLeases(
 	ctx context.Context,
 	groupID string,
@@ -831,6 +877,12 @@ func (e *Engine) recordManifestLeases(
 	nowUnix int64,
 	expiresAt int64,
 ) error {
+	// Manifests already fully held by the library are seeded in place: record reference leases
+	// that point at the canonical library path and hold a library reference, never copies.
+	if refs, ok := e.resolveManifestInLibrary(ctx, manifest); ok {
+		return e.recordReferenceLeases(ctx, groupID, manifest, refs, leaseType, channelID, nowUnix, expiresAt)
+	}
+
 	if len(manifest.Files) == 0 {
 		return e.repo.UpsertStorageLease(ctx, storage.StorageLeaseRecord{
 			LeaseID:       derivePoolLeaseID(groupID, manifest.InfoHashV2, nil, leaseType),
@@ -840,6 +892,7 @@ func (e *Engine) recordManifestLeases(
 			LeaseType:     leaseType,
 			SizeBytes:     manifest.TotalSizeBytes,
 			LocalDiskPath: destDir,
+			Mode:          storage.LeaseModeCopy,
 			CreatedAt:     nowUnix,
 			ExpiresAt:     expiresAt,
 			LastServedAt:  nowUnix,
@@ -862,12 +915,55 @@ func (e *Engine) recordManifestLeases(
 			LeaseType:     leaseType,
 			SizeBytes:     f.SizeBytes,
 			LocalDiskPath: diskPath,
+			Mode:          storage.LeaseModeCopy,
 			CreatedAt:     nowUnix,
 			ExpiresAt:     expiresAt,
 			LastServedAt:  nowUnix,
 			ChannelID:     channelID,
 		}); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// recordReferenceLeases persists one reference lease per manifest file and holds the matching
+// library reference. Reference leases never copy bytes and never delete the library file.
+func (e *Engine) recordReferenceLeases(
+	ctx context.Context,
+	groupID string,
+	manifest *pbv1.ContentManifest,
+	refs []libraryFileRef,
+	leaseType int,
+	channelID string,
+	nowUnix int64,
+	expiresAt int64,
+) error {
+	if e.library == nil {
+		return errors.New("record reference leases: library is required")
+	}
+	for i, f := range manifest.Files {
+		ref := refs[i]
+		leaseID := derivePoolLeaseID(groupID, manifest.InfoHashV2, f.PiecesRoot, leaseType)
+		if err := e.repo.UpsertStorageLease(ctx, storage.StorageLeaseRecord{
+			LeaseID:       leaseID,
+			GroupID:       groupID,
+			InfoHashV2:    manifest.InfoHashV2,
+			PiecesRoot:    f.PiecesRoot,
+			LeaseType:     leaseType,
+			SizeBytes:     f.SizeBytes,
+			LocalDiskPath: ref.absPath,
+			Mode:          storage.LeaseModeReference,
+			ContentID:     ref.contentID,
+			CreatedAt:     nowUnix,
+			ExpiresAt:     expiresAt,
+			LastServedAt:  nowUnix,
+			ChannelID:     channelID,
+		}); err != nil {
+			return err
+		}
+		if err := e.library.AddRef(ctx, ref.contentID, "lease", leaseID); err != nil {
+			return fmt.Errorf("record reference lease %s: add library ref: %w", leaseID, err)
 		}
 	}
 	return nil
@@ -1217,7 +1313,7 @@ func (e *Engine) RunAuditCycleWithStats(ctx context.Context, groupID string, for
 // EnforcePoolQuotas enforces TTL retention (default_retention_seconds / expires_at),
 // max_pooled_releases_per_channel, and local_pool_cap_bytes using the group's PoolEvictionPolicy
 // (TTL_THEN_LRU, TTL_THEN_OLDEST, or LOWEST_DEMAND), strictly preserving ShareMounts, USER_PIN,
-// and SELF_BACKUP leases.
+// SELF_BACKUP, and reference-mode leases (which consume no pool disk and seed library files in place).
 func (e *Engine) EnforcePoolQuotas(ctx context.Context, groupID string) (uint64, error) {
 	group, err := e.repo.GetGroup(ctx, groupID)
 	if err != nil {
@@ -1273,9 +1369,16 @@ func (e *Engine) EnforcePoolQuotas(ctx context.Context, groupID string) (uint64,
 
 	unitsByHash := make(map[string]*evictionUnit)
 	protectedHashes := make(map[string]struct{})
+	referenceHashes := make(map[string]struct{})
 
 	for _, l := range leases {
 		hHex := hex.EncodeToString(l.InfoHashV2)
+		// Reference leases seed library files in place: they consume no pool disk and are never
+		// evicted for budget. Protect the whole info hash when any reference lease exists.
+		if l.Mode == storage.LeaseModeReference {
+			referenceHashes[hHex] = struct{}{}
+			continue
+		}
 		// Strictly protect USER_PIN and SELF_BACKUP leases.
 		if l.LeaseType == storage.LeaseTypeUserPin || l.LeaseType == storage.LeaseTypeSelfBackup {
 			protectedHashes[hHex] = struct{}{}
@@ -1315,6 +1418,9 @@ func (e *Engine) EnforcePoolQuotas(ctx context.Context, groupID string) (uint64,
 	}
 	// If any lease of an info_hash was protected, exclude the whole info_hash from eviction.
 	for hHex := range protectedHashes {
+		delete(unitsByHash, hHex)
+	}
+	for hHex := range referenceHashes {
 		delete(unitsByHash, hHex)
 	}
 
@@ -1446,19 +1552,48 @@ func (e *Engine) EnforcePoolQuotas(ctx context.Context, groupID string) (uint64,
 }
 
 func (e *Engine) evictPoolUnit(ctx context.Context, groupID string, infoHashV2 []byte, leases []storage.StorageLeaseRecord) error {
+	// Only copy-mode units own pool bytes, so only they may drop swarm data from disk.
+	hasCopy := false
+	for _, l := range leases {
+		if l.Mode != storage.LeaseModeReference {
+			hasCopy = true
+			break
+		}
+	}
 	if e.swarm != nil {
-		if err := e.swarm.DropSwarm(ctx, groupID, infoHashV2, true); err != nil {
+		if err := e.swarm.DropSwarm(ctx, groupID, infoHashV2, hasCopy); err != nil {
 			return fmt.Errorf("evict pool unit %s: drop swarm: %w", groupID, err)
 		}
 	}
-	if err := e.repo.DeleteStorageLeasesByInfoHash(ctx, groupID, infoHashV2); err != nil {
-		return fmt.Errorf("evict pool unit %s: delete leases: %w", groupID, err)
+
+	// Delete the unit's lease rows first so cross-lease pieces_root reference counting below is exact.
+	for _, l := range leases {
+		if err := e.repo.DeleteStorageLease(ctx, l.LeaseID); err != nil {
+			return fmt.Errorf("evict pool unit %s: delete lease %s: %w", groupID, l.LeaseID, err)
+		}
+	}
+
+	// Reference leases seed an existing library file in place: release only the library ref and
+	// the lease row. The library file itself is NEVER deleted by contract eviction.
+	for _, l := range leases {
+		if l.Mode != storage.LeaseModeReference {
+			continue
+		}
+		if e.library == nil || l.ContentID == "" {
+			continue
+		}
+		if err := e.library.RemoveRef(ctx, l.ContentID, "lease", l.LeaseID); err != nil {
+			return fmt.Errorf("evict pool unit %s: remove library ref %s: %w", groupID, l.LeaseID, err)
+		}
 	}
 
 	// Best-effort cleanup of non-deduped files strictly inside group_pool/ if no other lease references them.
 	// Never touch paths outside e.poolDir (strict ShareMount protection).
 	if e.poolDir != "" && e.poolDir != "." {
 		for _, l := range leases {
+			if l.Mode == storage.LeaseModeReference {
+				continue
+			}
 			if l.LocalDiskPath == "" || !isWithinDir(e.poolDir, l.LocalDiskPath) {
 				continue
 			}
@@ -1587,7 +1722,11 @@ func (e *Engine) syncPoolActivityAndAccrueGBHours(ctx context.Context, groupID s
 		if l.LeaseType == storage.LeaseTypeProactivePool ||
 			l.LeaseType == storage.LeaseTypeRedundancyHeal ||
 			l.LeaseType == storage.LeaseTypeChannelAutoSeed {
-			activePoolBytes += l.SizeBytes
+			// Reference leases consume no pool disk, so they never charge pool capacity even
+			// though their swarm upload activity is still tracked for demand/LRU telemetry.
+			if l.Mode != storage.LeaseModeReference {
+				activePoolBytes += l.SizeBytes
+			}
 			seenHashes[hex.EncodeToString(l.InfoHashV2)] = l.InfoHashV2
 		}
 	}

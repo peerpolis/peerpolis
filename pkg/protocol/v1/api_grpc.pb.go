@@ -91,6 +91,17 @@ const (
 	DaemonService_GetStorageConfig_FullMethodName           = "/peerpolis.v1.DaemonService/GetStorageConfig"
 	DaemonService_SetStorageConfig_FullMethodName           = "/peerpolis.v1.DaemonService/SetStorageConfig"
 	DaemonService_CloseTransfer_FullMethodName              = "/peerpolis.v1.DaemonService/CloseTransfer"
+	DaemonService_GetLibraryConfig_FullMethodName           = "/peerpolis.v1.DaemonService/GetLibraryConfig"
+	DaemonService_SetLibraryConfig_FullMethodName           = "/peerpolis.v1.DaemonService/SetLibraryConfig"
+	DaemonService_PinLibraryItems_FullMethodName            = "/peerpolis.v1.DaemonService/PinLibraryItems"
+	DaemonService_UnpinLibraryItems_FullMethodName          = "/peerpolis.v1.DaemonService/UnpinLibraryItems"
+	DaemonService_ListLibraryPins_FullMethodName            = "/peerpolis.v1.DaemonService/ListLibraryPins"
+	DaemonService_ResolveLibraryPath_FullMethodName         = "/peerpolis.v1.DaemonService/ResolveLibraryPath"
+	DaemonService_ScanLibraryRoot_FullMethodName            = "/peerpolis.v1.DaemonService/ScanLibraryRoot"
+	DaemonService_GetLibraryStats_FullMethodName            = "/peerpolis.v1.DaemonService/GetLibraryStats"
+	DaemonService_ImportLibraryLegacy_FullMethodName        = "/peerpolis.v1.DaemonService/ImportLibraryLegacy"
+	DaemonService_ConsolidateLibrary_FullMethodName         = "/peerpolis.v1.DaemonService/ConsolidateLibrary"
+	DaemonService_VerifyLibraryRefs_FullMethodName          = "/peerpolis.v1.DaemonService/VerifyLibraryRefs"
 )
 
 // DaemonServiceClient is the client API for DaemonService service.
@@ -186,6 +197,20 @@ type DaemonServiceClient interface {
 	SetStorageConfig(ctx context.Context, in *SetStorageConfigRequest, opts ...grpc.CallOption) (*SetStorageConfigResponse, error)
 	// Milestone 14: External Stream & Transfer Lifecycle Control
 	CloseTransfer(ctx context.Context, in *CloseTransferRequest, opts ...grpc.CallOption) (*CloseTransferResponse, error)
+	// Milestone 19: Unified Content Library, In-Place Seeding & Storage Deduplication
+	GetLibraryConfig(ctx context.Context, in *GetLibraryConfigRequest, opts ...grpc.CallOption) (*GetLibraryConfigResponse, error)
+	SetLibraryConfig(ctx context.Context, in *SetLibraryConfigRequest, opts ...grpc.CallOption) (*SetLibraryConfigResponse, error)
+	PinLibraryItems(ctx context.Context, in *PinLibraryItemsRequest, opts ...grpc.CallOption) (*PinLibraryItemsResponse, error)
+	UnpinLibraryItems(ctx context.Context, in *UnpinLibraryItemsRequest, opts ...grpc.CallOption) (*UnpinLibraryItemsResponse, error)
+	ListLibraryPins(ctx context.Context, in *ListLibraryPinsRequest, opts ...grpc.CallOption) (*ListLibraryPinsResponse, error)
+	ResolveLibraryPath(ctx context.Context, in *ResolveLibraryPathRequest, opts ...grpc.CallOption) (*ResolveLibraryPathResponse, error)
+	ScanLibraryRoot(ctx context.Context, in *ScanLibraryRootRequest, opts ...grpc.CallOption) (*ScanLibraryRootResponse, error)
+	GetLibraryStats(ctx context.Context, in *GetLibraryStatsRequest, opts ...grpc.CallOption) (*GetLibraryStatsResponse, error)
+	// Client-driven one-time migration of the legacy flat offline directory.
+	ImportLibraryLegacy(ctx context.Context, in *ImportLibraryLegacyRequest, opts ...grpc.CallOption) (*ImportLibraryLegacyResponse, error)
+	// Maintenance surfaces backing `peerpolis-cli library consolidate|verify-refs`.
+	ConsolidateLibrary(ctx context.Context, in *ConsolidateLibraryRequest, opts ...grpc.CallOption) (*ConsolidateLibraryResponse, error)
+	VerifyLibraryRefs(ctx context.Context, in *VerifyLibraryRefsRequest, opts ...grpc.CallOption) (*VerifyLibraryRefsResponse, error)
 }
 
 type daemonServiceClient struct {
@@ -952,6 +977,116 @@ func (c *daemonServiceClient) CloseTransfer(ctx context.Context, in *CloseTransf
 	return out, nil
 }
 
+func (c *daemonServiceClient) GetLibraryConfig(ctx context.Context, in *GetLibraryConfigRequest, opts ...grpc.CallOption) (*GetLibraryConfigResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetLibraryConfigResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetLibraryConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) SetLibraryConfig(ctx context.Context, in *SetLibraryConfigRequest, opts ...grpc.CallOption) (*SetLibraryConfigResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetLibraryConfigResponse)
+	err := c.cc.Invoke(ctx, DaemonService_SetLibraryConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) PinLibraryItems(ctx context.Context, in *PinLibraryItemsRequest, opts ...grpc.CallOption) (*PinLibraryItemsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PinLibraryItemsResponse)
+	err := c.cc.Invoke(ctx, DaemonService_PinLibraryItems_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) UnpinLibraryItems(ctx context.Context, in *UnpinLibraryItemsRequest, opts ...grpc.CallOption) (*UnpinLibraryItemsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UnpinLibraryItemsResponse)
+	err := c.cc.Invoke(ctx, DaemonService_UnpinLibraryItems_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ListLibraryPins(ctx context.Context, in *ListLibraryPinsRequest, opts ...grpc.CallOption) (*ListLibraryPinsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListLibraryPinsResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ListLibraryPins_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ResolveLibraryPath(ctx context.Context, in *ResolveLibraryPathRequest, opts ...grpc.CallOption) (*ResolveLibraryPathResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolveLibraryPathResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ResolveLibraryPath_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ScanLibraryRoot(ctx context.Context, in *ScanLibraryRootRequest, opts ...grpc.CallOption) (*ScanLibraryRootResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ScanLibraryRootResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ScanLibraryRoot_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetLibraryStats(ctx context.Context, in *GetLibraryStatsRequest, opts ...grpc.CallOption) (*GetLibraryStatsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetLibraryStatsResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetLibraryStats_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ImportLibraryLegacy(ctx context.Context, in *ImportLibraryLegacyRequest, opts ...grpc.CallOption) (*ImportLibraryLegacyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ImportLibraryLegacyResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ImportLibraryLegacy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ConsolidateLibrary(ctx context.Context, in *ConsolidateLibraryRequest, opts ...grpc.CallOption) (*ConsolidateLibraryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ConsolidateLibraryResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ConsolidateLibrary_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) VerifyLibraryRefs(ctx context.Context, in *VerifyLibraryRefsRequest, opts ...grpc.CallOption) (*VerifyLibraryRefsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(VerifyLibraryRefsResponse)
+	err := c.cc.Invoke(ctx, DaemonService_VerifyLibraryRefs_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DaemonServiceServer is the server API for DaemonService service.
 // All implementations must embed UnimplementedDaemonServiceServer
 // for forward compatibility.
@@ -1045,6 +1180,20 @@ type DaemonServiceServer interface {
 	SetStorageConfig(context.Context, *SetStorageConfigRequest) (*SetStorageConfigResponse, error)
 	// Milestone 14: External Stream & Transfer Lifecycle Control
 	CloseTransfer(context.Context, *CloseTransferRequest) (*CloseTransferResponse, error)
+	// Milestone 19: Unified Content Library, In-Place Seeding & Storage Deduplication
+	GetLibraryConfig(context.Context, *GetLibraryConfigRequest) (*GetLibraryConfigResponse, error)
+	SetLibraryConfig(context.Context, *SetLibraryConfigRequest) (*SetLibraryConfigResponse, error)
+	PinLibraryItems(context.Context, *PinLibraryItemsRequest) (*PinLibraryItemsResponse, error)
+	UnpinLibraryItems(context.Context, *UnpinLibraryItemsRequest) (*UnpinLibraryItemsResponse, error)
+	ListLibraryPins(context.Context, *ListLibraryPinsRequest) (*ListLibraryPinsResponse, error)
+	ResolveLibraryPath(context.Context, *ResolveLibraryPathRequest) (*ResolveLibraryPathResponse, error)
+	ScanLibraryRoot(context.Context, *ScanLibraryRootRequest) (*ScanLibraryRootResponse, error)
+	GetLibraryStats(context.Context, *GetLibraryStatsRequest) (*GetLibraryStatsResponse, error)
+	// Client-driven one-time migration of the legacy flat offline directory.
+	ImportLibraryLegacy(context.Context, *ImportLibraryLegacyRequest) (*ImportLibraryLegacyResponse, error)
+	// Maintenance surfaces backing `peerpolis-cli library consolidate|verify-refs`.
+	ConsolidateLibrary(context.Context, *ConsolidateLibraryRequest) (*ConsolidateLibraryResponse, error)
+	VerifyLibraryRefs(context.Context, *VerifyLibraryRefsRequest) (*VerifyLibraryRefsResponse, error)
 	mustEmbedUnimplementedDaemonServiceServer()
 }
 
@@ -1270,6 +1419,39 @@ func (UnimplementedDaemonServiceServer) SetStorageConfig(context.Context, *SetSt
 }
 func (UnimplementedDaemonServiceServer) CloseTransfer(context.Context, *CloseTransferRequest) (*CloseTransferResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CloseTransfer not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetLibraryConfig(context.Context, *GetLibraryConfigRequest) (*GetLibraryConfigResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetLibraryConfig not implemented")
+}
+func (UnimplementedDaemonServiceServer) SetLibraryConfig(context.Context, *SetLibraryConfigRequest) (*SetLibraryConfigResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetLibraryConfig not implemented")
+}
+func (UnimplementedDaemonServiceServer) PinLibraryItems(context.Context, *PinLibraryItemsRequest) (*PinLibraryItemsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PinLibraryItems not implemented")
+}
+func (UnimplementedDaemonServiceServer) UnpinLibraryItems(context.Context, *UnpinLibraryItemsRequest) (*UnpinLibraryItemsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UnpinLibraryItems not implemented")
+}
+func (UnimplementedDaemonServiceServer) ListLibraryPins(context.Context, *ListLibraryPinsRequest) (*ListLibraryPinsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListLibraryPins not implemented")
+}
+func (UnimplementedDaemonServiceServer) ResolveLibraryPath(context.Context, *ResolveLibraryPathRequest) (*ResolveLibraryPathResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResolveLibraryPath not implemented")
+}
+func (UnimplementedDaemonServiceServer) ScanLibraryRoot(context.Context, *ScanLibraryRootRequest) (*ScanLibraryRootResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ScanLibraryRoot not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetLibraryStats(context.Context, *GetLibraryStatsRequest) (*GetLibraryStatsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetLibraryStats not implemented")
+}
+func (UnimplementedDaemonServiceServer) ImportLibraryLegacy(context.Context, *ImportLibraryLegacyRequest) (*ImportLibraryLegacyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ImportLibraryLegacy not implemented")
+}
+func (UnimplementedDaemonServiceServer) ConsolidateLibrary(context.Context, *ConsolidateLibraryRequest) (*ConsolidateLibraryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ConsolidateLibrary not implemented")
+}
+func (UnimplementedDaemonServiceServer) VerifyLibraryRefs(context.Context, *VerifyLibraryRefsRequest) (*VerifyLibraryRefsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method VerifyLibraryRefs not implemented")
 }
 func (UnimplementedDaemonServiceServer) mustEmbedUnimplementedDaemonServiceServer() {}
 func (UnimplementedDaemonServiceServer) testEmbeddedByValue()                       {}
@@ -2560,6 +2742,204 @@ func _DaemonService_CloseTransfer_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_GetLibraryConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetLibraryConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetLibraryConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetLibraryConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetLibraryConfig(ctx, req.(*GetLibraryConfigRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_SetLibraryConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetLibraryConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).SetLibraryConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_SetLibraryConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).SetLibraryConfig(ctx, req.(*SetLibraryConfigRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_PinLibraryItems_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PinLibraryItemsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).PinLibraryItems(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_PinLibraryItems_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).PinLibraryItems(ctx, req.(*PinLibraryItemsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_UnpinLibraryItems_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UnpinLibraryItemsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).UnpinLibraryItems(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_UnpinLibraryItems_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).UnpinLibraryItems(ctx, req.(*UnpinLibraryItemsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ListLibraryPins_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListLibraryPinsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ListLibraryPins(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ListLibraryPins_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ListLibraryPins(ctx, req.(*ListLibraryPinsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ResolveLibraryPath_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveLibraryPathRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ResolveLibraryPath(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ResolveLibraryPath_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ResolveLibraryPath(ctx, req.(*ResolveLibraryPathRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ScanLibraryRoot_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ScanLibraryRootRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ScanLibraryRoot(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ScanLibraryRoot_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ScanLibraryRoot(ctx, req.(*ScanLibraryRootRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetLibraryStats_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetLibraryStatsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetLibraryStats(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetLibraryStats_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetLibraryStats(ctx, req.(*GetLibraryStatsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ImportLibraryLegacy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ImportLibraryLegacyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ImportLibraryLegacy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ImportLibraryLegacy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ImportLibraryLegacy(ctx, req.(*ImportLibraryLegacyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ConsolidateLibrary_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConsolidateLibraryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ConsolidateLibrary(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ConsolidateLibrary_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ConsolidateLibrary(ctx, req.(*ConsolidateLibraryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_VerifyLibraryRefs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(VerifyLibraryRefsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).VerifyLibraryRefs(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_VerifyLibraryRefs_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).VerifyLibraryRefs(ctx, req.(*VerifyLibraryRefsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DaemonService_ServiceDesc is the grpc.ServiceDesc for DaemonService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -2838,6 +3218,50 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CloseTransfer",
 			Handler:    _DaemonService_CloseTransfer_Handler,
+		},
+		{
+			MethodName: "GetLibraryConfig",
+			Handler:    _DaemonService_GetLibraryConfig_Handler,
+		},
+		{
+			MethodName: "SetLibraryConfig",
+			Handler:    _DaemonService_SetLibraryConfig_Handler,
+		},
+		{
+			MethodName: "PinLibraryItems",
+			Handler:    _DaemonService_PinLibraryItems_Handler,
+		},
+		{
+			MethodName: "UnpinLibraryItems",
+			Handler:    _DaemonService_UnpinLibraryItems_Handler,
+		},
+		{
+			MethodName: "ListLibraryPins",
+			Handler:    _DaemonService_ListLibraryPins_Handler,
+		},
+		{
+			MethodName: "ResolveLibraryPath",
+			Handler:    _DaemonService_ResolveLibraryPath_Handler,
+		},
+		{
+			MethodName: "ScanLibraryRoot",
+			Handler:    _DaemonService_ScanLibraryRoot_Handler,
+		},
+		{
+			MethodName: "GetLibraryStats",
+			Handler:    _DaemonService_GetLibraryStats_Handler,
+		},
+		{
+			MethodName: "ImportLibraryLegacy",
+			Handler:    _DaemonService_ImportLibraryLegacy_Handler,
+		},
+		{
+			MethodName: "ConsolidateLibrary",
+			Handler:    _DaemonService_ConsolidateLibrary_Handler,
+		},
+		{
+			MethodName: "VerifyLibraryRefs",
+			Handler:    _DaemonService_VerifyLibraryRefs_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

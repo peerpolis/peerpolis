@@ -96,8 +96,12 @@ type SwarmEngineConfig struct {
 	Groups         GroupContextProvider
 	StreamCatalog  StreamCatalogProvider
 	PublishPEX     PrivatePEXPublisher
-	Clock          func() time.Time
-	Logger         *slog.Logger
+	// Library is the optional unified content library seam. When set, pool swarms whose
+	// files are all held by the library are seeded in place from the canonical files
+	// instead of being copied into the pool lease directory.
+	Library LibraryResolver
+	Clock   func() time.Time
+	Logger  *slog.Logger
 
 	// PublicClient network knobs (NoUpload is ALWAYS false and intentionally not configurable).
 	PublicListenAddr     string // e.g. ":0" or "127.0.0.1:0" in hermetic tests
@@ -174,6 +178,7 @@ type SwarmEngine struct {
 	auth           *AuthTransport
 	groups         GroupContextProvider
 	streamCatalog  StreamCatalogProvider
+	library        LibraryResolver
 	clock          func() time.Time
 	logger         *slog.Logger
 
@@ -388,6 +393,7 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		auth:                    cfg.Auth,
 		groups:                  cfg.Groups,
 		streamCatalog:           cfg.StreamCatalog,
+		library:                 cfg.Library,
 		clock:                   clock,
 		logger:                  logger,
 		privateClient:           privateClient,
@@ -426,6 +432,21 @@ func (e *SwarmEngine) SetStreamCatalog(provider StreamCatalogProvider) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.streamCatalog = provider
+}
+
+// SetLibraryResolver wires or updates the unified library seam used for in-place pool
+// seeding. Passing nil restores the pre-M19 copy-into-pool behavior.
+func (e *SwarmEngine) SetLibraryResolver(resolver LibraryResolver) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.library = resolver
+}
+
+// libraryResolver returns the currently configured unified library seam.
+func (e *SwarmEngine) libraryResolver() LibraryResolver {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.library
 }
 
 // ListActiveSwarms returns a telemetry snapshot for every currently active swarm.
@@ -1025,8 +1046,25 @@ func (e *SwarmEngine) ensureSwarmInternal(
 		store          torrentstorage.ClientImplCloser
 		dedupHolderKey string
 		poolDestDir    string
+		libraryBacked  bool
 	)
-	if usePoolDedup && vis == pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED && e.dedupStore != nil {
+	// Milestone 19: when every file of a pool manifest already lives in the unified
+	// library, seed the canonical files in place. This avoids copying the content into
+	// the pool lease directory, avoids pool dedup refs, and guarantees exactly one
+	// physical copy per content.
+	if usePoolDedup {
+		if resolver := e.libraryResolver(); resolver != nil && resolver.Root() != "" {
+			seed, planErr := librarySeedPlan(ctx, manifest, resolver)
+			if planErr != nil {
+				return nil, fmt.Errorf("ensure pool swarm group %s: %w", groupID, planErr)
+			}
+			if seed.Complete {
+				store = newLibraryMappedStorage(resolver.Root(), seed.Files)
+				libraryBacked = true
+			}
+		}
+	}
+	if store == nil && usePoolDedup && vis == pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED && e.dedupStore != nil {
 		// Strictly isolated private pool deduplication keyed by BEP 52 pieces_root.
 		dedupHolderKey = "lease:" + groupID + ":" + v2Hash.HexString()
 		for _, fe := range manifest.Files {
@@ -1038,7 +1076,7 @@ func (e *SwarmEngine) ensureSwarmInternal(
 			}
 		}
 		store = e.dedupStore.ClientForSwarm(dedupHolderKey)
-	} else {
+	} else if store == nil {
 		if err := os.MkdirAll(destDir, 0o750); err != nil {
 			return nil, fmt.Errorf("ensure swarm group %s: create dest dir: %w", groupID, err)
 		}
@@ -1110,13 +1148,16 @@ func (e *SwarmEngine) ensureSwarmInternal(
 	}
 
 	as := &activeSwarm{
-		groupID:        groupID,
-		infoHashV2:     v2Hash,
-		infoHashV1:     v1Hash,
-		hasV1:          hasV1,
-		visibility:     vis,
-		clientPlane:    plane,
-		isSeeder:       false,
+		groupID:     groupID,
+		infoHashV2:  v2Hash,
+		infoHashV1:  v1Hash,
+		hasV1:       hasV1,
+		visibility:  vis,
+		clientPlane: plane,
+		isSeeder:    false,
+		// A library-backed pool swarm serves read-only canonical files in place; treat it
+		// like a ShareMount so repair paths never mutate the library.
+		isMount:        libraryBacked,
 		dedupHolderKey: dedupHolderKey,
 		poolDestDir:    poolDestDir,
 		torrent:        t,

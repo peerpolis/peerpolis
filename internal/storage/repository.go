@@ -184,6 +184,13 @@ const (
 	LeaseTypeSelfBackup      = 4
 )
 
+const (
+	// LeaseModeCopy stores a pool-owned copy of the content bytes on disk.
+	LeaseModeCopy = "copy"
+	// LeaseModeReference seeds an existing library file in place; it consumes no pool disk.
+	LeaseModeReference = "reference"
+)
+
 // StorageLeaseRecord mirrors a row in the storage_leases table.
 type StorageLeaseRecord struct {
 	LeaseID       string
@@ -193,11 +200,15 @@ type StorageLeaseRecord struct {
 	LeaseType     int
 	SizeBytes     uint64
 	LocalDiskPath string
-	CreatedAt     int64
-	ExpiresAt     int64
-	LastServedAt  int64
-	ChannelID     string
-	ServeCount    uint64
+	// Mode is "copy" (pool-owned bytes) or "reference" (library file seeded in place).
+	Mode string
+	// ContentID is the library content identity for reference leases ("sha256:<hex>").
+	ContentID    string
+	CreatedAt    int64
+	ExpiresAt    int64
+	LastServedAt int64
+	ChannelID    string
+	ServeCount   uint64
 }
 
 // PeerAccountingRecord mirrors a row in the peer_accounting table.
@@ -2055,13 +2066,17 @@ func (r *Repository) UpsertStorageLease(ctx context.Context, l StorageLeaseRecor
 	if piecesRoot == nil {
 		piecesRoot = []byte{}
 	}
+	mode := l.Mode
+	if mode == "" {
+		mode = LeaseModeCopy
+	}
 	_, err := r.db.SQL().ExecContext(
 		ctx,
 		`INSERT INTO storage_leases (
 			lease_id, group_id, info_hash_v2, pieces_root, lease_type,
 			size_bytes, local_disk_path, created_at, expires_at, last_served_at,
-			channel_id, serve_count
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			channel_id, serve_count, mode, content_id
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(lease_id) DO UPDATE SET
 			lease_type = excluded.lease_type,
 			size_bytes = excluded.size_bytes,
@@ -2069,10 +2084,12 @@ func (r *Repository) UpsertStorageLease(ctx context.Context, l StorageLeaseRecor
 			expires_at = excluded.expires_at,
 			last_served_at = MAX(storage_leases.last_served_at, excluded.last_served_at),
 			channel_id = CASE WHEN excluded.channel_id <> '' THEN excluded.channel_id ELSE storage_leases.channel_id END,
-			serve_count = MAX(storage_leases.serve_count, excluded.serve_count)`,
+			serve_count = MAX(storage_leases.serve_count, excluded.serve_count),
+			mode = excluded.mode,
+			content_id = excluded.content_id`,
 		l.LeaseID, l.GroupID, l.InfoHashV2, piecesRoot, l.LeaseType,
 		l.SizeBytes, filepath.Clean(l.LocalDiskPath), l.CreatedAt, l.ExpiresAt, l.LastServedAt,
-		l.ChannelID, l.ServeCount,
+		l.ChannelID, l.ServeCount, mode, l.ContentID,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert storage lease %s: %w", l.LeaseID, err)
@@ -2087,19 +2104,22 @@ func (r *Repository) GetStorageLease(ctx context.Context, leaseID string) (*Stor
 		ctx,
 		`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
 		        size_bytes, local_disk_path, created_at, expires_at, last_served_at,
-		        channel_id, serve_count
+		        channel_id, serve_count, mode, content_id
 		 FROM storage_leases WHERE lease_id = ?`,
 		leaseID,
 	).Scan(
 		&rec.LeaseID, &rec.GroupID, &rec.InfoHashV2, &rec.PiecesRoot, &rec.LeaseType,
 		&rec.SizeBytes, &rec.LocalDiskPath, &rec.CreatedAt, &rec.ExpiresAt, &rec.LastServedAt,
-		&rec.ChannelID, &rec.ServeCount,
+		&rec.ChannelID, &rec.ServeCount, &rec.Mode, &rec.ContentID,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get storage lease %s: %w", leaseID, err)
+	}
+	if rec.Mode == "" {
+		rec.Mode = LeaseModeCopy
 	}
 	return &rec, nil
 }
@@ -2116,7 +2136,7 @@ func (r *Repository) ListStorageLeases(ctx context.Context, groupID string, leas
 			ctx,
 			`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
 			        size_bytes, local_disk_path, created_at, expires_at, last_served_at,
-			        channel_id, serve_count
+			        channel_id, serve_count, mode, content_id
 			 FROM storage_leases WHERE group_id = ? AND lease_type = ?
 			 ORDER BY created_at DESC, lease_id ASC`,
 			groupID, leaseType,
@@ -2126,7 +2146,7 @@ func (r *Repository) ListStorageLeases(ctx context.Context, groupID string, leas
 			ctx,
 			`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
 			        size_bytes, local_disk_path, created_at, expires_at, last_served_at,
-			        channel_id, serve_count
+			        channel_id, serve_count, mode, content_id
 			 FROM storage_leases WHERE group_id = ?
 			 ORDER BY created_at DESC, lease_id ASC`,
 			groupID,
@@ -2136,7 +2156,7 @@ func (r *Repository) ListStorageLeases(ctx context.Context, groupID string, leas
 			ctx,
 			`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
 			        size_bytes, local_disk_path, created_at, expires_at, last_served_at,
-			        channel_id, serve_count
+			        channel_id, serve_count, mode, content_id
 			 FROM storage_leases WHERE lease_type = ?
 			 ORDER BY created_at DESC, lease_id ASC`,
 			leaseType,
@@ -2146,7 +2166,7 @@ func (r *Repository) ListStorageLeases(ctx context.Context, groupID string, leas
 			ctx,
 			`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
 			        size_bytes, local_disk_path, created_at, expires_at, last_served_at,
-			        channel_id, serve_count
+			        channel_id, serve_count, mode, content_id
 			 FROM storage_leases
 			 ORDER BY created_at DESC, lease_id ASC`,
 		)
@@ -2170,7 +2190,7 @@ func (r *Repository) GetStorageLeasesByPiecesRoot(ctx context.Context, groupID s
 			ctx,
 			`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
 			        size_bytes, local_disk_path, created_at, expires_at, last_served_at,
-			        channel_id, serve_count
+			        channel_id, serve_count, mode, content_id
 			 FROM storage_leases WHERE group_id = ? AND pieces_root = ?
 			 ORDER BY created_at DESC, lease_id ASC`,
 			groupID, piecesRoot,
@@ -2180,7 +2200,7 @@ func (r *Repository) GetStorageLeasesByPiecesRoot(ctx context.Context, groupID s
 			ctx,
 			`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
 			        size_bytes, local_disk_path, created_at, expires_at, last_served_at,
-			        channel_id, serve_count
+			        channel_id, serve_count, mode, content_id
 			 FROM storage_leases WHERE pieces_root = ?
 			 ORDER BY created_at DESC, lease_id ASC`,
 			piecesRoot,
@@ -2199,7 +2219,7 @@ func (r *Repository) GetStorageLeasesByInfoHash(ctx context.Context, groupID str
 		ctx,
 		`SELECT lease_id, group_id, info_hash_v2, pieces_root, lease_type,
 		        size_bytes, local_disk_path, created_at, expires_at, last_served_at,
-		        channel_id, serve_count
+		        channel_id, serve_count, mode, content_id
 		 FROM storage_leases WHERE group_id = ? AND info_hash_v2 = ?
 		 ORDER BY lease_id ASC`,
 		groupID, infoHashV2,
@@ -2263,15 +2283,17 @@ func (r *Repository) TouchStorageLeaseServed(ctx context.Context, groupID string
 }
 
 // SumGroupPoolBytes returns total allocated bytes for collective pool leases
-// (PROACTIVE_POOL, REDUNDANCY_HEAL, CHANNEL_AUTO_SEED) in groupID.
+// (PROACTIVE_POOL, REDUNDANCY_HEAL, CHANNEL_AUTO_SEED) in groupID. Reference-mode
+// leases seed library files in place and consume no pool disk, so they are excluded.
 func (r *Repository) SumGroupPoolBytes(ctx context.Context, groupID string) (uint64, error) {
 	var total uint64
 	if err := r.db.SQL().QueryRowContext(
 		ctx,
 		`SELECT COALESCE(SUM(size_bytes), 0)
 		 FROM storage_leases
-		 WHERE group_id = ? AND lease_type IN (?, ?, ?)`,
+		 WHERE group_id = ? AND lease_type IN (?, ?, ?) AND mode <> ?`,
 		groupID, LeaseTypeProactivePool, LeaseTypeRedundancyHeal, LeaseTypeChannelAutoSeed,
+		LeaseModeReference,
 	).Scan(&total); err != nil {
 		return 0, fmt.Errorf("sum group pool bytes %s: %w", groupID, err)
 	}
@@ -2301,9 +2323,12 @@ func scanStorageLeases(rows *sql.Rows) ([]StorageLeaseRecord, error) {
 		if err := rows.Scan(
 			&rec.LeaseID, &rec.GroupID, &rec.InfoHashV2, &rec.PiecesRoot, &rec.LeaseType,
 			&rec.SizeBytes, &rec.LocalDiskPath, &rec.CreatedAt, &rec.ExpiresAt, &rec.LastServedAt,
-			&rec.ChannelID, &rec.ServeCount,
+			&rec.ChannelID, &rec.ServeCount, &rec.Mode, &rec.ContentID,
 		); err != nil {
 			return nil, fmt.Errorf("scan storage lease: %w", err)
+		}
+		if rec.Mode == "" {
+			rec.Mode = LeaseModeCopy
 		}
 		out = append(out, rec)
 	}

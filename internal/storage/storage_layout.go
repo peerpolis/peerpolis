@@ -43,7 +43,9 @@ type StorageLayoutRecord struct {
 	StoreUUID string
 	PoolDir   string
 	CacheDir  string
-	UpdatedAt int64
+	// LibraryDir is the observed unified content library root (empty until claimed).
+	LibraryDir string
+	UpdatedAt  int64
 }
 
 // StorageMarkerPath returns the marker path for dir.
@@ -192,8 +194,8 @@ func (r *Repository) GetStorageLayout(ctx context.Context) (*StorageLayoutRecord
 	var rec StorageLayoutRecord
 	err := r.db.SQL().QueryRowContext(
 		ctx,
-		`SELECT store_uuid, pool_dir, cache_dir, updated_at FROM storage_layout WHERE id = 1`,
-	).Scan(&rec.StoreUUID, &rec.PoolDir, &rec.CacheDir, &rec.UpdatedAt)
+		`SELECT store_uuid, pool_dir, cache_dir, library_dir, updated_at FROM storage_layout WHERE id = 1`,
+	).Scan(&rec.StoreUUID, &rec.PoolDir, &rec.CacheDir, &rec.LibraryDir, &rec.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -203,7 +205,7 @@ func (r *Repository) GetStorageLayout(ctx context.Context) (*StorageLayoutRecord
 	return &rec, nil
 }
 
-// UpsertStorageLayout persists the observed pool/cache roots and store identity.
+// UpsertStorageLayout persists the observed pool/cache/library roots and store identity.
 func (r *Repository) UpsertStorageLayout(ctx context.Context, rec StorageLayoutRecord) error {
 	if rec.StoreUUID == "" {
 		return fmt.Errorf("upsert storage layout: store_uuid is required")
@@ -214,14 +216,15 @@ func (r *Repository) UpsertStorageLayout(ctx context.Context, rec StorageLayoutR
 	}
 	if _, err := r.db.SQL().ExecContext(
 		ctx,
-		`INSERT INTO storage_layout (id, store_uuid, pool_dir, cache_dir, updated_at)
-		 VALUES (1, ?, ?, ?, ?)
+		`INSERT INTO storage_layout (id, store_uuid, pool_dir, cache_dir, library_dir, updated_at)
+		 VALUES (1, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
 		     store_uuid = excluded.store_uuid,
 		     pool_dir = excluded.pool_dir,
 		     cache_dir = excluded.cache_dir,
+		     library_dir = excluded.library_dir,
 		     updated_at = excluded.updated_at`,
-		rec.StoreUUID, rec.PoolDir, rec.CacheDir, at,
+		rec.StoreUUID, rec.PoolDir, rec.CacheDir, rec.LibraryDir, at,
 	); err != nil {
 		return fmt.Errorf("upsert storage layout: %w", err)
 	}

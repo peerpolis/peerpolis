@@ -192,6 +192,9 @@ func run(args []string, out io.Writer) error {
 	case "storage":
 		return runStorageCommand(ctx, client, rest[1:], asJSON, out)
 
+	case "library":
+		return runLibraryCommand(ctx, client, rest[1:], asJSON, out)
+
 	default:
 		printUsage(out)
 		return fmt.Errorf("unknown command %q", rest[0])
@@ -2697,6 +2700,15 @@ Commands:
   storage get
   storage set [--pool-dir <path>] [--cache-dir <path>] [--reset-pool] [--reset-cache] [--create-if-missing] [--validate-only]
   storage reset --config <config.toml> [--pool-dir <path> | --default-pool] [--cache-dir <path> | --default-cache]
+  library config
+  library scan [--dry-run]
+  library resolve --content-id <sha256:...> | --pieces-root <hex> | --info-hash <hex> [--file-index N]
+  library relocate <absolute-path>
+  library stats
+  library pins [--kind deliberate|auto_cache|prefetch|pool_seed] [--limit N] [--cursor <cursor>]
+  library consolidate [--dry-run]
+  library verify-refs [--repair]
+  library import-legacy <path>... [--artist <text>] [--album-artist <text>] [--album <text>] [--title <text>] [--track N] [--disc N] [--year N] [--scope-type <type>] [--scope-id <id>] [--pin-id <id>]
   stremio url
   identity [export-mnemonic | recover --mnemonic "<24 words>" | social-split --threshold M --peers <uids> | social-recover --shares <files> | --peers <addrs> --owner <uid>]
   device pair [--ttl 5m] [--name <label>] [--qr] [--wait]
@@ -2731,6 +2743,345 @@ Commands:
   accounting --group <group_id> [--user <user_id>]
   pool list [--group <group_id>] [--type all|user_pin|proactive|heal|channel|self]
   pool audit --group <group_id>`)
+}
+
+// runLibraryCommand implements `peerpolis-cli library ...` (Milestone 19).
+func runLibraryCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("usage: peerpolis-cli library <config|scan|resolve|relocate|stats|pins|consolidate|verify-refs|import-legacy> [flags]")
+	}
+	switch args[0] {
+	case "config":
+		resp, err := client.GetLibraryConfig(ctx, &pbv1.GetLibraryConfigRequest{})
+		if err != nil {
+			return fmt.Errorf("library config: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, err = fmt.Fprintf(out, "library_dir=%s active_library_dir=%s free_bytes=%d restart_required=%t marker_state=%s\n",
+			resp.GetLibraryDir(), resp.GetActiveLibraryDir(), resp.GetFreeBytes(),
+			resp.GetRestartRequired(), resp.GetMarkerState())
+		return err
+
+	case "scan":
+		fs := flag.NewFlagSet("library scan", flag.ContinueOnError)
+		var dryRun bool
+		fs.BoolVar(&dryRun, "dry-run", false, "Report changes without modifying the index or disk")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		resp, err := client.ScanLibraryRoot(ctx, &pbv1.ScanLibraryRootRequest{DryRun: dryRun})
+		if err != nil {
+			return fmt.Errorf("library scan: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		if _, err := fmt.Fprintf(out, "library scan: scanned=%d reattached=%d missing=%d orphans=%d\n",
+			resp.GetScanned(), resp.GetReattached(), resp.GetMissing(), resp.GetOrphans()); err != nil {
+			return err
+		}
+		for _, warning := range resp.GetWarnings() {
+			if _, err := fmt.Fprintf(out, "warning: %s\n", warning); err != nil {
+				return err
+			}
+		}
+		return nil
+
+	case "resolve":
+		fs := flag.NewFlagSet("library resolve", flag.ContinueOnError)
+		var (
+			contentID string
+			piecesHex string
+			infoHash  string
+			fileIndex int64
+		)
+		fs.StringVar(&contentID, "content-id", "", "Content id (sha256:<hex>)")
+		fs.StringVar(&piecesHex, "pieces-root", "", "BEP 52 pieces_root as 64 hex characters")
+		fs.StringVar(&infoHash, "info-hash", "", "BEP 52 torrent info hash as 64 hex characters")
+		fs.Int64Var(&fileIndex, "file-index", 0, "File index within the torrent when --info-hash is used")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		key := &pbv1.LibraryKey{
+			ContentId: strings.TrimSpace(contentID),
+			InfoHash:  strings.TrimSpace(infoHash),
+			FileIndex: int32(fileIndex),
+		}
+		if raw := strings.TrimPrefix(strings.TrimSpace(piecesHex), "0x"); raw != "" {
+			decoded, derr := hex.DecodeString(raw)
+			if derr != nil {
+				return fmt.Errorf("library resolve: invalid --pieces-root: %w", derr)
+			}
+			key.PiecesRoot = decoded
+		}
+		if key.GetContentId() == "" && len(key.GetPiecesRoot()) == 0 && key.GetInfoHash() == "" {
+			return errors.New("usage: peerpolis-cli library resolve --content-id <id> | --pieces-root <hex> | --info-hash <hex> [--file-index N]")
+		}
+		resp, err := client.ResolveLibraryPath(ctx, &pbv1.ResolveLibraryPathRequest{Key: key})
+		if err != nil {
+			return fmt.Errorf("library resolve: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		if resp.GetItem() == nil {
+			_, err = fmt.Fprintf(out, "found=%t\n", resp.GetFound())
+			return err
+		}
+		_, err = fmt.Fprintf(out, "found=%t abs_path=%s content_id=%s state=%s rel_path=%s\n",
+			resp.GetFound(), resp.GetAbsPath(), resp.GetItem().GetContentId(),
+			resp.GetItem().GetState(), resp.GetItem().GetRelPath())
+		return err
+
+	case "relocate":
+		fs := flag.NewFlagSet("library relocate", flag.ContinueOnError)
+		var dir string
+		fs.StringVar(&dir, "dir", "", "New absolute library root (persisted; requires a restart)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if dir == "" && fs.NArg() > 0 {
+			dir = fs.Arg(0)
+		}
+		if strings.TrimSpace(dir) == "" {
+			return errors.New("usage: peerpolis-cli library relocate <absolute-path>")
+		}
+		resp, err := client.SetLibraryConfig(ctx, &pbv1.SetLibraryConfigRequest{
+			LibraryDir:       dir,
+			AcceptRelocation: true,
+		})
+		if err != nil {
+			return fmt.Errorf("library relocate: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		if _, err := fmt.Fprintf(out, "library_dir=%s active_library_dir=%s persisted=%t restart_required=%t marker_state=%s\n",
+			resp.GetConfig().GetLibraryDir(), resp.GetConfig().GetActiveLibraryDir(), resp.GetPersisted(),
+			resp.GetConfig().GetRestartRequired(), resp.GetConfig().GetMarkerState()); err != nil {
+			return err
+		}
+		for _, warning := range resp.GetWarnings() {
+			if _, err := fmt.Fprintf(out, "warning: %s\n", warning); err != nil {
+				return err
+			}
+		}
+		return nil
+
+	case "stats":
+		resp, err := client.GetLibraryStats(ctx, &pbv1.GetLibraryStatsRequest{})
+		if err != nil {
+			return fmt.Errorf("library stats: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, err = fmt.Fprintf(out, "library_dir=%s items=%d bytes=%d dedupe_hits=%d duplicates_prevented_bytes=%d missing=%d pins_deliberate=%d pins_auto_cache=%d pins_prefetch=%d reference_leases=%d\n",
+			resp.GetLibraryDir(), resp.GetItems(), resp.GetBytes(), resp.GetDedupeHits(),
+			resp.GetDuplicatesPreventedBytes(), resp.GetMissing(), resp.GetPinsDeliberate(),
+			resp.GetPinsAutoCache(), resp.GetPinsPrefetch(), resp.GetReferenceLeases())
+		return err
+
+	case "pins":
+		fs := flag.NewFlagSet("library pins", flag.ContinueOnError)
+		var (
+			kind   string
+			limit  uint
+			cursor string
+		)
+		fs.StringVar(&kind, "kind", "", "Pin kind filter: deliberate, auto_cache, prefetch, pool_seed")
+		fs.UintVar(&limit, "limit", 0, "Page size (0 = daemon default)")
+		fs.StringVar(&cursor, "cursor", "", "Opaque keyset cursor from a previous page")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		resp, err := client.ListLibraryPins(ctx, &pbv1.ListLibraryPinsRequest{
+			PinKind: kind,
+			Cursor:  cursor,
+			Limit:   uint32(limit),
+		})
+		if err != nil {
+			return fmt.Errorf("library pins: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		for _, pin := range resp.GetPins() {
+			shared := false
+			relPath := ""
+			if pin.GetItem() != nil {
+				shared = pin.GetItem().GetShared()
+				relPath = pin.GetItem().GetRelPath()
+			}
+			if _, err := fmt.Fprintf(out, "pin\t%s\tkind=%s\tcontent=%s\tscope=%s/%s\texpires=%d\tshared=%t\trel=%s\n",
+				pin.GetPinId(), pin.GetPinKind(), pin.GetContentId(), pin.GetScopeType(), pin.GetScopeId(),
+				pin.GetExpiresAt(), shared, relPath); err != nil {
+				return err
+			}
+		}
+		if resp.GetNextCursor() != "" {
+			_, err := fmt.Fprintf(out, "next_cursor=%s\n", resp.GetNextCursor())
+			return err
+		}
+		return nil
+
+	case "consolidate":
+		fs := flag.NewFlagSet("library consolidate", flag.ContinueOnError)
+		var dryRun bool
+		fs.BoolVar(&dryRun, "dry-run", false, "Report what would be consolidated without changing anything")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		resp, err := client.ConsolidateLibrary(ctx, &pbv1.ConsolidateLibraryRequest{DryRun: dryRun})
+		if err != nil {
+			return fmt.Errorf("library consolidate: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		if _, err := fmt.Fprintf(out, "library consolidate: scanned=%d converted=%d imported=%d deleted=%d skipped=%d\n",
+			resp.GetScanned(), resp.GetConverted(), resp.GetImported(), resp.GetDeleted(), resp.GetSkipped()); err != nil {
+			return err
+		}
+		for _, warning := range resp.GetWarnings() {
+			if _, err := fmt.Fprintf(out, "warning: %s\n", warning); err != nil {
+				return err
+			}
+		}
+		return nil
+
+	case "verify-refs":
+		fs := flag.NewFlagSet("library verify-refs", flag.ContinueOnError)
+		var repair bool
+		fs.BoolVar(&repair, "repair", false, "Repair drifted reference rows")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		resp, err := client.VerifyLibraryRefs(ctx, &pbv1.VerifyLibraryRefsRequest{Repair: repair})
+		if err != nil {
+			return fmt.Errorf("library verify-refs: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		if _, err := fmt.Fprintf(out, "library verify-refs: checked=%d drift=%d repaired=%d\n",
+			resp.GetChecked(), resp.GetDrift(), resp.GetRepaired()); err != nil {
+			return err
+		}
+		for _, detail := range resp.GetDetails() {
+			if _, err := fmt.Fprintf(out, "drift: %s\n", detail); err != nil {
+				return err
+			}
+		}
+		return nil
+
+	case "import-legacy":
+		fs := flag.NewFlagSet("library import-legacy", flag.ContinueOnError)
+		var (
+			artist      string
+			albumArtist string
+			album       string
+			title       string
+			trackNo     int
+			discNo      int
+			year        int
+			scopeType   string
+			scopeID     string
+			pinID       string
+		)
+		fs.StringVar(&artist, "artist", "", "Artist tag applied to every imported file")
+		fs.StringVar(&albumArtist, "album-artist", "", "Album artist tag")
+		fs.StringVar(&album, "album", "", "Album tag")
+		fs.StringVar(&title, "title", "", "Title tag (single file only)")
+		fs.IntVar(&trackNo, "track", 0, "First track number (incremented per file)")
+		fs.IntVar(&discNo, "disc", 0, "Disc number")
+		fs.IntVar(&year, "year", 0, "Release year")
+		fs.StringVar(&scopeType, "scope-type", "", "Pin scope type")
+		fs.StringVar(&scopeID, "scope-id", "", "Pin scope id")
+		fs.StringVar(&pinID, "pin-id", "", "Client-side idempotency key (single file only)")
+		// The documented shape is `import-legacy <path>... [flags]`, so flags may appear
+		// after the paths even though the standard flag package stops at the first
+		// positional argument.
+		flagArgs, pathArgs := splitTrailingLibraryFlags(args[1:])
+		if err := fs.Parse(flagArgs); err != nil {
+			return err
+		}
+		paths := pathArgs
+		if len(paths) == 0 {
+			return errors.New("usage: peerpolis-cli library import-legacy <absolute-path>... [flags]")
+		}
+		if pinID != "" && len(paths) > 1 {
+			return errors.New("library import-legacy: --pin-id may only be used with a single path")
+		}
+		entries := make([]*pbv1.ImportLibraryLegacyEntry, 0, len(paths))
+		for i, rawPath := range paths {
+			absPath, absErr := filepath.Abs(rawPath)
+			if absErr != nil {
+				return fmt.Errorf("library import-legacy: resolve %q: %w", rawPath, absErr)
+			}
+			entry := &pbv1.ImportLibraryLegacyEntry{
+				Path:        absPath,
+				Artist:      artist,
+				AlbumArtist: albumArtist,
+				Album:       album,
+				Title:       title,
+				DiscNo:      uint32(max(discNo, 0)),
+				Year:        uint32(max(year, 0)),
+				ScopeType:   scopeType,
+				ScopeId:     scopeID,
+				PinId:       pinID,
+			}
+			if trackNo > 0 {
+				entry.TrackNo = uint32(trackNo + i)
+			}
+			entries = append(entries, entry)
+		}
+		resp, err := client.ImportLibraryLegacy(ctx, &pbv1.ImportLibraryLegacyRequest{Entries: entries})
+		if err != nil {
+			return fmt.Errorf("library import-legacy: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		for _, result := range resp.GetResults() {
+			relPath := ""
+			if result.GetItem() != nil {
+				relPath = result.GetItem().GetRelPath()
+			}
+			if _, err := fmt.Fprintf(out, "import\t%s\tstatus=%s\tpin=%s\titem=%s\terror=%s\n",
+				result.GetAbsPath(), result.GetStatus(), result.GetPinId(), relPath, result.GetError()); err != nil {
+				return err
+			}
+		}
+		return nil
+
+	default:
+		return fmt.Errorf("unknown library subcommand %q (expected config, scan, relocate, stats, pins, consolidate, verify-refs, or import-legacy)", args[0])
+	}
+}
+
+// splitTrailingLibraryFlags separates `library import-legacy` flags from positional paths so
+// flags may appear before or after the paths. Every import-legacy flag takes a value.
+func splitTrailingLibraryFlags(args []string) (flagArgs, pathArgs []string) {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			pathArgs = append(pathArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "-") && arg != "-" {
+			flagArgs = append(flagArgs, arg)
+			if !strings.Contains(arg, "=") && i+1 < len(args) {
+				i++
+				flagArgs = append(flagArgs, args[i])
+			}
+			continue
+		}
+		pathArgs = append(pathArgs, arg)
+	}
+	return flagArgs, pathArgs
 }
 
 // runGlobalShareCommand implements `peerpolis-cli global-share ...` (Milestone 12).

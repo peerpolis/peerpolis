@@ -459,3 +459,59 @@ func TestPatchStoragePathsFileRejectsNothing(t *testing.T) {
 		t.Fatalf("no-op patch created a backup: %v", err)
 	}
 }
+
+func TestM19LibraryDirDefaultsOverrideAndPatch(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	paths, err := ResolvePaths(base)
+	if err != nil {
+		t.Fatalf("ResolvePaths: %v", err)
+	}
+	if want := filepath.Join(base, "library"); paths.LibraryDir != want {
+		t.Fatalf("LibraryDir = %q, want %q", paths.LibraryDir, want)
+	}
+	if err := paths.EnsureDirs(); err != nil {
+		t.Fatalf("EnsureDirs: %v", err)
+	}
+	if info, err := os.Stat(paths.LibraryDir); err != nil || !info.IsDir() {
+		t.Fatalf("LibraryDir not created: %v", err)
+	}
+
+	override := filepath.Join(t.TempDir(), "custom-library")
+	paths, err = ResolvePathsWithOverrides(base, StoragePathOverrides{LibraryDir: override})
+	if err != nil {
+		t.Fatalf("ResolvePathsWithOverrides: %v", err)
+	}
+	if paths.LibraryDir != override {
+		t.Fatalf("LibraryDir override = %q, want %q", paths.LibraryDir, override)
+	}
+	if got := paths.StorageOverrides().LibraryDir; got != override {
+		t.Fatalf("StorageOverrides().LibraryDir = %q, want %q", got, override)
+	}
+
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := PatchStoragePathsFile(cfgPath, StoragePathPatch{LibraryDir: &override}); err != nil {
+		t.Fatalf("PatchStoragePathsFile: %v", err)
+	}
+	ov, err := ReadStoragePathsFile(cfgPath)
+	if err != nil {
+		t.Fatalf("ReadStoragePathsFile: %v", err)
+	}
+	if ov.LibraryDir != override {
+		t.Fatalf("read LibraryDir = %q, want %q", ov.LibraryDir, override)
+	}
+
+	cfg := DefaultConfig()
+	cfg.Storage.LibraryDir = override
+	if err := Save(cfgPath, cfg); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	loaded, err := Load(cfgPath)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if loaded.Storage.LibraryDir != override {
+		t.Fatalf("loaded LibraryDir = %q, want %q", loaded.Storage.LibraryDir, override)
+	}
+}

@@ -108,6 +108,21 @@ service DaemonService {
 
   // Milestone 14: External Stream & Transfer Lifecycle Control
   rpc CloseTransfer(CloseTransferRequest) returns (CloseTransferResponse);
+
+  // Milestone 19: Unified Content Library, In-Place Seeding & Storage Deduplication
+  rpc GetLibraryConfig(GetLibraryConfigRequest) returns (GetLibraryConfigResponse);
+  rpc SetLibraryConfig(SetLibraryConfigRequest) returns (SetLibraryConfigResponse);
+  rpc PinLibraryItems(PinLibraryItemsRequest) returns (PinLibraryItemsResponse);
+  rpc UnpinLibraryItems(UnpinLibraryItemsRequest) returns (UnpinLibraryItemsResponse);
+  rpc ListLibraryPins(ListLibraryPinsRequest) returns (ListLibraryPinsResponse);
+  rpc ResolveLibraryPath(ResolveLibraryPathRequest) returns (ResolveLibraryPathResponse);
+  rpc ScanLibraryRoot(ScanLibraryRootRequest) returns (ScanLibraryRootResponse);
+  rpc GetLibraryStats(GetLibraryStatsRequest) returns (GetLibraryStatsResponse);
+  // Client-driven one-time migration of the legacy flat offline directory.
+  rpc ImportLibraryLegacy(ImportLibraryLegacyRequest) returns (ImportLibraryLegacyResponse);
+  // Maintenance surfaces backing `peerpolis-cli library consolidate|verify-refs`.
+  rpc ConsolidateLibrary(ConsolidateLibraryRequest) returns (ConsolidateLibraryResponse);
+  rpc VerifyLibraryRefs(VerifyLibraryRefsRequest) returns (VerifyLibraryRefsResponse);
 }
 
 message PingRequest {}
@@ -1467,6 +1482,204 @@ message SetStorageConfigResponse {
   GetStorageConfigResponse config = 1;
   bool persisted = 2;
   repeated string warnings = 3;
+}
+
+// ---------------------------------------------------------------------------
+// Milestone 19: Unified Content Library
+// ---------------------------------------------------------------------------
+
+message LibraryItemInfo {
+  string item_id = 1;
+  string content_id = 2;             // "sha256:<hex>"
+  bytes pieces_root = 3;             // BEP 52 file root when known (32 bytes)
+  string rel_path = 4;               // POSIX path relative to the library root
+  uint64 size_bytes = 5;
+  string mime_type = 6;
+  string artist = 7;
+  string album_artist = 8;
+  string album = 9;
+  string title = 10;
+  uint32 track_no = 11;
+  uint32 disc_no = 12;
+  uint32 year = 13;
+  string origin = 14;                // torrent|debrid|external|legacy_import
+  string state = 15;                 // present|missing|staging
+  int64 created_at = 16;
+  int64 last_verified_at = 17;
+  bool shared = 18;                  // at least one ref/lease beyond the requester
+}
+
+message LibraryKey {
+  string content_id = 1;             // "sha256:<hex>"
+  bytes pieces_root = 2;             // BEP 52 file root
+  string info_hash = 3;              // Torrent info hash (hex) when resolving by catalog
+  int32 file_index = 4;              // File index within the torrent when info_hash is set
+}
+
+message LibraryPinInfo {
+  string pin_id = 1;
+  string content_id = 2;
+  string pin_kind = 3;               // deliberate|auto_cache|prefetch|pool_seed
+  string scope_type = 4;
+  string scope_id = 5;
+  int64 expires_at = 6;
+  int64 created_at = 7;
+  LibraryItemInfo item = 8;
+}
+
+message PinLibraryItemsRequest {
+  repeated LibraryKey keys = 1;
+  string pin_kind = 2;
+  string scope_type = 3;
+  string scope_id = 4;
+  int64 expires_at = 5;
+}
+
+message PinLibraryItem {
+  bool ok = 1;
+  string pin_id = 2;
+  LibraryItemInfo item = 3;
+  string abs_path = 4;
+  string action = 5;                 // existing|downloaded
+  string error = 6;
+}
+
+message PinLibraryItemsResponse {
+  repeated PinLibraryItem results = 1;
+}
+
+message UnpinLibraryItemsRequest {
+  repeated string pin_ids = 1;
+  repeated string content_ids = 2;
+}
+
+message UnpinLibraryItemsResponse {
+  uint32 removed = 1;
+  uint32 remaining_pins = 2;
+}
+
+message ListLibraryPinsRequest {
+  string pin_kind = 1;               // Empty = all kinds
+  string cursor = 2;                 // Opaque keyset cursor
+  uint32 limit = 3;                  // 0 = daemon default
+}
+
+message ListLibraryPinsResponse {
+  repeated LibraryPinInfo pins = 1;
+  string next_cursor = 2;
+}
+
+message ResolveLibraryPathRequest {
+  LibraryKey key = 1;
+}
+
+message ResolveLibraryPathResponse {
+  bool found = 1;
+  LibraryItemInfo item = 2;
+  string abs_path = 3;
+}
+
+message ScanLibraryRootRequest {
+  bool dry_run = 1;
+}
+
+message ScanLibraryRootResponse {
+  uint32 scanned = 1;
+  uint32 reattached = 2;
+  uint32 missing = 3;
+  uint32 orphans = 4;
+  repeated string warnings = 5;
+}
+
+message GetLibraryConfigRequest {}
+
+message GetLibraryConfigResponse {
+  string library_dir = 1;            // Configured [storage] library_dir
+  string active_library_dir = 2;     // Root actually in use by this process
+  uint64 free_bytes = 3;
+  bool restart_required = 4;
+  string marker_state = 5;           // ok|missing|foreign|unreadable
+}
+
+message SetLibraryConfigRequest {
+  string library_dir = 1;            // Empty = unchanged (absolute path)
+  bool accept_relocation = 2;        // Required to persist a new root
+}
+
+message SetLibraryConfigResponse {
+  GetLibraryConfigResponse config = 1;
+  bool persisted = 2;
+  repeated string warnings = 3;
+}
+
+message GetLibraryStatsRequest {}
+
+message GetLibraryStatsResponse {
+  string library_dir = 1;
+  uint64 items = 2;
+  uint64 bytes = 3;
+  uint64 dedupe_hits = 4;
+  uint64 duplicates_prevented_bytes = 5;
+  uint64 missing = 6;
+  uint64 pins_deliberate = 7;
+  uint64 pins_auto_cache = 8;
+  uint64 pins_prefetch = 9;
+  uint64 reference_leases = 10;
+}
+
+message ImportLibraryLegacyEntry {
+  string path = 1;                   // Absolute path of the legacy offline file
+  string artist = 2;
+  string album_artist = 3;
+  string album = 4;
+  string title = 5;
+  uint32 track_no = 6;
+  uint32 disc_no = 7;
+  uint32 year = 8;
+  string recording_mbid = 9;
+  string scope_type = 10;
+  string scope_id = 11;
+  string pin_id = 12;                // Client-side idempotency key
+}
+
+message ImportLibraryLegacyRequest {
+  repeated ImportLibraryLegacyEntry entries = 1;
+}
+
+message ImportLibraryLegacyResult {
+  string pin_id = 1;
+  string status = 2;                 // imported|duplicate|rejected
+  LibraryItemInfo item = 3;
+  string abs_path = 4;
+  string error = 5;
+}
+
+message ImportLibraryLegacyResponse {
+  repeated ImportLibraryLegacyResult results = 1;
+}
+
+message ConsolidateLibraryRequest {
+  bool dry_run = 1;
+}
+
+message ConsolidateLibraryResponse {
+  uint32 scanned = 1;
+  uint32 converted = 2;
+  uint32 imported = 3;
+  uint32 deleted = 4;
+  uint32 skipped = 5;
+  repeated string warnings = 6;
+}
+
+message VerifyLibraryRefsRequest {
+  bool repair = 1;
+}
+
+message VerifyLibraryRefsResponse {
+  uint32 checked = 1;
+  uint32 drift = 2;
+  uint32 repaired = 3;
+  repeated string details = 4;
 }
 
 // ==========================================

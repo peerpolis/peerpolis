@@ -40,6 +40,7 @@ type Paths struct {
 	ManifestsDir   string
 	GroupPoolDir   string
 	StreamCacheDir string
+	LibraryDir     string
 	ConfigPath     string
 	GRPCSocketPath string
 }
@@ -55,6 +56,8 @@ type StoragePathOverrides struct {
 	GroupPoolDir string
 	// StreamCacheDir overrides Paths.StreamCacheDir when non-empty.
 	StreamCacheDir string
+	// LibraryDir overrides Paths.LibraryDir when non-empty.
+	LibraryDir string
 }
 
 // ResolvePaths computes the PeerPolis directory layout.
@@ -87,6 +90,7 @@ func ResolvePathsWithOverrides(baseDir string, ov StoragePathOverrides) (Paths, 
 	storageDir := filepath.Join(absDataDir, "storage")
 	groupPoolDir := filepath.Join(storageDir, "group_pool")
 	streamCacheDir := filepath.Join(storageDir, "stream_cache")
+	libraryDir := filepath.Join(absDataDir, "library")
 
 	if ov.GroupPoolDir != "" {
 		resolved, err := resolveStorageOverride("storage.pool_dir", ov.GroupPoolDir)
@@ -101,6 +105,13 @@ func ResolvePathsWithOverrides(baseDir string, ov StoragePathOverrides) (Paths, 
 			return Paths{}, err
 		}
 		streamCacheDir = resolved
+	}
+	if ov.LibraryDir != "" {
+		resolved, err := resolveStorageOverride("storage.library_dir", ov.LibraryDir)
+		if err != nil {
+			return Paths{}, err
+		}
+		libraryDir = resolved
 	}
 
 	socketPath := resolveDefaultSocketPath(absDataDir, baseDir)
@@ -118,6 +129,7 @@ func ResolvePathsWithOverrides(baseDir string, ov StoragePathOverrides) (Paths, 
 		ManifestsDir:   filepath.Join(storageDir, "manifests"),
 		GroupPoolDir:   groupPoolDir,
 		StreamCacheDir: streamCacheDir,
+		LibraryDir:     libraryDir,
 		ConfigPath:     filepath.Join(absDataDir, "config.toml"),
 		GRPCSocketPath: socketPath,
 	}, nil
@@ -146,6 +158,9 @@ func (p Paths) StorageOverrides() StoragePathOverrides {
 	if p.StreamCacheDir != "" && p.StreamCacheDir != filepath.Join(p.DataDir, "storage", "stream_cache") {
 		ov.StreamCacheDir = p.StreamCacheDir
 	}
+	if p.LibraryDir != "" && p.LibraryDir != filepath.Join(p.DataDir, "library") {
+		ov.LibraryDir = p.LibraryDir
+	}
 	return ov
 }
 
@@ -155,6 +170,7 @@ func (c Config) StoragePathOverrides() StoragePathOverrides {
 	return StoragePathOverrides{
 		GroupPoolDir:   c.Storage.PoolDir,
 		StreamCacheDir: c.Storage.CacheDir,
+		LibraryDir:     c.Storage.LibraryDir,
 	}
 }
 
@@ -171,6 +187,7 @@ func (p Paths) EnsureDirs() error {
 		{p.ManifestsDir, 0o750},
 		{p.GroupPoolDir, 0o750},
 		{p.StreamCacheDir, 0o750},
+		{p.LibraryDir, 0o750},
 	}
 
 	for _, d := range dirs {
@@ -443,6 +460,9 @@ type StorageConfig struct {
 	// CacheDir overrides the ephemeral stream cache directory. When empty it
 	// defaults to <data_dir>/storage/stream_cache and must be an absolute path.
 	CacheDir string `toml:"cache_dir"`
+	// LibraryDir overrides the unified content library root. When empty it
+	// defaults to <data_dir>/library and must be an absolute path.
+	LibraryDir string `toml:"library_dir"`
 }
 
 // BandwidthConfig configures optional upload/download rate limits (0 = unlimited) and schedule windows.
@@ -584,8 +604,9 @@ func Save(path string, cfg Config) error {
 // config.toml file. A nil field leaves the corresponding key unchanged; a
 // non-nil field replaces the value with a TOML basic string.
 type StoragePathPatch struct {
-	PoolDir  *string
-	CacheDir *string
+	PoolDir    *string
+	CacheDir   *string
+	LibraryDir *string
 }
 
 // ReadStoragePathsFile reads the storage path overrides from the config file at
@@ -601,8 +622,9 @@ func ReadStoragePathsFile(path string) (StoragePathOverrides, error) {
 
 	var doc struct {
 		Storage struct {
-			PoolDir  string `toml:"pool_dir"`
-			CacheDir string `toml:"cache_dir"`
+			PoolDir    string `toml:"pool_dir"`
+			CacheDir   string `toml:"cache_dir"`
+			LibraryDir string `toml:"library_dir"`
 		} `toml:"storage"`
 	}
 	if _, err := toml.Decode(string(data), &doc); err != nil {
@@ -611,6 +633,7 @@ func ReadStoragePathsFile(path string) (StoragePathOverrides, error) {
 	return StoragePathOverrides{
 		GroupPoolDir:   doc.Storage.PoolDir,
 		StreamCacheDir: doc.Storage.CacheDir,
+		LibraryDir:     doc.Storage.LibraryDir,
 	}, nil
 }
 
@@ -626,7 +649,7 @@ func ReadStoragePathsFile(path string) (StoragePathOverrides, error) {
 // file does not exist it is created with mode 0600 and parent directories with
 // mode 0750. A patch with both fields nil is a no-op.
 func PatchStoragePathsFile(path string, patch StoragePathPatch) error {
-	if patch.PoolDir == nil && patch.CacheDir == nil {
+	if patch.PoolDir == nil && patch.CacheDir == nil && patch.LibraryDir == nil {
 		return nil
 	}
 
@@ -762,6 +785,7 @@ func patchStoragePathsLines(lines []configLine, patch StoragePathPatch) ([]confi
 	}{
 		{key: "pool_dir", value: patch.PoolDir},
 		{key: "cache_dir", value: patch.CacheDir},
+		{key: "library_dir", value: patch.LibraryDir},
 	}
 	for _, req := range requested {
 		if req.value == nil {
@@ -844,6 +868,9 @@ func appendStorageTable(lines []configLine, patch StoragePathPatch, eol string) 
 	}
 	if patch.CacheDir != nil {
 		texts = append(texts, "cache_dir = "+quoteTOMLString(*patch.CacheDir))
+	}
+	if patch.LibraryDir != nil {
+		texts = append(texts, "library_dir = "+quoteTOMLString(*patch.LibraryDir))
 	}
 	return appendLinesAtEnd(lines, texts, eol)
 }

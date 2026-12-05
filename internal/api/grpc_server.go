@@ -19,6 +19,7 @@ import (
 	"github.com/peerpolis/peerpolis/internal/diag"
 	"github.com/peerpolis/peerpolis/internal/identity"
 	"github.com/peerpolis/peerpolis/internal/indexer"
+	"github.com/peerpolis/peerpolis/internal/library"
 	ppnet "github.com/peerpolis/peerpolis/internal/network"
 	"github.com/peerpolis/peerpolis/internal/search"
 	"github.com/peerpolis/peerpolis/internal/session"
@@ -55,6 +56,8 @@ type GRPCServer struct {
 	globalShares      *GlobalShareReconciler
 	storageCfg        *storage.StorageConfigService
 	debridSource      *source.Service
+	library           *library.Service
+	libraryConfigPath string
 	protectedPaths    []string
 	httpStreamBaseURL string
 	privateBTAddr     string
@@ -113,6 +116,12 @@ func (s *GRPCServer) AttachDiagnostics(collector *diag.Collector) {
 // AttachDebridSource wires the Milestone 18 owner-account Debrid source role.
 func (s *GRPCServer) AttachDebridSource(svc *source.Service) {
 	s.debridSource = svc
+}
+
+// AttachLibrary wires the Milestone 19 unified content library into the RPC surface.
+func (s *GRPCServer) AttachLibrary(svc *library.Service, configPath string) {
+	s.library = svc
+	s.libraryConfigPath = configPath
 }
 
 // AttachSessionManager wires the Milestone 9 ephemeral Listening Party Manager into the gRPC server.

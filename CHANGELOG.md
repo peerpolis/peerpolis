@@ -10,6 +10,74 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 - Artifact builds are deferred to milestone readiness and landing: `make verify` runs the full verification loop and writes a tree-keyed marker, `scripts/milestone.sh finish` refuses to land without it, and the `post-merge` landing build refreshes `bin/*`. The per-commit `post-commit` hook is removed because a rebase replays it once per commit (and `git commit --amend` fires it too); `PEERPOLIS_SKIP_VERIFY_GATE=1` and `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` remain emergency-only escape hatches.
 
+## [0.19.0] - 2026-12-05
+
+### Milestone
+
+Milestone 19 — Unified Content Library, In-Place Seeding & Storage Deduplication
+([SPEC.md §8 M19](SPEC.md#milestone-19-core-repo-unified-content-library-in-place-seeding--storage-deduplication)).
+
+### Added
+
+- `internal/library`, the daemon-owned unified content library: deterministic
+  `Album Artist/Album [Year]/NN - Title` naming, torrent-tree preservation for
+  non-album releases (`Artist/<torrent>/…` or `_Other/<torrent>/…`), NFC
+  sanitization with 120-byte component caps, case-insensitive ` (2)` collision
+  suffixes, streaming `sha256:<hex>` content identity, per-album
+  `.peerpolis-album.json` sidecars, pins (`deliberate`, `auto_cache`,
+  `prefetch`, `pool_seed`), references, move-tolerant scanning with
+  sidecar recovery, one-time legacy offline import, pool consolidation, and
+  reference-drift verification/repair.
+- Migration `008_unified_library.sql`: `library_items`, `library_refs`,
+  `library_pins`, `storage_leases.mode`/`content_id`, and
+  `storage_layout.library_dir`.
+- Staging under `<library>/_staging/<transfer_id>/` with atomic rename
+  promotion, dedupe at pin resolution, promotion, and pool consolidation, and
+  TTL eviction limited to staging.
+- Reference pool leases: a manifest whose files are all held by the library is
+  seeded in place through a read-only storage rooted at the library (via
+  `RegisterReadOnlySource`) instead of being copied into `group_pool/`; the
+  lease records `mode='reference'`, `content_id`, and the canonical path, and
+  eviction removes only the lease/ref.
+- Local gRPC surface: `GetLibraryConfig`, `SetLibraryConfig`,
+  `PinLibraryItems`, `UnpinLibraryItems`, `ListLibraryPins`,
+  `ResolveLibraryPath`, `ScanLibraryRoot`, `GetLibraryStats`,
+  `ImportLibraryLegacy`, `ConsolidateLibrary`, and `VerifyLibraryRefs`;
+  `PinLibraryItems` downloads a missing file through `OpenStream` into staging
+  and promotes it into the library.
+- CLI: `peerpolis-cli library scan|relocate|stats|pins|consolidate|verify-refs|import-legacy`.
+- `[storage] library_dir` configuration (absolute, restart-only) and
+  `GetLibraryConfig`/`SetLibraryConfig` validation with `accept_relocation`.
+
+### Changed
+
+- A deliberate download, album auto-cache, prefetch, Debrid fill, and pool seed
+  of the same content now reference one physical file; pool leases for held
+  content no longer duplicate bytes.
+- `StorageGC` protects the library root and reference-lease paths and excludes
+  reference leases from pool byte accounting and LRU budget eviction.
+- Pool quota accounting reads `storage_leases.mode` and treats reference leases
+  as seeding, not donated storage.
+
+### Fixed
+
+- Offline pins no longer cost a second daemon copy under `stream_cache` plus a
+  client copy, and moving/renaming a file inside the library no longer breaks
+  the share: `ScanLibraryRoot` re-attaches by content hash and marks files
+  moved outside `missing` without deleting pins.
+- Legacy flat offline directories can be imported idempotently; a duplicate
+  import returns `duplicate` instead of creating a second item.
+
+### Verification
+
+- `make proto-check`, `CGO_ENABLED=0 go build ./...`, full and `-race` test
+  suites, `gofmt`, `go vet`, and `GOFLAGS=-p=1 make verify`.
+- Milestone 19 tests cover canonical naming, sanitization/collisions, one-copy
+  pin/cache/dedupe behavior, reference leases and their eviction, re-pin after
+  deletion, move re-attachment, missing-outside-root, idempotent legacy import,
+  atomic staging promotion, zero-ref GC, ref-drift repair, sidecar recovery,
+  root guards, and library-aware GC.
+
 ## [0.18.0] - 2026-12-05
 
 ### Milestone

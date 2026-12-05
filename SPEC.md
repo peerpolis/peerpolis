@@ -399,13 +399,24 @@ The daemon (`peerpolisd`) exposes two local interfaces bound to `127.0.0.1` or a
 │   └── device.cert.pb          # Signed DeviceCertificate
 ├── db/
 │   └── peerpolis.db            # SQLite3 (WAL mode) + FTS5 Search Index
+├── library/                    # Unified content library (Milestone 19): one physical file per content
+│   ├── .peerpolis-storage      # Ownership marker + store_uuid
+│   ├── _staging/<transfer_id>/ # Partial downloads; never indexed, never shared, TTL-managed
+│   ├── <Album Artist>/<Album> [<Year>]/
+│   │   ├── 01 - <Title>.flac
+│   │   ├── 2-03 - <Title>.flac # Disc prefix only when disc_no > 1
+│   │   └── .peerpolis-album.json
+│   ├── <Artist>/<Torrent Name>/…        # Non-album/discography releases keep the torrent tree
+│   └── _Other/<Torrent Name>/…          # Non-music or unrecognisable releases
 ├── storage/
 │   ├── manifests/              # Raw .torrent (BEP 52 / Hybrid) & ContentManifest blobs
 │   ├── group_pool/             # Donated collective storage pool (proactively seeded group files)
-│   └── stream_cache/           # Ephemeral streaming read-ahead cache (TTL-managed)
+│   └── stream_cache/           # Ephemeral staging fallback for external/Debrid streams (TTL-managed)
 └── config.toml                 # Listen ports, per-group storage caps, bandwidth limits, UI bindings
 ```
 *(User-owned shared folders—e.g., `~/work`, `~/Music`—remain in their original filesystem paths and are read in-place without duplication.)*
+
+The library is the single daemon-owned home for media bytes. A deliberate download, album auto-cache, next-track prefetch, Debrid fill, and collective pool seed of the same content all reference **one physical file**; content identity is `sha256(file bytes)` with the BEP 52 `pieces_root` indexed alongside it when known. Pool leases for content already held by the library are `mode='reference'` and seed the library path in place instead of copying it into `group_pool/`. Staging lives under the same root and shares its filesystem so promotion is an atomic rename; the scanner re-attaches files moved or renamed *inside* the root by confirming their content hash, and marks files moved outside `missing` without dropping their pins.
 
 `config.toml` may override the managed storage roots with absolute paths:
 
@@ -413,6 +424,7 @@ The daemon (`peerpolisd`) exposes two local interfaces bound to `127.0.0.1` or a
 [storage]
 pool_dir  = "/mnt/bigdisk/peerpolis/group_pool"   # empty/absent = <data_dir>/storage/group_pool
 cache_dir = "/mnt/ssd/peerpolis/stream_cache"     # empty/absent = <data_dir>/storage/stream_cache
+library_dir = "/mnt/bigdisk/peerpolis/library"    # empty/absent = <data_dir>/library
 ```
 
 Path changes are **restart-only** and never move or delete existing files. Every managed root carries a daemon-owned `.peerpolis-storage` ownership marker (`store_uuid`); `StorageGC` and the integrity auditor refuse to sweep a root they cannot prove they own, so a misconfigured root can never be garbage-collected as if it were cache. `data_dir` is not overridable at runtime.
@@ -641,6 +653,56 @@ CREATE TABLE storage_layout (
 -- share_mounts gains a single nullable provenance column (NULL = explicit mount).
 ALTER TABLE share_mounts ADD COLUMN global_share_id TEXT
     REFERENCES global_share_mounts(global_share_id) ON DELETE RESTRICT;
+```
+
+Milestone 19 adds the unified library index, references, pins, and lease modes (`008_unified_library.sql`):
+
+```sql
+CREATE TABLE library_items (
+    item_id          TEXT PRIMARY KEY,
+    content_id       TEXT NOT NULL UNIQUE,           -- "sha256:" || hex(sha256(file bytes))
+    pieces_root      BLOB,                           -- BEP 52 SHA-256 file root when known
+    rel_path         TEXT NOT NULL UNIQUE,           -- POSIX path relative to the library root
+    size_bytes       INTEGER NOT NULL,
+    mime_type        TEXT NOT NULL DEFAULT '',
+    artist           TEXT NOT NULL DEFAULT '',
+    album_artist     TEXT NOT NULL DEFAULT '',
+    album            TEXT NOT NULL DEFAULT '',
+    title            TEXT NOT NULL DEFAULT '',
+    track_no         INTEGER NOT NULL DEFAULT 0,
+    disc_no          INTEGER NOT NULL DEFAULT 0,
+    year             INTEGER NOT NULL DEFAULT 0,
+    origin           TEXT NOT NULL,                  -- torrent|debrid|external|legacy_import
+    origin_ref       TEXT NOT NULL DEFAULT '',
+    state            TEXT NOT NULL DEFAULT 'present',-- present|missing|staging
+    created_at       INTEGER NOT NULL,
+    last_verified_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX idx_library_pieces_root ON library_items(pieces_root) WHERE pieces_root IS NOT NULL;
+
+-- References held by manifests, playlists, active streams, and pool leases.
+CREATE TABLE library_refs (
+    content_id TEXT NOT NULL, ref_kind TEXT NOT NULL, ref_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL, PRIMARY KEY (content_id, ref_kind, ref_id)
+);
+
+-- Durable pins: a content with an active pin is never evicted.
+CREATE TABLE library_pins (
+    pin_id     TEXT PRIMARY KEY,
+    content_id TEXT NOT NULL,
+    pin_kind   TEXT NOT NULL,                        -- deliberate|auto_cache|prefetch|pool_seed
+    scope_type TEXT NOT NULL DEFAULT '',
+    scope_id   TEXT NOT NULL DEFAULT '',
+    expires_at INTEGER NOT NULL DEFAULT 0,           -- 0 = no expiry
+    created_at INTEGER NOT NULL
+);
+
+-- Pool leases either copy bytes or reference a library file in place.
+ALTER TABLE storage_leases ADD COLUMN mode TEXT NOT NULL DEFAULT 'copy';
+ALTER TABLE storage_leases ADD COLUMN content_id TEXT NOT NULL DEFAULT '';
+
+-- Observed library root; configured paths continue to live in config.toml.
+ALTER TABLE storage_layout ADD COLUMN library_dir TEXT NOT NULL DEFAULT '';
 ```
 
 ---
@@ -1039,3 +1101,16 @@ Development is structured into seven incremental milestones. Each milestone prod
   * **Retention:** verified source caches are marked and excluded from idle stream-cache eviction until the retention deadline or budget pressure, while remaining owner-local (`stream_cache`) and never entering `group_pool` or the collective pool.
   * **Policy exclusions:** remote search is rejected; a direct relayed byte-stream variant is deferred; account/key/signed-URL sharing is not implemented.
 * **Verification:** Hermetic tests under `CGO_ENABLED=0` and `-race`: hash/metainfo validation, frame caps, certificate and timestamp rejection, allowlist/open policy, per-requester quotas, bounded queue/dedupe, fill dispatch, verified-transfer state transitions, budget counters, retention keep/release/expiry, category-only error mapping, config defaults/TOML, and gRPC handler preconditions; the full repository suite and `make verify` must pass. Documentation in `docs/debrid-gateway/` records the approved model, the residual provider-terms risk, deployment constraints (home device, not VPS/cloud), and the deferred relay.
+
+### Milestone 19 (Core Repo): Unified Content Library, In-Place Seeding & Storage Deduplication
+* **Goal:** One daemon-owned library root holds every media byte exactly once — deliberate downloads, album auto-cache, prefetch, Debrid fills, and proactive pool seeding — laid out in a stable, human-readable `Artist/Album/Track` hierarchy, seeded in place, and deduplicated by content identity so re-pinning, cross-release album caching, and group seeding never create a second copy. Moves and renames by the user *inside* the root are recoverable instead of losing the share.
+* **Packages:** `proto/peerpolis/v1/api.proto`, `internal/library/` (new: `layout.go`, `naming.go`, `identity.go`, `store.go`, `service.go`, `stage.go`, `scan.go`, `sidecar.go`, `import_legacy.go`, `consolidate.go`), `internal/data/` (`library.go`, `swarm_engine.go` resolver hooks), `internal/contract/engine.go` (reference leases), `internal/storage/` (`008_unified_library.sql`, `gc.go`, layout marker), `internal/api/grpc_server.go`, `cmd/peerpolis-cli`, `pkg/node/`, `internal/config/`.
+* **Deliverables:**
+  * **Library root & layout:** `<data_dir>/library` (override `[storage] library_dir`, restart-only, validated, carrying the `.peerpolis-storage` ownership marker), `_staging/<transfer_id>/` for partials, `Artist/Album [Year]/NN - Title.<ext>`, a `.peerpolis-album.json` sidecar per album directory (album identity, per-file content ids, origin, pin summary), `Various Artists` for compilations, disc prefixes for multi-disc releases, and torrent-tree preservation (`Artist/<torrent name>/…` or `_Other/<torrent name>/…`) when a release is not album-shaped.
+  * **Content identity & dedupe:** `content_id = sha256(file bytes)` is the universal identity; `pieces_root` is stored and uniquely indexed when known. A resolve that matches **either** key returns the existing item instead of writing a copy. `library_items`, `library_refs`, and `library_pins` (`deliberate|auto_cache|prefetch|pool_seed`) govern retention; physical deletion happens only at zero references.
+  * **In-place seeding (reference leases):** `storage_leases` gains `mode` (`copy|reference`) and `content_id`; a reference lease seeds the library file directly through `RegisterReadOnlySource`, so the collective pool never duplicates content the peer already holds. Pool-owned copies remain only for content absent from the library.
+  * **Streaming promotion:** external, Debrid, and isolated streaming write into `_staging/`; on hash-verified completion the file is atomically promoted to its canonical library path (deferred until open readers close where the platform forbids rename-with-open), and TTL eviction applies only to staging.
+  * **Move tolerance:** `ScanLibraryRoot` walks the root, re-attaches moved/renamed files by sidecar plus content hash, marks unrecoverable items `missing` without deleting pins, and never re-downloads a file that still exists elsewhere in the root.
+  * **RPC surface:** `GetLibraryConfig`/`SetLibraryConfig`, `PinLibraryItems`, `UnpinLibraryItems`, `ListLibraryPins`, `ResolveLibraryPath`, `ScanLibraryRoot`, `GetLibraryStats`, `ImportLibraryLegacy`, `ConsolidateLibrary`, `VerifyLibraryRefs`; CLI `library scan|relocate|stats|pins|consolidate|verify-refs|import-legacy`.
+  * **One-time consolidation:** `library importLegacy` ingests the client's flat offline files (the daemon hashes each file locally), and pool leases whose content matches a library item are rewritten to reference leases before the duplicate is removed (dry-run first, refcount-guarded, never touching `share_mounts`).
+* **Verification:** Hermetic tests under `CGO_ENABLED=0` and `-race` proving: exactly one physical file after pin → auto-cache → Debrid fill → group pool seeding of the same content; a reference lease seeds a library path without copying and a second node downloads from it; re-pinning after deletion does not resurrect duplicates; a file moved within the root is re-attached by `ScanLibraryRoot`; legacy flat-offline import is idempotent; staging promotion and TTL never touch canonical items; GC deletes only zero-reference items. `make verify` passes.
