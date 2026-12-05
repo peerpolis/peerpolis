@@ -82,3 +82,54 @@ func TestM18_3DiscoveryDisabledByDefault(t *testing.T) {
 	}
 	_ = context.Background()
 }
+
+type fakeGroupTopics struct {
+	base string
+	ok   bool
+}
+
+func (f fakeGroupTopics) SourceDiscoveryTopic(_ context.Context, groupID string) (string, bool) {
+	if !f.ok {
+		return "", false
+	}
+	return f.base + "/" + groupID, true
+}
+
+func TestM18_4GroupScopedDiscovery(t *testing.T) {
+	oldInterval := discoveryPublishInterval
+	discoveryPublishInterval = 100 * time.Millisecond
+	t.Cleanup(func() { discoveryPublishInterval = oldInterval })
+	provider := fakeGroupTopics{base: "/peerpolis/source-ad/1.0.0/group", ok: true}
+	transfers := newFakeTransfers()
+	owner := startSourceNode(t, Config{
+		Enabled: true, Policy: "open",
+		DiscoveryGroups: []string{"group-1"}, AdvertiseGroups: []string{"group-1"},
+	}, transfers, newFakeRetention(), "group-owner",
+		func(d *Deps) { d.Groups = provider })
+	viewer := startSourceNode(t, Config{DiscoveryGroups: []string{"group-1"}}, transfers, newFakeRetention(), "group-viewer",
+		func(d *Deps) { d.Groups = provider })
+	viewer.connect(t, owner)
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, p := range viewer.svc.ListDiscoveredSourcePeers(false) {
+			if p.GetPeerId() == owner.host.PeerID().String() &&
+				p.GetScope() == pbv1.DebridSourceAdScope_DEBRID_SOURCE_AD_SCOPE_GROUP &&
+				p.GetGroupId() == "group-1" && p.GetVerified() {
+				return
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("group-scoped advertisement did not propagate")
+}
+
+func TestM18_4GroupScopeRequiresTopicProvider(t *testing.T) {
+	node := startSourceNode(t, Config{Enabled: true, Policy: "open", DiscoveryGroups: []string{"g"}}, newFakeTransfers(), newFakeRetention(), "group-none")
+	cfg := node.svc.DiscoveryConfig()
+	if len(cfg.DiscoveryGroups) != 1 {
+		t.Fatalf("config groups = %+v", cfg)
+	}
+	if got := node.svc.ListDiscoveredSourcePeers(true); len(got) != 0 {
+		t.Fatalf("no discovery expected without provider: %+v", got)
+	}
+}

@@ -151,8 +151,14 @@ carries only the peer ID, UserID, bounded public addresses and capability flags
   peer binding are verified before the peer appears in the verified list.
 
 Discovery only lists peers. Requesting content remains explicit; allowlist,
-budgets and dial authorization are unchanged. Group-scoped discovery (a topic
-derived from `GroupSecret`) is deferred to M18.4.
+budgets and dial authorization are unchanged.
+
+**Group scope (M18.4):** `[source] discovery_groups` / `advertise_groups` join a
+topic derived as `HMAC-SHA256(GroupSecret, "peerpolis/source-ad/v1|groupID")`
+under `/peerpolis/source-ad/1.0.0/group/<hex>`. Only members holding the group
+secret can derive/subscribe/publish, so membership is the access control and no
+group ID appears on the public topic. Public-tier groups (no secret) and groups
+that are not joined are skipped.
 
 ## Verification and retention
 

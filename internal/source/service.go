@@ -43,9 +43,11 @@ type Config struct {
 	RetentionSeconds   uint64
 	MaxCacheBytes      uint64
 	FillTimeoutSeconds uint64
-	// Milestone 18.3 signed discovery (global opt-in + grants).
+	// Milestone 18.3/18.4 signed discovery.
 	DiscoverGlobal  bool
 	AdvertiseGlobal bool
+	DiscoveryGroups []string
+	AdvertiseGroups []string
 	// Milestone 18.1 lifecycle bounds.
 	VerificationGraceSeconds uint64
 	HistoryRetentionSeconds  uint64
@@ -81,6 +83,9 @@ type Deps struct {
 	MetaInfo      MetaInfoResolver
 	CloseTransfer func(ctx context.Context, in data.CloseTransferInput) (*data.CloseTransferResult, error)
 	Store         Store
+	// Groups derives group-secret-scoped discovery topics (M18.4); nil hides
+	// group-scoped discovery.
+	Groups GroupTopicProvider
 }
 
 // Service coordinates the optional owner-account Debrid source role.

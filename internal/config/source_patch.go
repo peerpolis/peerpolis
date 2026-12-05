@@ -8,6 +8,18 @@ import (
 	"strings"
 )
 
+func formatTOMLStringArray(values []string) string {
+	quoted := make([]string, 0, len(values))
+	for _, v := range values {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		quoted = append(quoted, quoteTOMLString(v))
+	}
+	return "[" + strings.Join(quoted, ", ") + "]"
+}
+
 // PatchSourceConfigFile writes the [source] table of the TOML file at path
 // without re-encoding the rest of the document: comments, blank lines, key
 // order and other tables are preserved verbatim. The caller must normalize and
@@ -64,6 +76,8 @@ func sourceConfigLines(cfg SourceConfig) [][2]string {
 		{"history_max_entries", strconv.Itoa(cfg.HistoryMaxEntries)},
 		{"discover_global", strconv.FormatBool(cfg.DiscoverGlobal)},
 		{"advertise_global", strconv.FormatBool(cfg.AdvertiseGlobal)},
+		{"discovery_groups", formatTOMLStringArray(cfg.DiscoveryGroups)},
+		{"advertise_groups", formatTOMLStringArray(cfg.AdvertiseGroups)},
 	}
 }
 

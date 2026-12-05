@@ -75,6 +75,8 @@ func sourceConfigFromService(in source.Config) config.SourceConfig {
 		HistoryMaxEntries:        in.HistoryMaxEntries,
 		DiscoverGlobal:           in.DiscoverGlobal,
 		AdvertiseGlobal:          in.AdvertiseGlobal,
+		DiscoveryGroups:          append([]string(nil), in.DiscoveryGroups...),
+		AdvertiseGroups:          append([]string(nil), in.AdvertiseGroups...),
 	}
 }
 
@@ -98,6 +100,8 @@ func sourceConfigToProto(cfg config.SourceConfig) *pbv1.DebridSourceConfig {
 		HistoryMaxEntries:        uint32(cfg.HistoryMaxEntries),
 		DiscoverGlobal:           cfg.DiscoverGlobal,
 		AdvertiseGlobal:          cfg.AdvertiseGlobal,
+		DiscoveryGroups:          append([]string(nil), cfg.DiscoveryGroups...),
+		AdvertiseGroups:          append([]string(nil), cfg.AdvertiseGroups...),
 	}
 }
 
@@ -127,5 +131,7 @@ func sourceConfigFromProto(in *pbv1.DebridSourceConfig) config.SourceConfig {
 		HistoryMaxEntries:        int(in.GetHistoryMaxEntries()),
 		DiscoverGlobal:           in.GetDiscoverGlobal(),
 		AdvertiseGlobal:          in.GetAdvertiseGlobal(),
+		DiscoveryGroups:          append([]string(nil), in.GetDiscoveryGroups()...),
+		AdvertiseGroups:          append([]string(nil), in.GetAdvertiseGroups()...),
 	}
 }

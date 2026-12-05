@@ -406,6 +406,8 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		HistoryMaxEntries:        fileCfg.Source.HistoryMaxEntries,
 		DiscoverGlobal:           fileCfg.Source.DiscoverGlobal,
 		AdvertiseGlobal:          fileCfg.Source.AdvertiseGlobal,
+		DiscoveryGroups:          append([]string(nil), fileCfg.Source.DiscoveryGroups...),
+		AdvertiseGroups:          append([]string(nil), fileCfg.Source.AdvertiseGroups...),
 	}, source.Deps{
 		Host:         host,
 		Identity:     id,
@@ -419,6 +421,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		MetaInfo:      swarmEngine,
 		CloseTransfer: swarmEngine.CloseTransfer,
 		Store:         sourceStore,
+		Groups:        groupMgr,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("init debrid source role: %w", err)

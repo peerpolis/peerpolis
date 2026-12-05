@@ -96,7 +96,7 @@ func TestPatchSourceConfigFileAppendsMissingTable(t *testing.T) {
 	if !strings.Contains(text, "[source]") || !strings.Contains(text, "enabled = false") {
 		t.Fatalf("source table not appended:\n%s", text)
 	}
-	if !strings.HasSuffix(text, "advertise_global = false") {
+	if !strings.HasSuffix(text, "advertise_groups = []") {
 		t.Fatalf("unexpected trailing newline/content:\n%s", text)
 	}
 }

@@ -1917,6 +1917,8 @@ message DebridSourceConfig {
   // Milestone 18.3 discovery preferences (live; persisted to [source]).
   bool discover_global = 17;
   bool advertise_global = 18;
+  repeated string discovery_groups = 19;
+  repeated string advertise_groups = 20;
 }
 
 message GetDebridSourceConfigRequest {}
@@ -1946,6 +1948,7 @@ enum DebridSourceAdScope {
   DEBRID_SOURCE_AD_SCOPE_UNSPECIFIED = 0;
   DEBRID_SOURCE_AD_SCOPE_GLOBAL = 1;
   DEBRID_SOURCE_AD_SCOPE_GRANT = 2;
+  DEBRID_SOURCE_AD_SCOPE_GROUP = 3;
 }
 
 message DebridSourceAdvertisement {
@@ -1959,6 +1962,9 @@ message DebridSourceAdvertisement {
   int64 expires_at_ms = 8;
   bytes device_cert = 9;
   bytes signature = 10;
+  // Group scope only: the public group id whose secret-derived topic carried
+  // this advertisement. Empty for GLOBAL/GRANT scopes.
+  string group_id = 11;
 }
 
 message DiscoveredSourcePeer {
@@ -1970,6 +1976,7 @@ message DiscoveredSourcePeer {
   int64 issued_at_ms = 6;
   int64 expires_at_ms = 7;
   bool verified = 8;
+  string group_id = 9;
 }
 
 message GetDebridSourceDiscoveryConfigRequest {}
@@ -1978,17 +1985,23 @@ message GetDebridSourceDiscoveryConfigResponse {
   bool discover_global = 1;
   bool advertise_global = 2;
   repeated string warnings = 3;
+  repeated string discovery_groups = 4;
+  repeated string advertise_groups = 5;
 }
 
 message SetDebridSourceDiscoveryConfigRequest {
   bool discover_global = 1;
   bool advertise_global = 2;
+  repeated string discovery_groups = 3;
+  repeated string advertise_groups = 4;
 }
 
 message SetDebridSourceDiscoveryConfigResponse {
   bool discover_global = 1;
   bool advertise_global = 2;
   repeated string warnings = 3;
+  repeated string discovery_groups = 4;
+  repeated string advertise_groups = 5;
 }
 
 message ListDiscoveredSourcePeersRequest {

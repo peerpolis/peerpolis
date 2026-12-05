@@ -271,8 +271,10 @@ type SourceConfig struct {
 	HistoryRetentionSeconds uint64 `toml:"history_retention_seconds"`
 	HistoryMaxEntries       int    `toml:"history_max_entries"`
 	// Milestone 18.3 signed discovery. Both default off.
-	DiscoverGlobal  bool `toml:"discover_global"`
-	AdvertiseGlobal bool `toml:"advertise_global"`
+	DiscoverGlobal  bool     `toml:"discover_global"`
+	AdvertiseGlobal bool     `toml:"advertise_global"`
+	DiscoveryGroups []string `toml:"discovery_groups"`
+	AdvertiseGroups []string `toml:"advertise_groups"`
 }
 
 // Normalize fills zero values with conservative defaults.
@@ -320,6 +322,28 @@ func (c *SourceConfig) Normalize() {
 	if c.HistoryMaxEntries <= 0 {
 		c.HistoryMaxEntries = DefaultSourceHistoryMaxEntries
 	}
+	c.DiscoveryGroups = normalizeSourceGroupIDs(c.DiscoveryGroups)
+	c.AdvertiseGroups = normalizeSourceGroupIDs(c.AdvertiseGroups)
+}
+
+func normalizeSourceGroupIDs(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+		if len(out) >= 32 {
+			break
+		}
+	}
+	return out
 }
 
 // Validate checks the normalized source settings.

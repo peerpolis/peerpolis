@@ -1482,6 +1482,7 @@ const (
 	DebridSourceAdScope_DEBRID_SOURCE_AD_SCOPE_UNSPECIFIED DebridSourceAdScope = 0
 	DebridSourceAdScope_DEBRID_SOURCE_AD_SCOPE_GLOBAL      DebridSourceAdScope = 1
 	DebridSourceAdScope_DEBRID_SOURCE_AD_SCOPE_GRANT       DebridSourceAdScope = 2
+	DebridSourceAdScope_DEBRID_SOURCE_AD_SCOPE_GROUP       DebridSourceAdScope = 3
 )
 
 // Enum value maps for DebridSourceAdScope.
@@ -1490,11 +1491,13 @@ var (
 		0: "DEBRID_SOURCE_AD_SCOPE_UNSPECIFIED",
 		1: "DEBRID_SOURCE_AD_SCOPE_GLOBAL",
 		2: "DEBRID_SOURCE_AD_SCOPE_GRANT",
+		3: "DEBRID_SOURCE_AD_SCOPE_GROUP",
 	}
 	DebridSourceAdScope_value = map[string]int32{
 		"DEBRID_SOURCE_AD_SCOPE_UNSPECIFIED": 0,
 		"DEBRID_SOURCE_AD_SCOPE_GLOBAL":      1,
 		"DEBRID_SOURCE_AD_SCOPE_GRANT":       2,
+		"DEBRID_SOURCE_AD_SCOPE_GROUP":       3,
 	}
 )
 
@@ -15676,8 +15679,10 @@ type DebridSourceConfig struct {
 	HistoryRetentionSeconds  uint64                 `protobuf:"varint,15,opt,name=history_retention_seconds,json=historyRetentionSeconds,proto3" json:"history_retention_seconds,omitempty"`
 	HistoryMaxEntries        uint32                 `protobuf:"varint,16,opt,name=history_max_entries,json=historyMaxEntries,proto3" json:"history_max_entries,omitempty"`
 	// Milestone 18.3 discovery preferences (live; persisted to [source]).
-	DiscoverGlobal  bool `protobuf:"varint,17,opt,name=discover_global,json=discoverGlobal,proto3" json:"discover_global,omitempty"`
-	AdvertiseGlobal bool `protobuf:"varint,18,opt,name=advertise_global,json=advertiseGlobal,proto3" json:"advertise_global,omitempty"`
+	DiscoverGlobal  bool     `protobuf:"varint,17,opt,name=discover_global,json=discoverGlobal,proto3" json:"discover_global,omitempty"`
+	AdvertiseGlobal bool     `protobuf:"varint,18,opt,name=advertise_global,json=advertiseGlobal,proto3" json:"advertise_global,omitempty"`
+	DiscoveryGroups []string `protobuf:"bytes,19,rep,name=discovery_groups,json=discoveryGroups,proto3" json:"discovery_groups,omitempty"`
+	AdvertiseGroups []string `protobuf:"bytes,20,rep,name=advertise_groups,json=advertiseGroups,proto3" json:"advertise_groups,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -15836,6 +15841,20 @@ func (x *DebridSourceConfig) GetAdvertiseGlobal() bool {
 		return x.AdvertiseGlobal
 	}
 	return false
+}
+
+func (x *DebridSourceConfig) GetDiscoveryGroups() []string {
+	if x != nil {
+		return x.DiscoveryGroups
+	}
+	return nil
+}
+
+func (x *DebridSourceConfig) GetAdvertiseGroups() []string {
+	if x != nil {
+		return x.AdvertiseGroups
+	}
+	return nil
 }
 
 type GetDebridSourceConfigRequest struct {
@@ -16047,17 +16066,20 @@ func (x *SetDebridSourceConfigResponse) GetWarnings() []string {
 }
 
 type DebridSourceAdvertisement struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Version       uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
-	PeerId        string                 `protobuf:"bytes,2,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
-	UserId        string                 `protobuf:"bytes,3,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	Addresses     []string               `protobuf:"bytes,4,rep,name=addresses,proto3" json:"addresses,omitempty"`
-	Capabilities  []string               `protobuf:"bytes,5,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
-	Scope         DebridSourceAdScope    `protobuf:"varint,6,opt,name=scope,proto3,enum=peerpolis.v1.DebridSourceAdScope" json:"scope,omitempty"`
-	IssuedAtMs    int64                  `protobuf:"varint,7,opt,name=issued_at_ms,json=issuedAtMs,proto3" json:"issued_at_ms,omitempty"`
-	ExpiresAtMs   int64                  `protobuf:"varint,8,opt,name=expires_at_ms,json=expiresAtMs,proto3" json:"expires_at_ms,omitempty"`
-	DeviceCert    []byte                 `protobuf:"bytes,9,opt,name=device_cert,json=deviceCert,proto3" json:"device_cert,omitempty"`
-	Signature     []byte                 `protobuf:"bytes,10,opt,name=signature,proto3" json:"signature,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Version      uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	PeerId       string                 `protobuf:"bytes,2,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
+	UserId       string                 `protobuf:"bytes,3,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	Addresses    []string               `protobuf:"bytes,4,rep,name=addresses,proto3" json:"addresses,omitempty"`
+	Capabilities []string               `protobuf:"bytes,5,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	Scope        DebridSourceAdScope    `protobuf:"varint,6,opt,name=scope,proto3,enum=peerpolis.v1.DebridSourceAdScope" json:"scope,omitempty"`
+	IssuedAtMs   int64                  `protobuf:"varint,7,opt,name=issued_at_ms,json=issuedAtMs,proto3" json:"issued_at_ms,omitempty"`
+	ExpiresAtMs  int64                  `protobuf:"varint,8,opt,name=expires_at_ms,json=expiresAtMs,proto3" json:"expires_at_ms,omitempty"`
+	DeviceCert   []byte                 `protobuf:"bytes,9,opt,name=device_cert,json=deviceCert,proto3" json:"device_cert,omitempty"`
+	Signature    []byte                 `protobuf:"bytes,10,opt,name=signature,proto3" json:"signature,omitempty"`
+	// Group scope only: the public group id whose secret-derived topic carried
+	// this advertisement. Empty for GLOBAL/GRANT scopes.
+	GroupId       string `protobuf:"bytes,11,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -16162,6 +16184,13 @@ func (x *DebridSourceAdvertisement) GetSignature() []byte {
 	return nil
 }
 
+func (x *DebridSourceAdvertisement) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
 type DiscoveredSourcePeer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	PeerId        string                 `protobuf:"bytes,1,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
@@ -16172,6 +16201,7 @@ type DiscoveredSourcePeer struct {
 	IssuedAtMs    int64                  `protobuf:"varint,6,opt,name=issued_at_ms,json=issuedAtMs,proto3" json:"issued_at_ms,omitempty"`
 	ExpiresAtMs   int64                  `protobuf:"varint,7,opt,name=expires_at_ms,json=expiresAtMs,proto3" json:"expires_at_ms,omitempty"`
 	Verified      bool                   `protobuf:"varint,8,opt,name=verified,proto3" json:"verified,omitempty"`
+	GroupId       string                 `protobuf:"bytes,9,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -16262,6 +16292,13 @@ func (x *DiscoveredSourcePeer) GetVerified() bool {
 	return false
 }
 
+func (x *DiscoveredSourcePeer) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
 type GetDebridSourceDiscoveryConfigRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -16303,6 +16340,8 @@ type GetDebridSourceDiscoveryConfigResponse struct {
 	DiscoverGlobal  bool                   `protobuf:"varint,1,opt,name=discover_global,json=discoverGlobal,proto3" json:"discover_global,omitempty"`
 	AdvertiseGlobal bool                   `protobuf:"varint,2,opt,name=advertise_global,json=advertiseGlobal,proto3" json:"advertise_global,omitempty"`
 	Warnings        []string               `protobuf:"bytes,3,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	DiscoveryGroups []string               `protobuf:"bytes,4,rep,name=discovery_groups,json=discoveryGroups,proto3" json:"discovery_groups,omitempty"`
+	AdvertiseGroups []string               `protobuf:"bytes,5,rep,name=advertise_groups,json=advertiseGroups,proto3" json:"advertise_groups,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -16358,10 +16397,26 @@ func (x *GetDebridSourceDiscoveryConfigResponse) GetWarnings() []string {
 	return nil
 }
 
+func (x *GetDebridSourceDiscoveryConfigResponse) GetDiscoveryGroups() []string {
+	if x != nil {
+		return x.DiscoveryGroups
+	}
+	return nil
+}
+
+func (x *GetDebridSourceDiscoveryConfigResponse) GetAdvertiseGroups() []string {
+	if x != nil {
+		return x.AdvertiseGroups
+	}
+	return nil
+}
+
 type SetDebridSourceDiscoveryConfigRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	DiscoverGlobal  bool                   `protobuf:"varint,1,opt,name=discover_global,json=discoverGlobal,proto3" json:"discover_global,omitempty"`
 	AdvertiseGlobal bool                   `protobuf:"varint,2,opt,name=advertise_global,json=advertiseGlobal,proto3" json:"advertise_global,omitempty"`
+	DiscoveryGroups []string               `protobuf:"bytes,3,rep,name=discovery_groups,json=discoveryGroups,proto3" json:"discovery_groups,omitempty"`
+	AdvertiseGroups []string               `protobuf:"bytes,4,rep,name=advertise_groups,json=advertiseGroups,proto3" json:"advertise_groups,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -16410,11 +16465,27 @@ func (x *SetDebridSourceDiscoveryConfigRequest) GetAdvertiseGlobal() bool {
 	return false
 }
 
+func (x *SetDebridSourceDiscoveryConfigRequest) GetDiscoveryGroups() []string {
+	if x != nil {
+		return x.DiscoveryGroups
+	}
+	return nil
+}
+
+func (x *SetDebridSourceDiscoveryConfigRequest) GetAdvertiseGroups() []string {
+	if x != nil {
+		return x.AdvertiseGroups
+	}
+	return nil
+}
+
 type SetDebridSourceDiscoveryConfigResponse struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	DiscoverGlobal  bool                   `protobuf:"varint,1,opt,name=discover_global,json=discoverGlobal,proto3" json:"discover_global,omitempty"`
 	AdvertiseGlobal bool                   `protobuf:"varint,2,opt,name=advertise_global,json=advertiseGlobal,proto3" json:"advertise_global,omitempty"`
 	Warnings        []string               `protobuf:"bytes,3,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	DiscoveryGroups []string               `protobuf:"bytes,4,rep,name=discovery_groups,json=discoveryGroups,proto3" json:"discovery_groups,omitempty"`
+	AdvertiseGroups []string               `protobuf:"bytes,5,rep,name=advertise_groups,json=advertiseGroups,proto3" json:"advertise_groups,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -16466,6 +16537,20 @@ func (x *SetDebridSourceDiscoveryConfigResponse) GetAdvertiseGlobal() bool {
 func (x *SetDebridSourceDiscoveryConfigResponse) GetWarnings() []string {
 	if x != nil {
 		return x.Warnings
+	}
+	return nil
+}
+
+func (x *SetDebridSourceDiscoveryConfigResponse) GetDiscoveryGroups() []string {
+	if x != nil {
+		return x.DiscoveryGroups
+	}
+	return nil
+}
+
+func (x *SetDebridSourceDiscoveryConfigResponse) GetAdvertiseGroups() []string {
+	if x != nil {
+		return x.AdvertiseGroups
 	}
 	return nil
 }
@@ -18026,7 +18111,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"page_token\x18\x05 \x01(\tR\tpageToken\"\x8d\x01\n" +
 	" ListDebridSourceRequestsResponse\x12A\n" +
 	"\brequests\x18\x01 \x03(\v2%.peerpolis.v1.DebridSourceRequestInfoR\brequests\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x97\x06\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xed\x06\n" +
 	"\x12DebridSourceConfig\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x16\n" +
 	"\x06policy\x18\x02 \x01(\tR\x06policy\x12\x1c\n" +
@@ -18047,7 +18132,9 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\x19history_retention_seconds\x18\x0f \x01(\x04R\x17historyRetentionSeconds\x12.\n" +
 	"\x13history_max_entries\x18\x10 \x01(\rR\x11historyMaxEntries\x12'\n" +
 	"\x0fdiscover_global\x18\x11 \x01(\bR\x0ediscoverGlobal\x12)\n" +
-	"\x10advertise_global\x18\x12 \x01(\bR\x0fadvertiseGlobal\"\x1e\n" +
+	"\x10advertise_global\x18\x12 \x01(\bR\x0fadvertiseGlobal\x12)\n" +
+	"\x10discovery_groups\x18\x13 \x03(\tR\x0fdiscoveryGroups\x12)\n" +
+	"\x10advertise_groups\x18\x14 \x03(\tR\x0fadvertiseGroups\"\x1e\n" +
 	"\x1cGetDebridSourceConfigRequest\"\xc1\x01\n" +
 	"\x1dGetDebridSourceConfigResponse\x128\n" +
 	"\x06config\x18\x01 \x01(\v2 .peerpolis.v1.DebridSourceConfigR\x06config\x12)\n" +
@@ -18060,7 +18147,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\x1dSetDebridSourceConfigResponse\x128\n" +
 	"\x06config\x18\x01 \x01(\v2 .peerpolis.v1.DebridSourceConfigR\x06config\x12)\n" +
 	"\x10restart_required\x18\x02 \x01(\bR\x0frestartRequired\x12\x1a\n" +
-	"\bwarnings\x18\x03 \x03(\tR\bwarnings\"\xe7\x02\n" +
+	"\bwarnings\x18\x03 \x03(\tR\bwarnings\"\x82\x03\n" +
 	"\x19DebridSourceAdvertisement\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x17\n" +
@@ -18074,7 +18161,8 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\vdevice_cert\x18\t \x01(\fR\n" +
 	"deviceCert\x12\x1c\n" +
 	"\tsignature\x18\n" +
-	" \x01(\fR\tsignature\"\xa5\x02\n" +
+	" \x01(\fR\tsignature\x12\x19\n" +
+	"\bgroup_id\x18\v \x01(\tR\agroupId\"\xc0\x02\n" +
 	"\x14DiscoveredSourcePeer\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x1c\n" +
@@ -18084,19 +18172,26 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\fissued_at_ms\x18\x06 \x01(\x03R\n" +
 	"issuedAtMs\x12\"\n" +
 	"\rexpires_at_ms\x18\a \x01(\x03R\vexpiresAtMs\x12\x1a\n" +
-	"\bverified\x18\b \x01(\bR\bverified\"'\n" +
-	"%GetDebridSourceDiscoveryConfigRequest\"\x98\x01\n" +
+	"\bverified\x18\b \x01(\bR\bverified\x12\x19\n" +
+	"\bgroup_id\x18\t \x01(\tR\agroupId\"'\n" +
+	"%GetDebridSourceDiscoveryConfigRequest\"\xee\x01\n" +
 	"&GetDebridSourceDiscoveryConfigResponse\x12'\n" +
 	"\x0fdiscover_global\x18\x01 \x01(\bR\x0ediscoverGlobal\x12)\n" +
 	"\x10advertise_global\x18\x02 \x01(\bR\x0fadvertiseGlobal\x12\x1a\n" +
-	"\bwarnings\x18\x03 \x03(\tR\bwarnings\"{\n" +
+	"\bwarnings\x18\x03 \x03(\tR\bwarnings\x12)\n" +
+	"\x10discovery_groups\x18\x04 \x03(\tR\x0fdiscoveryGroups\x12)\n" +
+	"\x10advertise_groups\x18\x05 \x03(\tR\x0fadvertiseGroups\"\xd1\x01\n" +
 	"%SetDebridSourceDiscoveryConfigRequest\x12'\n" +
 	"\x0fdiscover_global\x18\x01 \x01(\bR\x0ediscoverGlobal\x12)\n" +
-	"\x10advertise_global\x18\x02 \x01(\bR\x0fadvertiseGlobal\"\x98\x01\n" +
+	"\x10advertise_global\x18\x02 \x01(\bR\x0fadvertiseGlobal\x12)\n" +
+	"\x10discovery_groups\x18\x03 \x03(\tR\x0fdiscoveryGroups\x12)\n" +
+	"\x10advertise_groups\x18\x04 \x03(\tR\x0fadvertiseGroups\"\xee\x01\n" +
 	"&SetDebridSourceDiscoveryConfigResponse\x12'\n" +
 	"\x0fdiscover_global\x18\x01 \x01(\bR\x0ediscoverGlobal\x12)\n" +
 	"\x10advertise_global\x18\x02 \x01(\bR\x0fadvertiseGlobal\x12\x1a\n" +
-	"\bwarnings\x18\x03 \x03(\tR\bwarnings\"I\n" +
+	"\bwarnings\x18\x03 \x03(\tR\bwarnings\x12)\n" +
+	"\x10discovery_groups\x18\x04 \x03(\tR\x0fdiscoveryGroups\x12)\n" +
+	"\x10advertise_groups\x18\x05 \x03(\tR\x0fadvertiseGroups\"I\n" +
 	" ListDiscoveredSourcePeersRequest\x12%\n" +
 	"\x0einclude_grants\x18\x01 \x01(\bR\rincludeGrants\"]\n" +
 	"!ListDiscoveredSourcePeersResponse\x128\n" +
@@ -18274,11 +18369,12 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	")DEBRID_SOURCE_METADATA_SOURCE_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"DEBRID_SOURCE_METADATA_SOURCE_NONE\x10\x01\x12)\n" +
 	"%DEBRID_SOURCE_METADATA_SOURCE_REQUEST\x10\x02\x120\n" +
-	",DEBRID_SOURCE_METADATA_SOURCE_MANIFEST_CACHE\x10\x03*\x82\x01\n" +
+	",DEBRID_SOURCE_METADATA_SOURCE_MANIFEST_CACHE\x10\x03*\xa4\x01\n" +
 	"\x13DebridSourceAdScope\x12&\n" +
 	"\"DEBRID_SOURCE_AD_SCOPE_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dDEBRID_SOURCE_AD_SCOPE_GLOBAL\x10\x01\x12 \n" +
-	"\x1cDEBRID_SOURCE_AD_SCOPE_GRANT\x10\x022\xcdH\n" +
+	"\x1cDEBRID_SOURCE_AD_SCOPE_GRANT\x10\x02\x12 \n" +
+	"\x1cDEBRID_SOURCE_AD_SCOPE_GROUP\x10\x032\xcdH\n" +
 	"\rDaemonService\x12=\n" +
 	"\x04Ping\x12\x19.peerpolis.v1.PingRequest\x1a\x1a.peerpolis.v1.PingResponse\x12R\n" +
 	"\vGetIdentity\x12 .peerpolis.v1.GetIdentityRequest\x1a!.peerpolis.v1.GetIdentityResponse\x12R\n" +
