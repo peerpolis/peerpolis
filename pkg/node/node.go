@@ -395,6 +395,9 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		return nil, fmt.Errorf("start swarm engine: %w", err)
 	}
 	n.swarmEngine = swarmEngine
+	if n.archive != nil {
+		n.archive.WithTorrentDownloader(&archiveTorrentDownloader{engine: swarmEngine})
+	}
 
 	// Milestone 18.1: durable lifecycle store (migration 009). It backs
 	// ListDebridSourceRequests and makes restart recovery truthful.

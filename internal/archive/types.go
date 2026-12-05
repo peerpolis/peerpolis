@@ -104,6 +104,8 @@ type TorrentInfo struct {
 	Webseeds   []string
 	FileCount  int
 	TotalBytes int64
+	// Metainfo is the raw bencoded torrent (kept for HTTP/torrent transport and seeding).
+	Metainfo []byte
 	// FileMap maps torrent-relative paths to v1 file metadata.
 	Files []TorrentFile
 }

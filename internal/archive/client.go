@@ -511,6 +511,7 @@ func (p *Provider) fetchTorrent(ctx context.Context, id string, listed File) Tor
 		return ti
 	}
 	ti.Available = true
+	ti.Metainfo = append([]byte(nil), data...)
 	ti.InfoHash = mi.HashInfoBytes().HexString()
 	ti.Trackers = mi.UpvertedAnnounceList().DistinctValues()
 	ti.Webseeds = append([]string(nil), mi.UrlList...)

@@ -101,6 +101,14 @@ func NewService(ctx context.Context, cfg func() config.ArchiveConfig, httpClient
 	return s
 }
 
+// WithTorrentDownloader installs the data-plane torrent transport adapter.
+func (s *Service) WithTorrentDownloader(t TorrentDownloader) *Service {
+	if s != nil {
+		s.torrent = t
+	}
+	return s
+}
+
 // WithConfigApplier installs the live-config setter used by SetArchiveConfig.
 func (s *Service) WithConfigApplier(fn func(config.ArchiveConfig)) *Service {
 	if s != nil {
@@ -478,6 +486,10 @@ func (s *Service) executeJob(ctx context.Context, jobID string) {
 	job.StagingDir = stage.Dir
 	defer os.RemoveAll(stage.Dir)
 
+	if job.Transport == TransportTorrent {
+		s.executeTorrent(ctx, &job, item, stage.Dir)
+		return
+	}
 	selected := job.Selection
 	if job.Transport == TransportHTTPZip {
 		job.State = JobFetching
@@ -1076,4 +1088,46 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func (s *Service) executeTorrent(ctx context.Context, job *Job, item Item, stageDir string) {
+	if s.torrent == nil || !item.Torrent.Valid || item.Torrent.InfoHash == "" {
+		job.State = JobFailed
+		job.ErrorCode = "torrent"
+		job.ErrorText = "Archive torrent transport is unavailable."
+		job.UpdatedAt = s.now()
+		_ = s.store.UpdateJob(ctx, *job)
+		s.emit(*job)
+		return
+	}
+	job.State = JobFetching
+	job.UpdatedAt = s.now()
+	for _, name := range job.Selection {
+		f, ok := fileByName(item, name)
+		if !ok || f.TorrentFileIndex < 0 {
+			markFileFailed(job, name, "torrent", "File is not present in the archive torrent.")
+			continue
+		}
+		rel := safeStageName(f.Name)
+		dest := filepath.Join(stageDir, rel)
+		baseDone := job.BytesDone
+		_, err := s.torrent.DownloadFile(ctx, item.Torrent.InfoHash, item.Torrent.Metainfo, item.Torrent.Trackers, f.TorrentFileIndex, dest,
+			func(done, total uint64) {
+				job.BytesDone = baseDone + int64(done)
+				_ = s.store.UpdateJob(ctx, *job)
+				s.emit(*job)
+			})
+		if err != nil {
+			markFileFailed(job, name, "torrent", "Archive torrent download failed.")
+			continue
+		}
+		if err := s.importOne(ctx, job, item, stageDir, f, rel); err != nil {
+			markFileFailed(job, name, "import", "Library import failed.")
+			continue
+		}
+	}
+	finalizeJob(job, s.now())
+	s.persistJobFiles(ctx, job)
+	_ = s.store.UpdateJob(ctx, *job)
+	s.emit(*job)
 }
