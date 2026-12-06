@@ -248,3 +248,26 @@ type Job struct {
 	FinishedAt     time.Time
 	Files          []JobFile
 }
+
+// SeedRecord is one durable archive-swarm seed mapping. It is keyed by
+// (content_id, info_hash, file_index) so restart/resume never duplicates rows.
+type SeedRecord struct {
+	ContentID         string
+	JobID             string
+	Identifier        string
+	InfoHash          string
+	TorrentPath       string
+	LibraryRelPath    string
+	MimeType          string
+	MD5               string
+	SHA1              string
+	CRC32             string
+	FileIndex         int
+	OffsetBytes       int64
+	SizeBytes         int64
+	BoundaryCachePath string
+	BoundaryBytes     int64
+	State             string
+	SeedError         string
+	UpdatedAt         time.Time
+}

@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -50,15 +51,16 @@ type SeedFile struct {
 
 // Service owns archive provider calls, durable jobs and library ingestion.
 type Service struct {
-	cfg      func() config.ArchiveConfig
-	http     *httpsource.Client
-	provider *Provider
-	store    *Store
-	library  *library.Service
-	paths    config.Paths
-	logger   *slog.Logger
-	torrent  TorrentDownloader
-	now      func() time.Time
+	cfg        func() config.ArchiveConfig
+	http       *httpsource.Client
+	provider   *Provider
+	store      *Store
+	library    *library.Service
+	paths      config.Paths
+	logger     *slog.Logger
+	torrent    TorrentDownloader
+	activePath func(absPath string) bool
+	now        func() time.Time
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -106,6 +108,15 @@ func NewService(ctx context.Context, cfg func() config.ArchiveConfig, httpClient
 		}
 	}
 	s.sem = make(chan struct{}, concurrency)
+	return s
+}
+
+// WithActivePath installs the daemon-owned active-reader predicate used to
+// protect playing/seeding content from auto-cache eviction.
+func (s *Service) WithActivePath(fn func(absPath string) bool) *Service {
+	if s != nil {
+		s.activePath = fn
+	}
 	return s
 }
 
@@ -259,6 +270,11 @@ func (s *Service) StartDownload(ctx context.Context, req StartRequest) (Job, err
 	}
 	if req.AutoCache() && cfg.AutoCacheMaxAlbumBytes > 0 && uint64(option.EstimatedBytes) > cfg.AutoCacheMaxAlbumBytes {
 		return Job{}, fmt.Errorf("%w: album estimate %d exceeds auto_cache_max_album_bytes", ErrAutoCacheFull, option.EstimatedBytes)
+	}
+	if req.AutoCache() {
+		if err := s.ensureAutoCacheCapacity(ctx, uint64(max64(option.EstimatedBytes, 0))); err != nil {
+			return Job{}, err
+		}
 	}
 	selected := selectedFileNames(item, option, req.FileNames)
 	if option.Kind == TransportHTTPZip {
@@ -711,6 +727,55 @@ func max64(a, b int64) int64 {
 	return b
 }
 
+func (s *Service) ensureAutoCacheCapacity(ctx context.Context, addBytes uint64) error {
+	if s == nil || s.library == nil {
+		return nil
+	}
+	cfg := s.currentConfig()
+	limit := cfg.AutoCacheMaxTotalBytes
+	if !cfg.AutoCacheEnabled || limit == 0 {
+		return nil
+	}
+	pins, _, err := s.library.ListPins(ctx, library.PinAutoCache, "", 10000)
+	if err != nil {
+		return fmt.Errorf("archive auto-cache: list pins: %w", err)
+	}
+	sort.Slice(pins, func(i, j int) bool { return pins[i].CreatedAt < pins[j].CreatedAt })
+	var used uint64
+	for i := range pins {
+		if pins[i].Item != nil && pins[i].Item.SizeBytes > 0 {
+			used += uint64(pins[i].Item.SizeBytes)
+		}
+	}
+	if used+addBytes <= limit {
+		return nil
+	}
+	for i := range pins {
+		if used+addBytes <= limit {
+			break
+		}
+		pin := &pins[i]
+		if pin.Item == nil || pin.Item.SizeBytes <= 0 {
+			continue
+		}
+		if s.activePath != nil {
+			if abs, aerr := s.library.AbsPath(pin.Item); aerr == nil && s.activePath(abs) {
+				continue
+			}
+		}
+		n, uerr := s.library.Unpin(ctx, []string{pin.PinID})
+		if uerr != nil || n == 0 {
+			continue
+		}
+		used -= uint64(pin.Item.SizeBytes)
+		_, _ = s.library.DeleteContentIfUnreferenced(ctx, pin.ContentID)
+	}
+	if used+addBytes > limit {
+		return fmt.Errorf("%w: auto_cache_max_total_bytes %d would be exceeded", ErrAutoCacheFull, limit)
+	}
+	return nil
+}
+
 func (s *Service) seedIfEligible(ctx context.Context, job *Job, item Item) {
 	if job == nil {
 		return
@@ -738,6 +803,7 @@ func (s *Service) seedIfEligible(ctx context.Context, job *Job, item Item) {
 	}
 	if err := s.torrent.SeedFiles(ctx, item.Torrent.InfoHash, item.Torrent.Metainfo, item.Torrent.Trackers, files); err != nil {
 		job.SeedState = "failed"
+		s.persistSeedRecords(ctx, job, item, "failed", err.Error())
 		return
 	}
 	job.SeedState = "seeding"
@@ -748,6 +814,125 @@ func (s *Service) seedIfEligible(ctx context.Context, job *Job, item Item) {
 			job.SeedBytes += job.Files[i].SizeBytes
 		}
 	}
+	s.persistSeedRecords(ctx, job, item, "seeding", "")
+}
+
+func (s *Service) persistSeedRecords(ctx context.Context, job *Job, item Item, state, seedError string) {
+	if s.store == nil {
+		return
+	}
+	for i := range job.Files {
+		jf := &job.Files[i]
+		if !jf.Seedable || jf.TorrentFileIndex < 0 || jf.ContentID == "" {
+			continue
+		}
+		tf, ok := torrentFileForIndex(item, jf.TorrentFileIndex)
+		if !ok {
+			continue
+		}
+		af, _ := archiveFileForJob(item, *jf)
+		rec := SeedRecord{
+			ContentID: jf.ContentID, JobID: job.JobID, Identifier: item.Identifier,
+			InfoHash: item.Torrent.InfoHash, TorrentPath: tf.Path, FileIndex: tf.Index,
+			OffsetBytes: tf.Offset, SizeBytes: tf.SizeBytes, LibraryRelPath: jf.RelPath,
+			MimeType: af.MimeType, MD5: af.MD5, SHA1: af.SHA1, CRC32: af.CRC32,
+			State: state, SeedError: seedError, UpdatedAt: s.now(),
+		}
+		if err := s.store.UpsertSeedFile(ctx, rec); err != nil {
+			s.logger.Warn("archive seed registry upsert failed", "job_id", job.JobID, "file", jf.FileName, "err", err)
+		}
+	}
+}
+
+func torrentFileForIndex(item Item, index int) (TorrentFile, bool) {
+	for _, tf := range item.Torrent.Files {
+		if tf.Index == index {
+			return tf, true
+		}
+	}
+	return TorrentFile{}, false
+}
+
+func archiveFileForJob(item Item, jf JobFile) (File, bool) {
+	if f, ok := fileByName(item, jf.FileName); ok {
+		return f, true
+	}
+	base := path.Base(strings.ReplaceAll(jf.FileName, "\\", "/"))
+	for _, f := range item.Files {
+		if path.Base(strings.ReplaceAll(f.Name, "\\", "/")) == base {
+			return f, true
+		}
+	}
+	return File{}, false
+}
+
+// ResumeSeeds re-opens durable matched-seed mappings after a daemon restart.
+// Library content is resolved by content id; missing/changed files are marked
+// failed instead of being silently re-announced.
+func (s *Service) ResumeSeeds(ctx context.Context) error {
+	if s == nil || s.store == nil || s.library == nil || s.torrent == nil {
+		return nil
+	}
+	records, err := s.store.ListSeedFiles(ctx, "", 10000)
+	if err != nil {
+		return err
+	}
+	type group struct {
+		identifier string
+		infoHash   string
+		records    []SeedRecord
+	}
+	groups := map[string]*group{}
+	for _, rec := range records {
+		if rec.State == "stopped" {
+			continue
+		}
+		key := rec.Identifier + "|" + strings.ToLower(rec.InfoHash)
+		g := groups[key]
+		if g == nil {
+			g = &group{identifier: rec.Identifier, infoHash: rec.InfoHash}
+			groups[key] = g
+		}
+		g.records = append(g.records, rec)
+	}
+	for _, g := range groups {
+		item, ierr := s.provider.GetItem(ctx, g.identifier)
+		if ierr != nil || !item.Torrent.Valid || !strings.EqualFold(item.Torrent.InfoHash, g.infoHash) {
+			for _, rec := range g.records {
+				_ = s.store.SetSeedFileState(ctx, rec.ContentID, rec.InfoHash, rec.FileIndex, "failed", "archive item/torrent is no longer available")
+			}
+			continue
+		}
+		var files []SeedFile
+		var active []SeedRecord
+		for _, rec := range g.records {
+			libItem, lerr := s.library.Store().GetItemByContentID(ctx, rec.ContentID)
+			if lerr != nil {
+				_ = s.store.SetSeedFileState(ctx, rec.ContentID, rec.InfoHash, rec.FileIndex, "failed", "library content is missing")
+				continue
+			}
+			abs, aerr := s.library.AbsPath(libItem)
+			if aerr != nil {
+				_ = s.store.SetSeedFileState(ctx, rec.ContentID, rec.InfoHash, rec.FileIndex, "failed", "library path is unavailable")
+				continue
+			}
+			files = append(files, SeedFile{TorrentPath: rec.TorrentPath, LocalPath: abs, SizeBytes: rec.SizeBytes})
+			active = append(active, rec)
+		}
+		if len(files) == 0 {
+			continue
+		}
+		if serr := s.torrent.SeedFiles(ctx, item.Torrent.InfoHash, item.Torrent.Metainfo, item.Torrent.Trackers, files); serr != nil {
+			for _, rec := range active {
+				_ = s.store.SetSeedFileState(ctx, rec.ContentID, rec.InfoHash, rec.FileIndex, "failed", serr.Error())
+			}
+			continue
+		}
+		for _, rec := range active {
+			_ = s.store.SetSeedFileState(ctx, rec.ContentID, rec.InfoHash, rec.FileIndex, "seeding", "")
+		}
+	}
+	return nil
 }
 
 func torrentPathForIndex(item Item, index int) string {
@@ -870,6 +1055,9 @@ func (s *Service) Remove(ctx context.Context, jobID, identifier string, pinIDs, 
 		if err == nil && ok {
 			removedFiles++
 		}
+	}
+	if len(contentIDs) > 0 && s.store != nil {
+		_, _ = s.store.DeleteSeedFilesByContentIDs(ctx, contentIDs)
 	}
 	if jobID != "" {
 		_ = s.store.DeleteJob(ctx, jobID)

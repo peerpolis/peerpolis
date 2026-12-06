@@ -298,7 +298,9 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	} else if archiveHTTP != nil {
 		archiveStore := archive.NewStore(n.db)
 		archiveProvider := archive.NewProvider(archiveHTTP, n.archiveRuntimeConfig, logger)
-		n.archive = archive.NewService(ctx, n.archiveConfig, archiveHTTP, archiveProvider, archiveStore, n.library, paths, logger, nil).WithConfigApplier(n.setArchiveConfig)
+		n.archive = archive.NewService(ctx, n.archiveConfig, archiveHTTP, archiveProvider, archiveStore, n.library, paths, logger, nil).
+			WithConfigApplier(n.setArchiveConfig).
+			WithActivePath(func(absPath string) bool { return nodeActiveStoragePath(n, absPath) })
 	}
 
 	initialBWPolicy := loadInitialBandwidthPolicy(ctx, n.repo, fileCfg.Bandwidth)
@@ -397,6 +399,11 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	n.swarmEngine = swarmEngine
 	if n.archive != nil {
 		n.archive.WithTorrentDownloader(&archiveTorrentDownloader{engine: swarmEngine})
+		go func() {
+			if err := n.archive.ResumeSeeds(ctx); err != nil {
+				logger.Warn("archive seed resume failed", "err", err)
+			}
+		}()
 	}
 
 	// Milestone 18.1: durable lifecycle store (migration 009). It backs

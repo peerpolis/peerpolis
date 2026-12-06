@@ -10,6 +10,38 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 - Artifact builds are deferred to milestone readiness and landing: `make verify` runs the full verification loop and writes a tree-keyed marker, `scripts/milestone.sh finish` refuses to land without it, and the `post-merge` landing build refreshes `bin/*`. The per-commit `post-commit` hook is removed because a rebase replays it once per commit (and `git commit --amend` fires it too); `PEERPOLIS_SKIP_VERIFY_GATE=1` and `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` remain emergency-only escape hatches.
 
+## [0.26.0] - 2026-12-05
+
+### Milestone
+
+Milestone 20.2 — Durable Archive Seeds & Auto-Cache Capacity
+([SPEC.md §8 M20.2](SPEC.md#milestone-202-core-repo-durable-archive-seeds--auto-cache-capacity)).
+
+### Added
+
+- Durable `archive_seed_files` registry (migration 011) with job id, library
+  rel path, mime type, seed error and content index; store APIs for upsert,
+  list, state transitions and content-id cleanup.
+- `Service.ResumeSeeds`: after a daemon restart, resolve persisted seed content
+  from the unified library, re-verify the archive torrent and re-open the
+  public seed swarm; missing/changed content is marked failed.
+- Archive removal now deletes seed registry rows for removed content.
+
+### Changed
+
+- `auto_cache_max_total_bytes` is enforced before starting an auto-cache job:
+  oldest `auto_cache` pins are evicted (unreferenced content deleted) until the
+  estimate fits, skipping active paths; otherwise the job fails instead of
+  exceeding the owner budget.
+- Node wires the active-path predicate into archive auto-cache eviction and
+  resumes durable seeds after attaching the torrent adapter.
+
+### Verification
+
+- Hermetic seed-store persistence/state/cleanup tests and oldest-first
+  auto-cache eviction tests (including active-candidate refusal); archive,
+  storage and node suites pass under `CGO_ENABLED=0`/`-race`.
+
 ## [0.25.0] - 2026-12-05
 
 ### Milestone

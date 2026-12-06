@@ -174,3 +174,58 @@ func TestSeedIfEligibleMatchesTorrentFiles(t *testing.T) {
 		t.Fatalf("seed state = %q", job.SeedState)
 	}
 }
+
+func TestEnsureAutoCacheCapacityEvictsOldestPins(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	db, err := storage.Open(ctx, filepath.Join(tmp, "db", "peerpolis.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close(ctx)
+	libStore, err := library.NewStore(db)
+	if err != nil {
+		t.Fatalf("library store: %v", err)
+	}
+	lib, err := library.New(filepath.Join(tmp, "library"), libStore, library.Options{StoreUUID: "auto-cache-test"})
+	if err != nil {
+		t.Fatalf("library: %v", err)
+	}
+	add := func(transfer, name string, data []byte) {
+		stage, serr := lib.StageReserve(ctx, library.StageHint{TransferID: transfer})
+		if serr != nil {
+			t.Fatalf("stage: %v", serr)
+		}
+		abs := filepath.Join(stage.Dir, name)
+		if werr := os.WriteFile(abs, data, 0o640); werr != nil {
+			t.Fatalf("write: %v", werr)
+		}
+		rep, ierr := lib.IngestStaged(ctx, library.IngestRequest{
+			TransferID: transfer, OriginRef: "item-1",
+			Entries: []library.IngestEntry{{RelPath: name, PinKind: library.PinAutoCache, ScopeType: "archive_org", ScopeID: "item-1"}},
+		})
+		if ierr != nil || len(rep.Results) != 1 || rep.Results[0].Status != "imported" {
+			t.Fatalf("ingest %s: %+v err=%v", name, rep, ierr)
+		}
+	}
+	add("t1", "a.flac", []byte("aaaaaa"))
+	add("t2", "b.flac", []byte("bbbbbb"))
+	cfg := config.DefaultConfig().Archive
+	cfg.AutoCacheEnabled = true
+	cfg.AutoCacheMaxTotalBytes = 10
+	svc := &Service{cfg: func() config.ArchiveConfig { return cfg }, library: lib, logger: slog.Default(), now: func() time.Time { return time.Now().UTC() }}
+	if err := svc.ensureAutoCacheCapacity(ctx, 4); err != nil {
+		t.Fatalf("capacity: %v", err)
+	}
+	pins, _, err := lib.ListPins(ctx, library.PinAutoCache, "", 10)
+	if err != nil {
+		t.Fatalf("list pins: %v", err)
+	}
+	if len(pins) != 1 {
+		t.Fatalf("pins after eviction = %d, want 1 (%+v)", len(pins), pins)
+	}
+	svc.activePath = func(string) bool { return true }
+	if err := svc.ensureAutoCacheCapacity(ctx, 8); err == nil {
+		t.Fatal("expected capacity error when all candidates are active")
+	}
+}
