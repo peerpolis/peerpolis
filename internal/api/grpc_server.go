@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/peerpolis/peerpolis/internal/archive"
+	"github.com/peerpolis/peerpolis/internal/config"
 	"github.com/peerpolis/peerpolis/internal/contract"
 	"github.com/peerpolis/peerpolis/internal/control"
 	"github.com/peerpolis/peerpolis/internal/data"
@@ -70,6 +71,8 @@ type GRPCServer struct {
 	archive                *archive.Service
 	archiveConfigPath      string
 	libraryConfigPath      string
+	libraryPolicy          config.LibraryConfig
+	libraryPolicySet       bool
 	protectedPaths         []string
 	httpStreamBaseURL      string
 	privateBTAddr          string
@@ -140,9 +143,14 @@ func (s *GRPCServer) AttachDebridSource(svc *source.Service, configPath ...strin
 }
 
 // AttachLibrary wires the Milestone 19 unified content library into the RPC surface.
-func (s *GRPCServer) AttachLibrary(svc *library.Service, configPath string) {
+// The optional running [library] policy is reported by GetLibraryConfig (M19.1).
+func (s *GRPCServer) AttachLibrary(svc *library.Service, configPath string, policy ...config.LibraryConfig) {
 	s.library = svc
 	s.libraryConfigPath = configPath
+	if len(policy) > 0 {
+		s.libraryPolicy = policy[0]
+		s.libraryPolicySet = true
+	}
 }
 
 // AttachArchive wires the Milestone 20 external HTTP/archive provider into the RPC surface.
@@ -681,12 +689,15 @@ func (s *GRPCServer) OpenExternalPublicStream(ctx context.Context, req *pbv1.Ope
 	}
 
 	return &pbv1.OpenExternalPublicStreamResponse{
-		InfoHash:  res.InfoHash,
-		FileIndex: int32(res.FileIndex),
-		FilePath:  res.FilePath,
-		SizeBytes: res.SizeBytes,
-		MimeType:  res.MimeType,
-		StreamUrl: BuildExternalStreamURL(s.httpStreamBaseURL, res.InfoHash, res.FileIndex),
+		InfoHash:          res.InfoHash,
+		FileIndex:         int32(res.FileIndex),
+		FilePath:          res.FilePath,
+		SizeBytes:         res.SizeBytes,
+		MimeType:          res.MimeType,
+		StreamUrl:         BuildExternalStreamURL(s.httpStreamBaseURL, res.InfoHash, res.FileIndex),
+		ServedFromLibrary: res.ServedFromLibrary,
+		LibraryContentId:  res.LibraryContentID,
+		LibraryPath:       res.LibraryPath,
 		SwarmStats: &pbv1.SwarmStats{
 			Seeders:  res.Stats.Seeders,
 			Leechers: res.Stats.Leechers,
@@ -1879,17 +1890,20 @@ func (s *GRPCServer) OpenDebridPublicStream(ctx context.Context, req *pbv1.OpenD
 	if err != nil {
 		return nil, mapDebridGRPCError("open debrid public stream", err)
 	}
-	if s.debridSource != nil {
+	if s.debridSource != nil && info.TransferID != "" {
 		s.debridSource.ObserveTransferOpened(info.InfoHash, info.FileIndex, info.TransferID)
 	}
 	return &pbv1.OpenDebridPublicStreamResponse{
-		TransferId: info.TransferID,
-		InfoHash:   info.InfoHash,
-		FileIndex:  int32(info.FileIndex),
-		FilePath:   info.FilePath,
-		SizeBytes:  info.SizeBytes,
-		MimeType:   info.MimeType,
-		StreamUrl:  BuildExternalStreamURL(s.httpStreamBaseURL, info.InfoHash, info.FileIndex),
+		TransferId:        info.TransferID,
+		InfoHash:          info.InfoHash,
+		FileIndex:         int32(info.FileIndex),
+		FilePath:          info.FilePath,
+		SizeBytes:         info.SizeBytes,
+		MimeType:          info.MimeType,
+		StreamUrl:         BuildExternalStreamURL(s.httpStreamBaseURL, info.InfoHash, info.FileIndex),
+		ServedFromLibrary: info.ServedFromLibrary,
+		LibraryContentId:  info.LibraryContentID,
+		LibraryPath:       info.LibraryPath,
 		SwarmStats: &pbv1.SwarmStats{
 			Seeders:  info.Stats.Seeders,
 			Leechers: info.Stats.Leechers,

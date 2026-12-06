@@ -6732,16 +6732,21 @@ func (x *OpenExternalPublicStreamRequest) GetFileIndex() int32 {
 }
 
 type OpenExternalPublicStreamResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	InfoHash      string                 `protobuf:"bytes,1,opt,name=info_hash,json=infoHash,proto3" json:"info_hash,omitempty"`
-	FileIndex     int32                  `protobuf:"varint,2,opt,name=file_index,json=fileIndex,proto3" json:"file_index,omitempty"`
-	FilePath      string                 `protobuf:"bytes,3,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"`
-	SizeBytes     uint64                 `protobuf:"varint,4,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
-	MimeType      string                 `protobuf:"bytes,5,opt,name=mime_type,json=mimeType,proto3" json:"mime_type,omitempty"`
-	StreamUrl     string                 `protobuf:"bytes,6,opt,name=stream_url,json=streamUrl,proto3" json:"stream_url,omitempty"`
-	SwarmStats    *SwarmStats            `protobuf:"bytes,7,opt,name=swarm_stats,json=swarmStats,proto3" json:"swarm_stats,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	InfoHash   string                 `protobuf:"bytes,1,opt,name=info_hash,json=infoHash,proto3" json:"info_hash,omitempty"`
+	FileIndex  int32                  `protobuf:"varint,2,opt,name=file_index,json=fileIndex,proto3" json:"file_index,omitempty"`
+	FilePath   string                 `protobuf:"bytes,3,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"`
+	SizeBytes  uint64                 `protobuf:"varint,4,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	MimeType   string                 `protobuf:"bytes,5,opt,name=mime_type,json=mimeType,proto3" json:"mime_type,omitempty"`
+	StreamUrl  string                 `protobuf:"bytes,6,opt,name=stream_url,json=streamUrl,proto3" json:"stream_url,omitempty"`
+	SwarmStats *SwarmStats            `protobuf:"bytes,7,opt,name=swarm_stats,json=swarmStats,proto3" json:"swarm_stats,omitempty"`
+	// Milestone 19.1: true when the file was already canonical library content and no
+	// public swarm was joined. stream_url keeps working and serves the library file.
+	ServedFromLibrary bool   `protobuf:"varint,8,opt,name=served_from_library,json=servedFromLibrary,proto3" json:"served_from_library,omitempty"`
+	LibraryContentId  string `protobuf:"bytes,9,opt,name=library_content_id,json=libraryContentId,proto3" json:"library_content_id,omitempty"` // sha256:<hex> when served_from_library
+	LibraryPath       string `protobuf:"bytes,10,opt,name=library_path,json=libraryPath,proto3" json:"library_path,omitempty"`                 // canonical absolute path (daemon-local)
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *OpenExternalPublicStreamResponse) Reset() {
@@ -6821,6 +6826,27 @@ func (x *OpenExternalPublicStreamResponse) GetSwarmStats() *SwarmStats {
 		return x.SwarmStats
 	}
 	return nil
+}
+
+func (x *OpenExternalPublicStreamResponse) GetServedFromLibrary() bool {
+	if x != nil {
+		return x.ServedFromLibrary
+	}
+	return false
+}
+
+func (x *OpenExternalPublicStreamResponse) GetLibraryContentId() string {
+	if x != nil {
+		return x.LibraryContentId
+	}
+	return ""
+}
+
+func (x *OpenExternalPublicStreamResponse) GetLibraryPath() string {
+	if x != nil {
+		return x.LibraryPath
+	}
+	return ""
 }
 
 type PairingSessionInfo struct {
@@ -11306,18 +11332,23 @@ func (x *OpenDebridPublicStreamRequest) GetHttpHeaders() map[string]string {
 }
 
 type OpenDebridPublicStreamResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TransferId    string                 `protobuf:"bytes,1,opt,name=transfer_id,json=transferId,proto3" json:"transfer_id,omitempty"`
-	InfoHash      string                 `protobuf:"bytes,2,opt,name=info_hash,json=infoHash,proto3" json:"info_hash,omitempty"`
-	FileIndex     int32                  `protobuf:"varint,3,opt,name=file_index,json=fileIndex,proto3" json:"file_index,omitempty"`
-	FilePath      string                 `protobuf:"bytes,4,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"`
-	SizeBytes     uint64                 `protobuf:"varint,5,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
-	MimeType      string                 `protobuf:"bytes,6,opt,name=mime_type,json=mimeType,proto3" json:"mime_type,omitempty"`
-	StreamUrl     string                 `protobuf:"bytes,7,opt,name=stream_url,json=streamUrl,proto3" json:"stream_url,omitempty"`
-	SwarmStats    *SwarmStats            `protobuf:"bytes,8,opt,name=swarm_stats,json=swarmStats,proto3" json:"swarm_stats,omitempty"`
-	Transfer      *TransferStatus        `protobuf:"bytes,9,opt,name=transfer,proto3" json:"transfer,omitempty"` // Initial snapshot (usually TRANSFER_STATE_BUFFERING)
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	TransferId string                 `protobuf:"bytes,1,opt,name=transfer_id,json=transferId,proto3" json:"transfer_id,omitempty"`
+	InfoHash   string                 `protobuf:"bytes,2,opt,name=info_hash,json=infoHash,proto3" json:"info_hash,omitempty"`
+	FileIndex  int32                  `protobuf:"varint,3,opt,name=file_index,json=fileIndex,proto3" json:"file_index,omitempty"`
+	FilePath   string                 `protobuf:"bytes,4,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"`
+	SizeBytes  uint64                 `protobuf:"varint,5,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	MimeType   string                 `protobuf:"bytes,6,opt,name=mime_type,json=mimeType,proto3" json:"mime_type,omitempty"`
+	StreamUrl  string                 `protobuf:"bytes,7,opt,name=stream_url,json=streamUrl,proto3" json:"stream_url,omitempty"`
+	SwarmStats *SwarmStats            `protobuf:"bytes,8,opt,name=swarm_stats,json=swarmStats,proto3" json:"swarm_stats,omitempty"`
+	Transfer   *TransferStatus        `protobuf:"bytes,9,opt,name=transfer,proto3" json:"transfer,omitempty"` // Initial snapshot (usually TRANSFER_STATE_BUFFERING)
+	// Milestone 19.1: true when the file was already canonical library content, so no
+	// transfer or provider call was made. transfer is nil in that case.
+	ServedFromLibrary bool   `protobuf:"varint,10,opt,name=served_from_library,json=servedFromLibrary,proto3" json:"served_from_library,omitempty"`
+	LibraryContentId  string `protobuf:"bytes,11,opt,name=library_content_id,json=libraryContentId,proto3" json:"library_content_id,omitempty"`
+	LibraryPath       string `protobuf:"bytes,12,opt,name=library_path,json=libraryPath,proto3" json:"library_path,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *OpenDebridPublicStreamResponse) Reset() {
@@ -11411,6 +11442,27 @@ func (x *OpenDebridPublicStreamResponse) GetTransfer() *TransferStatus {
 		return x.Transfer
 	}
 	return nil
+}
+
+func (x *OpenDebridPublicStreamResponse) GetServedFromLibrary() bool {
+	if x != nil {
+		return x.ServedFromLibrary
+	}
+	return false
+}
+
+func (x *OpenDebridPublicStreamResponse) GetLibraryContentId() string {
+	if x != nil {
+		return x.LibraryContentId
+	}
+	return ""
+}
+
+func (x *OpenDebridPublicStreamResponse) GetLibraryPath() string {
+	if x != nil {
+		return x.LibraryPath
+	}
+	return ""
 }
 
 type GetTransferStatusRequest struct {
@@ -14089,8 +14141,17 @@ type GetLibraryConfigResponse struct {
 	FreeBytes        uint64                 `protobuf:"varint,3,opt,name=free_bytes,json=freeBytes,proto3" json:"free_bytes,omitempty"`
 	RestartRequired  bool                   `protobuf:"varint,4,opt,name=restart_required,json=restartRequired,proto3" json:"restart_required,omitempty"`
 	MarkerState      string                 `protobuf:"bytes,5,opt,name=marker_state,json=markerState,proto3" json:"marker_state,omitempty"` // ok|missing|foreign|unreadable
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Milestone 19.1 effective [library] auto-promotion policy (read-only here).
+	AutoPromote               bool     `protobuf:"varint,6,opt,name=auto_promote,json=autoPromote,proto3" json:"auto_promote,omitempty"`
+	AutoPromoteOrigins        []string `protobuf:"bytes,7,rep,name=auto_promote_origins,json=autoPromoteOrigins,proto3" json:"auto_promote_origins,omitempty"`
+	AutoPromoteMaxFileBytes   uint64   `protobuf:"varint,8,opt,name=auto_promote_max_file_bytes,json=autoPromoteMaxFileBytes,proto3" json:"auto_promote_max_file_bytes,omitempty"`
+	AutoPromoteMaxAlbumBytes  uint64   `protobuf:"varint,9,opt,name=auto_promote_max_album_bytes,json=autoPromoteMaxAlbumBytes,proto3" json:"auto_promote_max_album_bytes,omitempty"`
+	AutoPromoteMaxTotalBytes  uint64   `protobuf:"varint,10,opt,name=auto_promote_max_total_bytes,json=autoPromoteMaxTotalBytes,proto3" json:"auto_promote_max_total_bytes,omitempty"`
+	AutoPromoteMinFreeBytes   uint64   `protobuf:"varint,11,opt,name=auto_promote_min_free_bytes,json=autoPromoteMinFreeBytes,proto3" json:"auto_promote_min_free_bytes,omitempty"`
+	AutoPromoteMinFreePercent uint64   `protobuf:"varint,12,opt,name=auto_promote_min_free_percent,json=autoPromoteMinFreePercent,proto3" json:"auto_promote_min_free_percent,omitempty"`
+	AutoPromotePinKind        string   `protobuf:"bytes,13,opt,name=auto_promote_pin_kind,json=autoPromotePinKind,proto3" json:"auto_promote_pin_kind,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *GetLibraryConfigResponse) Reset() {
@@ -14154,6 +14215,62 @@ func (x *GetLibraryConfigResponse) GetRestartRequired() bool {
 func (x *GetLibraryConfigResponse) GetMarkerState() string {
 	if x != nil {
 		return x.MarkerState
+	}
+	return ""
+}
+
+func (x *GetLibraryConfigResponse) GetAutoPromote() bool {
+	if x != nil {
+		return x.AutoPromote
+	}
+	return false
+}
+
+func (x *GetLibraryConfigResponse) GetAutoPromoteOrigins() []string {
+	if x != nil {
+		return x.AutoPromoteOrigins
+	}
+	return nil
+}
+
+func (x *GetLibraryConfigResponse) GetAutoPromoteMaxFileBytes() uint64 {
+	if x != nil {
+		return x.AutoPromoteMaxFileBytes
+	}
+	return 0
+}
+
+func (x *GetLibraryConfigResponse) GetAutoPromoteMaxAlbumBytes() uint64 {
+	if x != nil {
+		return x.AutoPromoteMaxAlbumBytes
+	}
+	return 0
+}
+
+func (x *GetLibraryConfigResponse) GetAutoPromoteMaxTotalBytes() uint64 {
+	if x != nil {
+		return x.AutoPromoteMaxTotalBytes
+	}
+	return 0
+}
+
+func (x *GetLibraryConfigResponse) GetAutoPromoteMinFreeBytes() uint64 {
+	if x != nil {
+		return x.AutoPromoteMinFreeBytes
+	}
+	return 0
+}
+
+func (x *GetLibraryConfigResponse) GetAutoPromoteMinFreePercent() uint64 {
+	if x != nil {
+		return x.AutoPromoteMinFreePercent
+	}
+	return 0
+}
+
+func (x *GetLibraryConfigResponse) GetAutoPromotePinKind() string {
+	if x != nil {
+		return x.AutoPromotePinKind
 	}
 	return ""
 }
@@ -20794,7 +20911,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\tinfo_hash\x18\x02 \x01(\tR\binfoHash\x12\x1a\n" +
 	"\btrackers\x18\x03 \x03(\tR\btrackers\x12\x1d\n" +
 	"\n" +
-	"file_index\x18\x04 \x01(\x05R\tfileIndex\"\x91\x02\n" +
+	"file_index\x18\x04 \x01(\x05R\tfileIndex\"\x92\x03\n" +
 	" OpenExternalPublicStreamResponse\x12\x1b\n" +
 	"\tinfo_hash\x18\x01 \x01(\tR\binfoHash\x12\x1d\n" +
 	"\n" +
@@ -20806,7 +20923,11 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\n" +
 	"stream_url\x18\x06 \x01(\tR\tstreamUrl\x129\n" +
 	"\vswarm_stats\x18\a \x01(\v2\x18.peerpolis.v1.SwarmStatsR\n" +
-	"swarmStats\"\xfb\x03\n" +
+	"swarmStats\x12.\n" +
+	"\x13served_from_library\x18\b \x01(\bR\x11servedFromLibrary\x12,\n" +
+	"\x12library_content_id\x18\t \x01(\tR\x10libraryContentId\x12!\n" +
+	"\flibrary_path\x18\n" +
+	" \x01(\tR\vlibraryPath\"\xfb\x03\n" +
 	"\x12PairingSessionInfo\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x12\n" +
@@ -21227,7 +21348,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\fhttp_headers\x18\t \x03(\v2<.peerpolis.v1.OpenDebridPublicStreamRequest.HttpHeadersEntryR\vhttpHeaders\x1a>\n" +
 	"\x10HttpHeadersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xea\x02\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xeb\x03\n" +
 	"\x1eOpenDebridPublicStreamResponse\x12\x1f\n" +
 	"\vtransfer_id\x18\x01 \x01(\tR\n" +
 	"transferId\x12\x1b\n" +
@@ -21242,7 +21363,11 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"stream_url\x18\a \x01(\tR\tstreamUrl\x129\n" +
 	"\vswarm_stats\x18\b \x01(\v2\x18.peerpolis.v1.SwarmStatsR\n" +
 	"swarmStats\x128\n" +
-	"\btransfer\x18\t \x01(\v2\x1c.peerpolis.v1.TransferStatusR\btransfer\"y\n" +
+	"\btransfer\x18\t \x01(\v2\x1c.peerpolis.v1.TransferStatusR\btransfer\x12.\n" +
+	"\x13served_from_library\x18\n" +
+	" \x01(\bR\x11servedFromLibrary\x12,\n" +
+	"\x12library_content_id\x18\v \x01(\tR\x10libraryContentId\x12!\n" +
+	"\flibrary_path\x18\f \x01(\tR\vlibraryPath\"y\n" +
 	"\x18GetTransferStatusRequest\x12\x1f\n" +
 	"\vtransfer_id\x18\x01 \x01(\tR\n" +
 	"transferId\x12\x1b\n" +
@@ -21494,7 +21619,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\amissing\x18\x03 \x01(\rR\amissing\x12\x18\n" +
 	"\aorphans\x18\x04 \x01(\rR\aorphans\x12\x1a\n" +
 	"\bwarnings\x18\x05 \x03(\tR\bwarnings\"\x19\n" +
-	"\x17GetLibraryConfigRequest\"\xd6\x01\n" +
+	"\x17GetLibraryConfigRequest\"\x9c\x05\n" +
 	"\x18GetLibraryConfigResponse\x12\x1f\n" +
 	"\vlibrary_dir\x18\x01 \x01(\tR\n" +
 	"libraryDir\x12,\n" +
@@ -21502,7 +21627,16 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\n" +
 	"free_bytes\x18\x03 \x01(\x04R\tfreeBytes\x12)\n" +
 	"\x10restart_required\x18\x04 \x01(\bR\x0frestartRequired\x12!\n" +
-	"\fmarker_state\x18\x05 \x01(\tR\vmarkerState\"g\n" +
+	"\fmarker_state\x18\x05 \x01(\tR\vmarkerState\x12!\n" +
+	"\fauto_promote\x18\x06 \x01(\bR\vautoPromote\x120\n" +
+	"\x14auto_promote_origins\x18\a \x03(\tR\x12autoPromoteOrigins\x12<\n" +
+	"\x1bauto_promote_max_file_bytes\x18\b \x01(\x04R\x17autoPromoteMaxFileBytes\x12>\n" +
+	"\x1cauto_promote_max_album_bytes\x18\t \x01(\x04R\x18autoPromoteMaxAlbumBytes\x12>\n" +
+	"\x1cauto_promote_max_total_bytes\x18\n" +
+	" \x01(\x04R\x18autoPromoteMaxTotalBytes\x12<\n" +
+	"\x1bauto_promote_min_free_bytes\x18\v \x01(\x04R\x17autoPromoteMinFreeBytes\x12@\n" +
+	"\x1dauto_promote_min_free_percent\x18\f \x01(\x04R\x19autoPromoteMinFreePercent\x121\n" +
+	"\x15auto_promote_pin_kind\x18\r \x01(\tR\x12autoPromotePinKind\"g\n" +
 	"\x17SetLibraryConfigRequest\x12\x1f\n" +
 	"\vlibrary_dir\x18\x01 \x01(\tR\n" +
 	"libraryDir\x12+\n" +

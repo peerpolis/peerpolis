@@ -394,6 +394,9 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		AllowLoopbackDebridHTTP:   fileCfg.DataPlane.AllowLoopbackDebridHTTP,
 		TransferTelemetryInterval: cfg.TransferTelemetryInterval,
 		Library:                   libraryResolverOrNil(n.library),
+		FillPromotion:             fillPromotionPolicy(fileCfg.Library),
+		FillPromotionSink:         fillPromotionSinkOrNil(n.library),
+		FillPromotionActivePath:   func(absPath string) bool { return nodeActiveStoragePath(n, absPath) },
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start swarm engine: %w", err)
@@ -447,11 +450,15 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		PublicBTAddrs: func() []string {
 			return sourceHintAddrs(swarmEngine.PublicListenAddr())
 		},
-		Logger:        logger,
-		MetaInfo:      swarmEngine,
-		CloseTransfer: swarmEngine.CloseTransfer,
-		Store:         sourceStore,
-		Groups:        groupMgr,
+		Logger:            logger,
+		MetaInfo:          swarmEngine,
+		CloseTransfer:     swarmEngine.CloseTransfer,
+		Store:             sourceStore,
+		Groups:            groupMgr,
+		LibraryFillLookup: swarmEngine.LibraryFillLookup,
+		SeedFromLibrary: func(ctx context.Context, infoHashHex string, fileIndex int) error {
+			return swarmEngine.SeedFromLibraryFile(ctx, data.ExternalTorrentRequest{InfoHash: infoHashHex}, fileIndex)
+		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("init debrid source role: %w", err)
@@ -816,7 +823,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	grpcSrv.SetHTTPStreamBaseURL(httpStreamSrv.BaseURL())
 	grpcSrv.SetPrivateBTAddr(authTransport.DirectAddr())
 	grpcSrv.AttachGlobalShares(globalReconciler)
-	grpcSrv.AttachLibrary(n.library, paths.ConfigPath)
+	grpcSrv.AttachLibrary(n.library, paths.ConfigPath, fileCfg.Library)
 	if n.archive != nil {
 		grpcSrv.AttachArchive(n.archive, paths.ConfigPath)
 	}
@@ -1228,6 +1235,37 @@ func libraryResolverOrNil(svc *library.Service) data.LibraryResolver {
 		return nil
 	}
 	return svc
+}
+
+// fillPromotionSinkOrNil returns a non-nil fill-promotion sink only when the library exists,
+// so a missing library never becomes a typed-nil interface the swarm engine would call.
+func fillPromotionSinkOrNil(svc *library.Service) data.FillPromotionSink {
+	if svc == nil {
+		return nil
+	}
+	return svc
+}
+
+// fillPromotionPolicy maps the running [library] config onto the data-plane policy.
+// A disabled policy returns nil so the swarm engine does not start a promotion worker.
+func fillPromotionPolicy(cfg config.LibraryConfig) *data.FillPromotionPolicy {
+	if !cfg.AutoPromote {
+		return nil
+	}
+	origins := make([]library.Origin, 0, len(cfg.AutoPromoteOrigins))
+	for _, origin := range cfg.AutoPromoteOrigins {
+		origins = append(origins, library.Origin(origin))
+	}
+	return &data.FillPromotionPolicy{
+		Enabled:         true,
+		Origins:         origins,
+		MaxFileBytes:    cfg.AutoPromoteMaxFileBytes,
+		MaxReleaseBytes: cfg.AutoPromoteMaxAlbumBytes,
+		MaxTotalBytes:   cfg.AutoPromoteMaxTotalBytes,
+		MinFreeBytes:    cfg.AutoPromoteMinFreeBytes,
+		MinFreePercent:  cfg.AutoPromoteMinFreePercent,
+		PinKind:         library.PinKind(cfg.AutoPromotePinKind),
+	}
 }
 
 // nodeActiveStoragePath reports whether absPath is currently used by a swarm/reader. It is

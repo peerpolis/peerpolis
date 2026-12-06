@@ -86,6 +86,12 @@ type Deps struct {
 	// Groups derives group-secret-scoped discovery topics (M18.4); nil hides
 	// group-scoped discovery.
 	Groups GroupTopicProvider
+
+	// Milestone 19.1 owner-side quota dedupe: LibraryFillLookup reports whether the
+	// requested file is already canonical library content; SeedFromLibrary re-opens
+	// reciprocal public seeding for it without a provider call. Both are optional.
+	LibraryFillLookup func(ctx context.Context, infoHashHex string, fileIndex int, metainfo []byte) (contentID string, ok bool)
+	SeedFromLibrary   func(ctx context.Context, infoHashHex string, fileIndex int) error
 }
 
 // Service coordinates the optional owner-account Debrid source role.

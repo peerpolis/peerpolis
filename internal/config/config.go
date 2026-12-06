@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -354,6 +355,124 @@ type Config struct {
 	Stremio   StremioConfig   `toml:"stremio"`
 	Source    SourceConfig    `toml:"source"`
 	Archive   ArchiveConfig   `toml:"archive"`
+	Library   LibraryConfig   `toml:"library"`
+}
+
+// Verified-fill auto-promotion defaults (Milestone 19.1). Conservative bounds; zero
+// values in the TOML table normalize to these instead of "unlimited".
+const (
+	DefaultLibraryAutoPromoteMaxFileBytes   = 2 << 30  // 2 GiB per fill
+	DefaultLibraryAutoPromoteMaxAlbumBytes  = 10 << 30 // 10 GiB per release
+	DefaultLibraryAutoPromoteMaxTotalBytes  = 20 << 30 // 20 GiB auto_cache budget
+	DefaultLibraryAutoPromoteMinFreeBytes   = 2 << 30  // free-space floor after promotion
+	DefaultLibraryAutoPromoteMinFreePercent = 5
+	DefaultLibraryAutoPromotePinKind        = "auto_cache"
+)
+
+// LibraryConfig configures unified-library retention policy. It is intentionally
+// separate from [storage] (paths) so policy can evolve without touching roots.
+type LibraryConfig struct {
+	// AutoPromote promotes verified external/Debrid fills into the library. The
+	// default is on (bounded by the caps below); set false for legacy TTL behavior.
+	AutoPromote bool `toml:"auto_promote"`
+	// AutoPromoteOrigins restricts which data planes may auto-promote.
+	AutoPromoteOrigins []string `toml:"auto_promote_origins"`
+	// AutoPromoteMaxFileBytes caps one promoted fill.
+	AutoPromoteMaxFileBytes uint64 `toml:"auto_promote_max_file_bytes"`
+	// AutoPromoteMaxAlbumBytes caps all promoted files of one release.
+	AutoPromoteMaxAlbumBytes uint64 `toml:"auto_promote_max_album_bytes"`
+	// AutoPromoteMaxTotalBytes bounds total auto_cache bytes; oldest pins are evicted.
+	AutoPromoteMaxTotalBytes uint64 `toml:"auto_promote_max_total_bytes"`
+	// AutoPromoteMinFreeBytes is the free-space floor kept after a promotion.
+	AutoPromoteMinFreeBytes uint64 `toml:"auto_promote_min_free_bytes"`
+	// AutoPromoteMinFreePercent additionally keeps this percentage of free space.
+	AutoPromoteMinFreePercent uint64 `toml:"auto_promote_min_free_percent"`
+	// AutoPromotePinKind is the library pin kind for promoted content (auto_cache).
+	AutoPromotePinKind string `toml:"auto_promote_pin_kind"`
+}
+
+// DefaultLibraryConfig returns the conservative Milestone 19.1 auto-promotion policy.
+func DefaultLibraryConfig() LibraryConfig {
+	return LibraryConfig{
+		AutoPromote:               true,
+		AutoPromoteOrigins:        []string{"debrid", "external"},
+		AutoPromoteMaxFileBytes:   DefaultLibraryAutoPromoteMaxFileBytes,
+		AutoPromoteMaxAlbumBytes:  DefaultLibraryAutoPromoteMaxAlbumBytes,
+		AutoPromoteMaxTotalBytes:  DefaultLibraryAutoPromoteMaxTotalBytes,
+		AutoPromoteMinFreeBytes:   DefaultLibraryAutoPromoteMinFreeBytes,
+		AutoPromoteMinFreePercent: DefaultLibraryAutoPromoteMinFreePercent,
+		AutoPromotePinKind:        DefaultLibraryAutoPromotePinKind,
+	}
+}
+
+// Normalize fills zero values with conservative defaults and canonicalizes origins.
+func (c *LibraryConfig) Normalize() {
+	if len(c.AutoPromoteOrigins) == 0 {
+		c.AutoPromoteOrigins = []string{"debrid", "external"}
+	}
+	seen := make(map[string]struct{}, len(c.AutoPromoteOrigins))
+	out := make([]string, 0, len(c.AutoPromoteOrigins))
+	for _, origin := range c.AutoPromoteOrigins {
+		origin = strings.ToLower(strings.TrimSpace(origin))
+		if origin == "" {
+			continue
+		}
+		if _, ok := seen[origin]; ok {
+			continue
+		}
+		seen[origin] = struct{}{}
+		out = append(out, origin)
+	}
+	sort.Strings(out)
+	if len(out) == 0 {
+		out = []string{"debrid", "external"}
+	}
+	c.AutoPromoteOrigins = out
+	if c.AutoPromoteMaxFileBytes == 0 {
+		c.AutoPromoteMaxFileBytes = DefaultLibraryAutoPromoteMaxFileBytes
+	}
+	if c.AutoPromoteMaxAlbumBytes == 0 {
+		c.AutoPromoteMaxAlbumBytes = DefaultLibraryAutoPromoteMaxAlbumBytes
+	}
+	if c.AutoPromoteMaxTotalBytes == 0 {
+		c.AutoPromoteMaxTotalBytes = DefaultLibraryAutoPromoteMaxTotalBytes
+	}
+	if c.AutoPromoteMinFreeBytes == 0 {
+		c.AutoPromoteMinFreeBytes = DefaultLibraryAutoPromoteMinFreeBytes
+	}
+	if c.AutoPromoteMinFreePercent == 0 {
+		c.AutoPromoteMinFreePercent = DefaultLibraryAutoPromoteMinFreePercent
+	}
+	c.AutoPromotePinKind = strings.ToLower(strings.TrimSpace(c.AutoPromotePinKind))
+	if c.AutoPromotePinKind == "" {
+		c.AutoPromotePinKind = DefaultLibraryAutoPromotePinKind
+	}
+}
+
+// Validate rejects unsupported origins/pin kinds and inconsistent caps.
+func (c LibraryConfig) Validate() error {
+	for _, origin := range c.AutoPromoteOrigins {
+		switch origin {
+		case "debrid", "external":
+		default:
+			return fmt.Errorf("library.auto_promote_origins %q: must be debrid or external", origin)
+		}
+	}
+	if c.AutoPromotePinKind != "" && c.AutoPromotePinKind != DefaultLibraryAutoPromotePinKind {
+		return fmt.Errorf("library.auto_promote_pin_kind %q: only %q is supported", c.AutoPromotePinKind, DefaultLibraryAutoPromotePinKind)
+	}
+	if c.AutoPromoteMinFreePercent > 50 {
+		return fmt.Errorf("library.auto_promote_min_free_percent %d: must be <= 50", c.AutoPromoteMinFreePercent)
+	}
+	if c.AutoPromoteMaxAlbumBytes > 0 && c.AutoPromoteMaxFileBytes > c.AutoPromoteMaxAlbumBytes {
+		return fmt.Errorf("library.auto_promote_max_file_bytes %d: must be <= max_album_bytes %d",
+			c.AutoPromoteMaxFileBytes, c.AutoPromoteMaxAlbumBytes)
+	}
+	if c.AutoPromoteMaxTotalBytes > 0 && c.AutoPromoteMaxAlbumBytes > c.AutoPromoteMaxTotalBytes {
+		return fmt.Errorf("library.auto_promote_max_album_bytes %d: must be <= max_total_bytes %d",
+			c.AutoPromoteMaxAlbumBytes, c.AutoPromoteMaxTotalBytes)
+	}
+	return nil
 }
 
 // StremioConfig configures the opt-in loopback-only Stremio Addon Protocol v3 HTTP bridge.
@@ -728,6 +847,7 @@ func DefaultConfig() Config {
 			MaxCacheBytes:      DefaultSourceMaxCacheBytes,
 			FillTimeoutSeconds: DefaultSourceFillTimeoutSeconds,
 		},
+		Library: DefaultLibraryConfig(),
 		Archive: ArchiveConfig{
 			Enabled:                  false,
 			DefaultTransport:         DefaultArchiveDefaultTransport,
@@ -783,6 +903,10 @@ func Load(path string) (Config, error) {
 	}
 	cfg.Archive.Normalize()
 	if err := cfg.Archive.Validate(); err != nil {
+		return Config{}, fmt.Errorf("decode config %q: %w", path, err)
+	}
+	cfg.Library.Normalize()
+	if err := cfg.Library.Validate(); err != nil {
 		return Config{}, fmt.Errorf("decode config %q: %w", path, err)
 	}
 	return cfg, nil

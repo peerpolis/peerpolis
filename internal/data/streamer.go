@@ -633,6 +633,11 @@ func (e *SwarmEngine) CleanStreamCache(ctx context.Context, maxAge time.Duration
 		}
 
 		if c.isExternal {
+			// Milestone 19.1: never reclaim a stream-cache directory while a verified
+			// fill is being linked/promoted from it; the next pass retries.
+			if !e.waitPromotionClaim(ctx, c.dir, 2*time.Second) {
+				continue
+			}
 			e.mu.Lock()
 			es, ok := e.externalSwarms[c.key]
 			if !ok || es.streamReaders > 0 {

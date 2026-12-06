@@ -10,7 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -159,13 +158,26 @@ func (s *GRPCServer) protectedLibraryPaths() []string {
 // libraryConfigResponse builds the shared Get/Set config payload.
 func (s *GRPCServer) libraryConfigResponse(configured string) *pbv1.GetLibraryConfigResponse {
 	active := s.library.Root()
-	return &pbv1.GetLibraryConfigResponse{
+	resp := &pbv1.GetLibraryConfigResponse{
 		LibraryDir:       configured,
 		ActiveLibraryDir: active,
 		FreeBytes:        library.FreeBytes(active),
 		RestartRequired:  filepath.Clean(configured) != filepath.Clean(active),
 		MarkerState:      s.library.MarkerState(),
 	}
+	// Milestone 19.1: report the running auto-promotion policy (restart-only TOML).
+	if s.libraryPolicySet {
+		policy := s.libraryPolicy
+		resp.AutoPromote = policy.AutoPromote
+		resp.AutoPromoteOrigins = append([]string(nil), policy.AutoPromoteOrigins...)
+		resp.AutoPromoteMaxFileBytes = policy.AutoPromoteMaxFileBytes
+		resp.AutoPromoteMaxAlbumBytes = policy.AutoPromoteMaxAlbumBytes
+		resp.AutoPromoteMaxTotalBytes = policy.AutoPromoteMaxTotalBytes
+		resp.AutoPromoteMinFreeBytes = policy.AutoPromoteMinFreeBytes
+		resp.AutoPromoteMinFreePercent = policy.AutoPromoteMinFreePercent
+		resp.AutoPromotePinKind = policy.AutoPromotePinKind
+	}
+	return resp
 }
 
 // ResolveLibraryPath resolves one content identity to an absolute library path.
@@ -846,56 +858,10 @@ func libraryPinTransferID(infoHash []byte, relPath string, fileIndex int) string
 }
 
 // libraryTrackMeta maps catalog tags onto naming metadata for one manifest file.
+// The mapping lives in internal/library so the fill-promotion path names promoted
+// bytes exactly like an explicit catalog pin.
 func libraryTrackMeta(tags map[string]string, relPath, mimeType string) library.TrackMeta {
-	meta := library.TrackMeta{MIME: strings.TrimSpace(mimeType)}
-	if len(tags) == 0 {
-		return meta
-	}
-	pick := func(keys ...string) string {
-		for _, key := range keys {
-			if v := strings.TrimSpace(tags[key]); v != "" {
-				return v
-			}
-		}
-		return ""
-	}
-	meta.Artist = pick("artist", "ARTIST", "Album Artist", "albumartist")
-	meta.AlbumArtist = pick("album_artist", "albumartist", "ALBUMARTIST", "Album Artist")
-	meta.Album = pick("album", "ALBUM")
-	meta.Title = pick("title", "TITLE")
-	meta.TrackNo = libraryIntTag(tags, "track", "tracknumber", "TRACKNUMBER", "track_no")
-	meta.DiscNo = libraryIntTag(tags, "disc", "discnumber", "DISCNUMBER", "disc_no")
-	meta.Year = libraryIntTag(tags, "year", "date", "DATE", "YEAR")
-	if meta.Title == "" {
-		meta.Title = libraryFileStem(relPath)
-	}
-	return meta
-}
-
-// libraryIntTag parses the first integer found in one of keys ("3/12" -> 3).
-func libraryIntTag(tags map[string]string, keys ...string) int {
-	for _, key := range keys {
-		raw := strings.TrimSpace(tags[key])
-		if raw == "" {
-			continue
-		}
-		if i := strings.IndexAny(raw, "/-"); i > 0 {
-			raw = raw[:i]
-		}
-		if n, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil {
-			return n
-		}
-	}
-	return 0
-}
-
-// libraryFileStem returns a POSIX basename without its extension.
-func libraryFileStem(p string) string {
-	base := path.Base(filepath.ToSlash(p))
-	if base == "." || base == "/" || base == "" {
-		return ""
-	}
-	return strings.TrimSuffix(base, path.Ext(base))
+	return library.TrackMetaFromTags(tags, relPath, mimeType)
 }
 
 // removeLibraryStage deletes a staging transfer directory best-effort.

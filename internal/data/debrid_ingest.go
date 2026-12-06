@@ -26,6 +26,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 	infohash_v2 "github.com/anacrolix/torrent/types/infohash-v2"
 	"github.com/peerpolis/peerpolis/internal/indexer"
+	"github.com/peerpolis/peerpolis/internal/library"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"golang.org/x/time/rate"
 )
@@ -90,6 +91,12 @@ type DebridStreamInfo struct {
 	MimeType   string
 	Stats      ExternalSwarmStats
 	Status     *pbv1.TransferStatus
+	// Milestone 19.1 pre-flight dedupe: true when the requested file is already
+	// canonical library content, in which case no stream, torrent or provider call
+	// was created and the loopback reader serves the library path directly.
+	ServedFromLibrary bool
+	LibraryContentID  string
+	LibraryPath       string
 }
 
 type debridOpenCall struct {
@@ -147,8 +154,12 @@ type debridStream struct {
 	lastAccess time.Time
 	verified   bool
 	seeding    bool
-	closed     bool
-	failed     bool
+	// Milestone 19.1 promotion state (guarded by mu).
+	promotedContentID string
+	promotionEnqueued bool
+	promotionFailed   bool
+	closed            bool
+	failed            bool
 
 	wg   sync.WaitGroup
 	done chan struct{}
@@ -189,6 +200,40 @@ func (e *SwarmEngine) OpenDebridPublicStream(ctx context.Context, req DebridStre
 	openKey := parsed.requestedHash + "|" + strconv.Itoa(req.FileIndex)
 	if existing := e.lookupDebridStream(parsed, req.FileIndex); existing != nil {
 		return existing.info(), nil
+	}
+	// Milestone 19.1 pre-flight dedupe: if the target file is already canonical library
+	// content, answer from the library before any provider probe or swarm work.
+	if hit, ok := e.libraryHitForFile(ctx, parsed, req.FileIndex); ok {
+		hashes := []string{parsed.requestedHash}
+		if parsed.hasV1 {
+			hashes = append(hashes, parsed.v1Hash.HexString())
+		}
+		if parsed.hasV2 {
+			hashes = append(hashes, parsed.v2Hash.HexString())
+		}
+		e.recordLibraryHit(hashes, req.FileIndex, hit)
+		filePath := strings.TrimSpace(hit.FilePath)
+		if filePath == "" {
+			filePath = strings.TrimSpace(req.FilePath)
+		}
+		mimeType := strings.TrimSpace(req.MimeType)
+		if mimeType == "" {
+			mimeType = hit.MimeType
+		}
+		e.logger.Info("fill served from library",
+			"event", "library_dedupe_hit", "plane", "debrid",
+			"info_hash", parsed.requestedHash, "file_index", req.FileIndex,
+			"content_id", hit.ContentID, "rel_path", hit.FilePath, "bytes", hit.SizeBytes)
+		return &DebridStreamInfo{
+			InfoHash:          parsed.requestedHash,
+			FileIndex:         req.FileIndex,
+			FilePath:          filePath,
+			SizeBytes:         hit.SizeBytes,
+			MimeType:          mimeType,
+			ServedFromLibrary: true,
+			LibraryContentID:  hit.ContentID,
+			LibraryPath:       hit.AbsPath,
+		}, nil
 	}
 
 	e.mu.Lock()
@@ -1062,6 +1107,149 @@ func (s *debridStream) markSeeding() {
 		"info_hash", infoHash,
 		"file_index", s.fileIndex,
 	)
+	s.enqueuePromotion()
+}
+
+// enqueuePromotion schedules verified-fill auto-promotion once the debrid stream has
+// reached SEEDING. Promotion links the verified staging inode into the library; it
+// never moves the bytes the stream is seeding from.
+func (s *debridStream) enqueuePromotion() {
+	if s == nil || s.engine == nil || s.engine.fillPromotion == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.promotionEnqueued || s.promotedContentID != "" || s.promotionFailed || s.closed {
+		s.mu.Unlock()
+		return
+	}
+	verified := s.verified
+	s.mu.Unlock()
+	if !verified {
+		return
+	}
+	cand, ok := s.engine.debridPromotionCandidate(s)
+	if !ok {
+		s.mu.Lock()
+		s.promotionFailed = true
+		s.mu.Unlock()
+		return
+	}
+	if s.engine.enqueueVerifiedFill(cand) {
+		s.mu.Lock()
+		s.promotionEnqueued = true
+		s.mu.Unlock()
+	}
+}
+
+// debridPromotionCandidate builds the promotion candidate for one verified stream.
+func (e *SwarmEngine) debridPromotionCandidate(s *debridStream) (FillPromotionCandidate, bool) {
+	if e == nil || s == nil || s.swarm == nil {
+		return FillPromotionCandidate{}, false
+	}
+	s.mu.Lock()
+	if s.failed || !s.verified {
+		s.mu.Unlock()
+		return FillPromotionCandidate{}, false
+	}
+	stagingPath := ""
+	if s.cacheDir != "" && s.cache != nil {
+		stagingPath = filepath.Join(s.cacheDir, "data.bin")
+	}
+	filePath := s.filePath
+	mimeType := s.mimeType
+	size := s.sizeBytes
+	infoHash := s.infoHash
+	transferID := s.transferID
+	s.mu.Unlock()
+	if stagingPath == "" || size <= 0 || transferID == "" {
+		return FillPromotionCandidate{}, false
+	}
+	s.swarm.mu.RLock()
+	t := s.swarm.torrent
+	s.swarm.mu.RUnlock()
+	if t == nil || t.Info() == nil {
+		return FillPromotionCandidate{}, false
+	}
+	files := t.Files()
+	if s.fileIndex < 0 || s.fileIndex >= len(files) || isPaddingFile(files[s.fileIndex]) {
+		return FillPromotionCandidate{}, false
+	}
+	tf := files[s.fileIndex]
+	var piecesRoot []byte
+	if fi := tf.FileInfo(); fi.PiecesRoot.Ok {
+		root := fi.PiecesRoot.Unwrap()
+		piecesRoot = append([]byte(nil), root[:]...)
+	}
+	var infoHashV2 []byte
+	if len(infoHash) == sha256.Size*2 {
+		if raw, err := hex.DecodeString(infoHash); err == nil && len(raw) == sha256.Size {
+			infoHashV2 = raw
+		}
+	}
+	releaseKey := strings.ToLower(strings.TrimSpace(infoHash))
+	if releaseKey == "" {
+		releaseKey = strings.TrimSpace(t.Info().BestName())
+	}
+	return FillPromotionCandidate{
+		TransferID:  transferID,
+		Origin:      library.OriginDebrid,
+		StagingPath: stagingPath,
+		RelPath:     filePath,
+		TorrentName: t.Info().BestName(),
+		MIME:        mimeType,
+		SizeBytes:   size,
+		PiecesRoot:  piecesRoot,
+		InfoHashV2:  infoHashV2,
+		ReleaseKey:  releaseKey,
+	}, true
+}
+
+// promoteDebridOnTeardown is the final synchronous promotion attempt before the
+// stream-cache directory is reclaimed. It permits the cross-device copy fallback
+// because the transfer is already quiescent.
+func (e *SwarmEngine) promoteDebridOnTeardown(ctx context.Context, s *debridStream) {
+	if e == nil || s == nil || e.fillPromotion == nil {
+		return
+	}
+	s.mu.Lock()
+	promoted := s.promotedContentID != ""
+	enqueued := s.promotionEnqueued
+	verified := s.verified
+	failed := s.failed
+	cacheDir := s.cacheDir
+	s.mu.Unlock()
+	if promoted || !verified || failed || cacheDir == "" {
+		return
+	}
+	if outcome, ok := e.promotionOutcome(s.transferID); ok && outcome.promoted() {
+		return
+	}
+	if enqueued && !e.waitPromotionClaim(ctx, cacheDir, 5*time.Second) {
+		e.logger.Warn("debrid teardown promotion still in progress; retaining staged bytes",
+			"transfer_id", s.transferID, "info_hash", s.infoHash)
+	}
+	cand, ok := e.debridPromotionCandidate(s)
+	if !ok {
+		return
+	}
+	promoteCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	res := e.PromoteVerifiedFillDeferred(promoteCtx, cand)
+	if res.promoted() {
+		s.mu.Lock()
+		s.promotedContentID = res.ContentID
+		s.mu.Unlock()
+		e.logger.Info("debrid fill promoted on teardown",
+			"transfer_id", s.transferID, "status", res.Status, "content_id", res.ContentID)
+		return
+	}
+	if res.Status == "failed" || res.Status == "deferred" {
+		s.mu.Lock()
+		s.promotionFailed = true
+		s.mu.Unlock()
+		e.logger.Warn("debrid fill promotion skipped on teardown",
+			"transfer_id", s.transferID, "reason", res.Reason, "status", res.Status)
+	}
 }
 
 func (s *debridStream) fail(err error) {
@@ -2521,6 +2709,7 @@ func (e *SwarmEngine) dropDebridStream(ctx context.Context, transferID string, m
 		if stream.cache != nil {
 			_ = stream.cache.CloseFile()
 		}
+		e.promoteDebridOnTeardown(ctx, stream)
 		e.unregisterTransferBinding(transferID)
 		if e.transfers != nil {
 			switch mode {
@@ -2548,6 +2737,8 @@ func (e *SwarmEngine) dropDebridStream(ctx context.Context, transferID string, m
 		if cacheDir != "" && (mode == teardownComplete || dropCache) {
 			if e.validateStreamCacheDir(cacheDir, "debrid") != nil {
 				res.warnings = append(res.warnings, "stream cache outside managed cache root; not removed")
+			} else if !e.waitPromotionClaim(ctx, cacheDir, 2*time.Second) {
+				res.warnings = append(res.warnings, "fill promotion in progress; stream cache retained")
 			} else {
 				res.reclaimedBytes = dirSizeBytes(cacheDir)
 				if err := os.RemoveAll(cacheDir); err != nil && !errors.Is(err, os.ErrNotExist) {

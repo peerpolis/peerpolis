@@ -175,6 +175,37 @@ func fileStem(p string) string {
 	return strings.TrimSuffix(base, ext)
 }
 
+// TrackMetaFromTags maps media/catalog tag keys onto canonical naming metadata.
+// It is the single tag-to-metadata mapping shared by the catalog pin path and the
+// data-plane fill-promotion path, so a promoted fill is named exactly like an
+// explicit pin of the same bytes. Tag lookup accepts both lowercase canonical keys
+// and the common uppercase ID3/Vorbis variants.
+func TrackMetaFromTags(tags map[string]string, relPath, mimeType string) TrackMeta {
+	meta := TrackMeta{MIME: strings.TrimSpace(mimeType)}
+	if len(tags) == 0 {
+		return meta
+	}
+	pick := func(keys ...string) string {
+		for _, key := range keys {
+			if v := strings.TrimSpace(tags[key]); v != "" {
+				return v
+			}
+		}
+		return ""
+	}
+	meta.Artist = pick("artist", "ARTIST", "Album Artist", "albumartist")
+	meta.AlbumArtist = pick("album_artist", "albumartist", "ALBUMARTIST", "Album Artist")
+	meta.Album = pick("album", "ALBUM")
+	meta.Title = pick("title", "TITLE")
+	meta.TrackNo = intTag(tags, "track", "tracknumber", "TRACKNUMBER", "track_no")
+	meta.DiscNo = intTag(tags, "disc", "discnumber", "DISCNUMBER", "disc_no")
+	meta.Year = intTag(tags, "year", "date", "DATE", "YEAR")
+	if meta.Title == "" {
+		meta.Title = fileStem(relPath)
+	}
+	return meta
+}
+
 // CanonicalRelPath returns the POSIX relative path for one file under the library
 // root. Album-shaped releases (non-empty album tag) use
 // "<Album Artist>/<Album> [<Year>]/<NN - Title>.<ext>"; everything else preserves the

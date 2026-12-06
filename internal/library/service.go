@@ -646,6 +646,12 @@ func (s *Service) Sweep(ctx context.Context, dryRun bool) (SweepReport, error) {
 		if info.ModTime().After(cutoff) {
 			continue
 		}
+		// A data-plane fill may briefly hold a promotion handoff directory here while
+		// it links staged bytes to the canonical path. Never sweep one an active
+		// transfer still references; the transfer's own TTL path will reclaim it.
+		if s.opts.ActivePath != nil && s.opts.ActivePath(dir) {
+			continue
+		}
 		size := dirSize(dir)
 		rep.StagingDeleted++
 		rep.StagingBytes += size

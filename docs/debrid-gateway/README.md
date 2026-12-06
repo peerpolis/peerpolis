@@ -217,3 +217,18 @@ Deployment guidance:
 * Direct relayed byte stream: deferred; use it only if public-swarm exposure is
   judged unacceptable.
 * Account/key/link sharing: never implemented.
+
+## Verified-fill auto-promotion (M19.1)
+
+Verified external-public and Debrid fills are promoted into the unified content library instead of
+expiring with the `stream_cache` TTL. The policy lives in the `[library]` TOML table
+(`auto_promote`, `auto_promote_origins`, per-file/per-release/total byte caps, a free-disk guard and the
+`auto_cache` pin kind); zero values normalize to conservative defaults. Promotion never renames the live
+staging file: the daemon hard-links the verified inode into library staging and promotes that link, so the
+torrent keeps seeding the same bytes and after teardown exactly one physical file remains. Keep
+`[storage] cache_dir` and `[storage] library_dir` on the same filesystem for zero-copy promotion; with
+different filesystems the fill is still promoted, but through one deferred copy at quiescent teardown.
+
+When the library already holds the content, opening a fill is served from the canonical file (additive
+`served_from_library` fields on the open responses) and an owner-role source peer does not dispatch a
+provider fill or charge provider budget for it.

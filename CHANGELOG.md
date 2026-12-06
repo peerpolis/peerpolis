@@ -10,6 +10,48 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 - Artifact builds are deferred to milestone readiness and landing: `make verify` runs the full verification loop and writes a tree-keyed marker, `scripts/milestone.sh finish` refuses to land without it, and the `post-merge` landing build refreshes `bin/*`. The per-commit `post-commit` hook is removed because a rebase replays it once per commit (and `git commit --amend` fires it too); `PEERPOLIS_SKIP_VERIFY_GATE=1` and `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` remain emergency-only escape hatches.
 
+## [0.28.0] - 2026-12-06
+
+### Milestone
+
+Milestone 19.1 — Verified-Fill Auto-Promotion & Reference-Lease Multi-Node Proof
+([SPEC.md §8 M19.1](SPEC.md#milestone-191-core-repo-verified-fill-auto-promotion--reference-lease-multi-node-proof)).
+
+### Added
+
+- `[library]` auto-promotion policy: `auto_promote` (default on), per-origin allowlist
+  (`debrid`, `external`), per-file/per-release/total auto-cache caps, a free-disk guard and the
+  `auto_cache` pin kind. Zero values normalize to conservative defaults; the running policy is reported
+  by `GetLibraryConfig`/`peerpolis-cli library config`.
+- Verified external-public and Debrid fills are promoted into the unified library through
+  `StageReserve` + a hard-link bridge + `IngestStaged`, preserving origin (`external`/`debrid`),
+  provenance and `auto_cache` retention.
+- Pre-flight library dedupe by BEP 52 `pieces_root` before any provider probe or swarm join, with
+  additive `served_from_library`/`library_content_id`/`library_path` fields on the external and Debrid
+  open responses; a deduped fill is served from the canonical file over the unchanged loopback URL.
+- Owner-side Debrid fill dedupe: a fill whose target file is already library content is reported
+  `VERIFIED`/`SEEDING` and re-opened for reciprocal public seeding without dispatching a provider fill or
+  charging provider budget.
+- Hermetic two-node proof: B publishes a manifest, A records a reference lease for its promoted library
+  item and seeds the canonical file in place via `libraryMappedStorage`, and B downloads and verifies the
+  content while A keeps exactly one physical file and keeps serving.
+
+### Changed
+
+- Library-backed pool swarms verify their canonical files (`VerifyDataContext`) before advertising a
+  complete bitfield and are marked as seeders only after verification.
+- `library.Sweep` skips staging directories reported active by the data plane, protecting a promotion
+  handoff from the staging TTL.
+- `library.TrackMetaFromTags` now owns the single tag-to-naming mapping shared by the catalog pin path
+  and fill promotion.
+
+### Verification
+
+- Promotion policy/caps/disk-guard/link-fallback/claim unit tests; one-copy inode/link-count and
+  idempotency tests; TTL-exemption and GC/refcount tests; verified-only refusal; pre-flight dedupe with
+  zero provider requests; owner quota-dedupe tests; `-race` two-node reference-lease transfer with
+  continued seeding; `make verify`, `make proto-check` and `make version-check` pass.
+
 ## [0.27.0] - 2026-12-06
 
 ### Milestone

@@ -3071,9 +3071,16 @@ func runLibraryCommand(ctx context.Context, client pbv1.DaemonServiceClient, arg
 		if asJSON {
 			return writeJSON(out, resp)
 		}
-		_, err = fmt.Fprintf(out, "library_dir=%s active_library_dir=%s free_bytes=%d restart_required=%t marker_state=%s\n",
+		if _, err := fmt.Fprintf(out, "library_dir=%s active_library_dir=%s free_bytes=%d restart_required=%t marker_state=%s\n",
 			resp.GetLibraryDir(), resp.GetActiveLibraryDir(), resp.GetFreeBytes(),
-			resp.GetRestartRequired(), resp.GetMarkerState())
+			resp.GetRestartRequired(), resp.GetMarkerState()); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "auto_promote=%t origins=%s max_file_bytes=%d max_album_bytes=%d max_total_bytes=%d min_free_bytes=%d min_free_percent=%d pin_kind=%s\n",
+			resp.GetAutoPromote(), strings.Join(resp.GetAutoPromoteOrigins(), ","),
+			resp.GetAutoPromoteMaxFileBytes(), resp.GetAutoPromoteMaxAlbumBytes(),
+			resp.GetAutoPromoteMaxTotalBytes(), resp.GetAutoPromoteMinFreeBytes(),
+			resp.GetAutoPromoteMinFreePercent(), resp.GetAutoPromotePinKind())
 		return err
 
 	case "scan":

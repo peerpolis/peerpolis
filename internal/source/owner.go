@@ -51,9 +51,12 @@ type fillState struct {
 	cancelledOnce   sync.Once
 	bytesFetched    uint64
 	charged         bool
-	counted         bool
-	queuedCounted   bool
-	retainedUntil   time.Time
+	// librarySatisfied marks a fill answered from the owner's unified library, so it
+	// never charges provider budget (Milestone 19.1).
+	librarySatisfied bool
+	counted          bool
+	queuedCounted    bool
+	retainedUntil    time.Time
 
 	sessions      map[*ownerSession]struct{}
 	observedCh    chan struct{}
@@ -531,6 +534,12 @@ func (s *Service) runFill(f *fillState) {
 		s.logger.Warn("debrid source metainfo persistence failed", "request_id", f.requestID, "err", err)
 	}
 
+	// Milestone 19.1: when the owner's unified library already holds the requested
+	// file, satisfy the fill from the library without spending provider quota.
+	if s.librarySatisfiesFill(f) {
+		return
+	}
+
 	if !s.dispatchToOwner(f) {
 		if f.isCancelled() {
 			return
@@ -700,7 +709,7 @@ func (s *Service) finishFill(f *fillState, state, errCode string, verified uint6
 	terminal := isTerminalState(state)
 	f.terminal = terminal
 	charge := verified
-	chargeBytes := !f.charged && (f.transferID != "" || verified > 0)
+	chargeBytes := !f.charged && !f.librarySatisfied && (f.transferID != "" || verified > 0)
 	if chargeBytes {
 		f.charged = true
 	}
@@ -745,6 +754,44 @@ func (s *Service) finishFill(f *fillState, state, errCode string, verified uint6
 	if terminal {
 		f.closeSessions()
 	}
+}
+
+// librarySatisfiesFill answers a fill from the owner's unified library when the
+// target file is already canonical content. It re-opens reciprocal public seeding
+// from the library, reports VERIFIED/SEEDING without charging provider budget, and
+// keeps the normal retention window. Returns true when the fill was satisfied.
+func (s *Service) librarySatisfiesFill(f *fillState) bool {
+	if s == nil || f == nil || s.deps.LibraryFillLookup == nil {
+		return false
+	}
+	f.mu.Lock()
+	infoHash := f.infoHash
+	fileIndex := int(f.fileIndex)
+	metainfoBytes := append([]byte(nil), f.metainfo...)
+	size := f.fileSize
+	if size == 0 {
+		size = f.expectedSize
+	}
+	f.mu.Unlock()
+
+	contentID, ok := s.deps.LibraryFillLookup(s.ctx, infoHash, fileIndex, metainfoBytes)
+	if !ok {
+		return false
+	}
+	if s.deps.SeedFromLibrary != nil {
+		if err := s.deps.SeedFromLibrary(s.ctx, infoHash, fileIndex); err != nil {
+			s.logger.Warn("debrid source library fill: reopen public seeding failed",
+				"info_hash", infoHash, "file_index", fileIndex, "err", err)
+		}
+	}
+	f.mu.Lock()
+	f.librarySatisfied = true
+	f.mu.Unlock()
+	s.logger.Info("debrid source fill satisfied from library",
+		"info_hash", infoHash, "file_index", fileIndex,
+		"content_id", contentID, "bytes", size, "provider_spend", false)
+	s.finishFill(f, stateVerified, "", size)
+	return true
 }
 
 // enforceRetentionBudget expires the oldest retained source caches until the

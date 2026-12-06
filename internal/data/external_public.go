@@ -87,6 +87,11 @@ type ExternalPublicStreamInfo struct {
 	SizeBytes uint64
 	MimeType  string
 	Stats     ExternalSwarmStats
+	// Milestone 19.1 pre-flight dedupe: true when the requested file is already
+	// canonical library content; no public swarm or cache storage was created.
+	ServedFromLibrary bool
+	LibraryContentID  string
+	LibraryPath       string
 }
 
 type externalSwarm struct {
@@ -104,6 +109,8 @@ type externalSwarm struct {
 	// closedFiles marks files whose file-transfer was explicitly closed while the
 	// shared swarm was retained for sibling transfers/readers.
 	closedFiles map[int]struct{}
+	// Milestone 19.1: file indexes already promoted into the library (index -> content id).
+	promotedFiles map[int]string
 }
 
 type externalInspect struct {
@@ -349,6 +356,33 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 	if err != nil {
 		return nil, err
 	}
+	// Milestone 19.1 pre-flight dedupe: when hash-verified metainfo is already cached,
+	// answer from the unified library before creating stream-cache storage or joining
+	// the public swarm. This avoids both provider work and public payload transfer.
+	if hit, ok := e.libraryHitForFile(ctx, parsed, fileIndex); ok {
+		hashes := []string{parsed.requestedHash}
+		if parsed.hasV1 {
+			hashes = append(hashes, parsed.v1Hash.HexString())
+		}
+		if parsed.hasV2 {
+			hashes = append(hashes, parsed.v2Hash.HexString())
+		}
+		e.recordLibraryHit(hashes, fileIndex, hit)
+		e.logger.Info("fill served from library",
+			"event", "library_dedupe_hit", "plane", "external",
+			"info_hash", parsed.requestedHash, "file_index", fileIndex,
+			"content_id", hit.ContentID, "rel_path", hit.FilePath, "bytes", hit.SizeBytes)
+		return &ExternalPublicStreamInfo{
+			InfoHash:          parsed.requestedHash,
+			FileIndex:         fileIndex,
+			FilePath:          hit.FilePath,
+			SizeBytes:         hit.SizeBytes,
+			MimeType:          hit.MimeType,
+			ServedFromLibrary: true,
+			LibraryContentID:  hit.ContentID,
+			LibraryPath:       hit.AbsPath,
+		}, nil
+	}
 
 	e.mu.Lock()
 	if e.closed {
@@ -479,6 +513,7 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 		lastStreamAccess: now,
 		torrent:          t,
 		storage:          store,
+		promotedFiles:    make(map[int]string),
 	}
 
 	e.mu.Lock()
@@ -634,6 +669,25 @@ func (e *SwarmEngine) OpenExternalStreamReader(
 		return nil, FileMeta{}, fmt.Errorf("%w: negative file_index %d", ErrInvalidFileIndex, fileIndex)
 	}
 
+	// Milestone 19.1: a deduped fill is served directly from the canonical library file.
+	if hit, ok := e.lookupLibraryHit(normHash, fileIndex); ok {
+		if f, fok := openVerifiedLocalFile(hit.AbsPath, int64(hit.SizeBytes)); fok {
+			fileName := path.Base(hit.FilePath)
+			if fileName == "" || fileName == "." || fileName == "/" {
+				fileName = path.Base(hit.AbsPath)
+			}
+			return f, FileMeta{
+				RelativePath: hit.FilePath,
+				FileName:     fileName,
+				SizeBytes:    int64(hit.SizeBytes),
+				MimeType:     hit.MimeType,
+				ModTime:      e.clock().UTC(),
+				Visibility:   pbv1.SwarmVisibility_SWARM_VISIBILITY_PUBLIC_OPEN,
+				Source:       "library",
+			}, nil
+		}
+	}
+
 	// Active Debrid transfers are served first from their immediate HTTPS-backed block cache; the
 	// loopback Range URL is the same /stream/external/{info_hash}/{file_index} endpoint.
 	if stream := e.lookupDebridStreamByHash(normHash, fileIndex); stream != nil {
@@ -761,6 +815,11 @@ func (e *SwarmEngine) releaseExternalStreamReader(es *externalSwarm, plan *Strea
 
 	if closing {
 		return
+	}
+	// Milestone 19.1: once the last local reader closes, queue any fully verified
+	// files for library promotion without blocking the reader-close path.
+	if remaining == 0 && !es.closing {
+		e.enqueueCompletedExternalFiles(es)
 	}
 	if remaining == 0 && owns && plan != nil && es.torrent != nil && es.torrent.Info() != nil {
 		for i := plan.File.Begin; i < plan.File.End; i++ {

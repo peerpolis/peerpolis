@@ -101,8 +101,16 @@ type SwarmEngineConfig struct {
 	// files are all held by the library are seeded in place from the canonical files
 	// instead of being copied into the pool lease directory.
 	Library LibraryResolver
-	Clock   func() time.Time
-	Logger  *slog.Logger
+	// FillPromotion enables automatic promotion of verified external/Debrid fills into
+	// the unified library (Milestone 19.1). It is opt-in: a nil policy disables it.
+	FillPromotion *FillPromotionPolicy
+	// FillPromotionSink receives promoted fills. It is satisfied by *library.Service.
+	FillPromotionSink FillPromotionSink
+	// FillPromotionActivePath reports whether a canonical path is currently served, so
+	// auto-cache eviction never unpins content under an open reader. Optional.
+	FillPromotionActivePath func(absPath string) bool
+	Clock                   func() time.Time
+	Logger                  *slog.Logger
 
 	// PublicClient network knobs (NoUpload is ALWAYS false and intentionally not configurable).
 	PublicListenAddr     string // e.g. ":0" or "127.0.0.1:0" in hermetic tests
@@ -224,6 +232,11 @@ type SwarmEngine struct {
 	rootCancel              context.CancelFunc
 	debridWG                sync.WaitGroup
 	sourceRetention         map[string]time.Time
+
+	// Milestone 19.1: verified-fill auto-promotion and the short-lived map that serves
+	// a loopback reader directly from canonical library content when a fill was deduped.
+	fillPromotion *fillPromotionService
+	libraryHits   map[string]libraryHit // key: lowercase info_hash hex + "|" + file_index
 }
 
 // NewSwarmEngine initializes both physically separated anacrolix/torrent clients using
@@ -445,6 +458,12 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		rootCtx:                 rootCtx,
 		rootCancel:              rootCancel,
 		sourceRetention:         make(map[string]time.Time),
+		libraryHits:             make(map[string]libraryHit),
+	}
+	if cfg.FillPromotion != nil && cfg.FillPromotion.Enabled && cfg.FillPromotionSink != nil {
+		engine.fillPromotion = newFillPromotionService(rootCtx, *cfg.FillPromotion, cfg.FillPromotionSink, logger, clock)
+		engine.fillPromotion.activePath = cfg.FillPromotionActivePath
+		engine.fillPromotion.start()
 	}
 	return engine, nil
 }
@@ -1258,6 +1277,23 @@ func (e *SwarmEngine) ensureSwarmInternal(
 	go func() {
 		select {
 		case <-t.GotInfo():
+			if libraryBacked {
+				// Read-only library seeder: hash the canonical files so the torrent
+				// advertises a complete bitfield; never request or write pieces. Mark the
+				// swarm as a seeder only after verification so the pre-metadata dial path
+				// can still fetch the BEP 9 info dictionary from a publisher peer.
+				t.VerifyDataContext(ctx)
+				if t.BytesMissing() == 0 && t.BytesCompleted() == t.Length() {
+					e.mu.Lock()
+					as.isSeeder = true
+					announceFn := e.publishPEX
+					e.mu.Unlock()
+					if announceFn != nil {
+						_ = announceFn(context.Background(), groupID, v2Hash[:], e.directAddrsForVisibility(vis), true)
+					}
+				}
+				return
+			}
 			t.DownloadAll()
 			// Cache raw .torrent metainfo locally once received.
 			mi := t.Metainfo()
@@ -1568,6 +1604,9 @@ func (e *SwarmEngine) Close() error {
 
 	if e.rootCancel != nil {
 		e.rootCancel()
+	}
+	if e.fillPromotion != nil {
+		e.fillPromotion.close()
 	}
 	e.debridWG.Wait()
 

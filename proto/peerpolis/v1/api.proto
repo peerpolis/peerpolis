@@ -692,6 +692,11 @@ message OpenExternalPublicStreamResponse {
   string mime_type = 5;
   string stream_url = 6;
   SwarmStats swarm_stats = 7;
+  // Milestone 19.1: true when the file was already canonical library content and no
+  // public swarm was joined. stream_url keeps working and serves the library file.
+  bool   served_from_library  = 8;
+  string library_content_id   = 9;   // sha256:<hex> when served_from_library
+  string library_path         = 10;  // canonical absolute path (daemon-local)
 }
 
 // Milestone 7: Multi-Device Identity, Pairing (QR/SAS) & Key Recovery messages
@@ -1353,6 +1358,11 @@ message OpenDebridPublicStreamResponse {
   string stream_url = 7;
   SwarmStats swarm_stats = 8;
   TransferStatus transfer = 9;     // Initial snapshot (usually TRANSFER_STATE_BUFFERING)
+  // Milestone 19.1: true when the file was already canonical library content, so no
+  // transfer or provider call was made. transfer is nil in that case.
+  bool   served_from_library  = 10;
+  string library_content_id   = 11;
+  string library_path         = 12;
 }
 
 message GetTransferStatusRequest {
@@ -1713,6 +1723,15 @@ message GetLibraryConfigResponse {
   uint64 free_bytes = 3;
   bool restart_required = 4;
   string marker_state = 5;           // ok|missing|foreign|unreadable
+  // Milestone 19.1 effective [library] auto-promotion policy (read-only here).
+  bool auto_promote = 6;
+  repeated string auto_promote_origins = 7;
+  uint64 auto_promote_max_file_bytes = 8;
+  uint64 auto_promote_max_album_bytes = 9;
+  uint64 auto_promote_max_total_bytes = 10;
+  uint64 auto_promote_min_free_bytes = 11;
+  uint64 auto_promote_min_free_percent = 12;
+  string auto_promote_pin_kind = 13;
 }
 
 message SetLibraryConfigRequest {
