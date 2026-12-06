@@ -1078,6 +1078,12 @@ Development is structured into seven incremental milestones. Each milestone prod
   * **Safety:** never map when the user disabled NAT traversal or forced private reachability; never expose mappings for `ISOLATED`/private content; deletes only touch mappings the daemon created (UPnP verifies ownership; unverifiable permanent IGD:1 mappings are left with a warning); release mappings on clean shutdown and mark mappings unusable + attempt release/rediscovery on lease-renewal failure; sanitize every gateway error before logging or exposing it.
 * **Verification:** Hermetic tests with a fake NAT-PMP loopback UDP server and a fake UPnP-IGD HTTP/SOAP fixture reached through an injected device enumerator (no real SSDP multicast, no external gateway), covering discovery, mapping, renewal, gateway-reported lease expiry, conflicts and ownership, release bounds, disabled/forced-private zero-traffic modes, protocol fallback, diagnostics gRPC/JSON and CLI output, under `CGO_ENABLED=0` and `-race`.
 
+### Milestone 16.1 (Core Repo): Port-Mapping Reachability Self-Test
+* **Goal:** Answer "is my mapped port actually reachable from the internet?" with an active, bounded probe instead of inferring it from gateway state alone, so a `port_mapping.state=error` has a next step.
+* **Packages:** `proto/peerpolis/v1/api.proto`, `internal/network/` (`reachability_probe.go`), `internal/diag/`, `internal/api/grpc_server.go`, `cmd/peerpolis-cli`.
+* **Deliverables:** `RunPortReachabilityTest` RPC returning `open|closed|cgnat|timeout|no_peer|cooldown|unsupported` plus the tested transport/port, the observed external endpoint, and elapsed time; the probe opens a temporary mapping, asks an already-connected authenticated PeerPolis peer to dial the advertised endpoint, and releases the mapping immediately afterwards; a cooldown (default 60 s) and hard timeout (default 15 s) bound it; it never runs when NAT is disabled or reachability is forced private, and it uses no third-party echo services.
+* **Verification:** hermetic tests with a fake gateway and an in-process peer echo covering open/closed/cgnat/timeout/cooldown, mapping release, and zero traffic when disabled; `make verify` passes.
+
 ### Milestone 17 (Core Repo): Connection & Tracker Diagnostics Telemetry
 * **Goal:** Make the daemon disclose who is connected, in which direction, over which transport, and what trackers are doing, so clients can render actionable network diagnostics without exposing secrets.
 * **Packages:** `proto/peerpolis/v1/api.proto` (new `PeerConnectionInfo`, `TrackerStatusInfo`, extended `GetDiagnosticsResponse`), `internal/control/` (connection snapshot), `internal/data/` (tracker status for external swarms), `internal/diag/`, `internal/api/grpc_server.go`.
@@ -1089,6 +1095,12 @@ Development is structured into seven incremental milestones. Each milestone prod
 * **Verification:** Hermetic tests using fake libp2p connections and tracker fixtures covering direction classification, protocol counts, sanitization, pagination/limits, and empty states, under `CGO_ENABLED=0` and `-race`.
 
 `anacrolix/torrent` v1.63.0 does not expose announce scheduling or scrape results, so `next_announce_estimate` is `0` (unknown) and `last_error` is limited to transport/dial-layer failures recorded through the public client's `TrackerDialContext`; no synthetic announce, scrape, or DNS probe is ever emitted.
+
+### Milestone 17.1 (Core Repo): UDP Tracker Announce/Scrape Telemetry (Upstream-Blocked)
+* **Goal:** Close the M17 tracker gap for announce scheduling and scrape results once the torrent library exposes them.
+* **Status:** **blocked upstream** — `anacrolix/torrent` v1.63.0 exposes neither announce scheduling nor scrape results, so no work is scheduled; this entry records the contract for when that changes.
+* **Deliverable (when unblocked):** per-tracker `last_announce_at`, `next_announce_at`, announce outcome, and scrape peer/seeder counts, with the same sanitization, caps, and determinism as M17.
+* **Verification:** hermetic fixtures; M17 bounds unchanged.
 
 ### Milestone 18 (Core Repo): Debrid Source Peer — Owner-Account Source Role
 * **Goal:** Implement an optional "Debrid source peer" role in which a peer whose client holds a provider key materialises a requested torrent on its **own** device with its **own** account, verifies it against BEP 52 hashes, and seeds it on the normal public BitTorrent plane; requesting peers ask by `info_hash` and consume the content through the existing external-public-stream path. The account is never shared: no credential, signed URL, tracker, group identifier or `GroupSecret` crosses peers.
@@ -1146,6 +1158,11 @@ Development is structured into seven incremental milestones. Each milestone prod
   * **Consent/safety:** joining a group topic requires membership and key material; advertisements remain signed, short-lived, capability-only, bounded and rate-limited. Discovery still never requests content, and allowlist/budget/dial authorization is unchanged.
 * **Verification:** Hermetic tests prove group-scoped advertisements propagate only between two nodes given the same derived topic, that no discovery occurs without a group-topic provider, and that the existing global/grant flows and config patch continue to pass. `make verify`, `make proto-check` and `make version-check` pass.
 
+### Milestone 18.5 (Core Repo): Direct Relay Variant Evaluation (Conditional)
+* **Goal:** Decide whether a direct relayed byte stream (no public-swarm exposure of the requester's IP or info hash) is worth building; **triggered only if** the public-swarm exposure of the landed M18 model is judged unacceptable.
+* **Deliverables (design only):** an evaluation reusing the M18.4 signed discovery/grant surfaces, covering relay bandwidth accounting, reciprocity exemption, abuse limits, cost, and privacy delta, ending in a go/no-go recommendation.
+* **Verification:** design review against the no-leech, isolation, and secret-hygiene invariants; no production code lands.
+
 ### Milestone 19 (Core Repo): Unified Content Library, In-Place Seeding & Storage Deduplication
 * **Goal:** One daemon-owned library root holds every media byte exactly once — deliberate downloads, album auto-cache, prefetch, Debrid fills, and proactive pool seeding — laid out in a stable, human-readable `Artist/Album/Track` hierarchy, seeded in place, and deduplicated by content identity so re-pinning, cross-release album caching, and group seeding never create a second copy. Moves and renames by the user *inside* the root are recoverable instead of losing the share.
 * **Packages:** `proto/peerpolis/v1/api.proto`, `internal/library/` (new: `layout.go`, `naming.go`, `identity.go`, `store.go`, `service.go`, `stage.go`, `scan.go`, `sidecar.go`, `import_legacy.go`, `consolidate.go`), `internal/data/` (`library.go`, `swarm_engine.go` resolver hooks), `internal/contract/engine.go` (reference leases), `internal/storage/` (`008_unified_library.sql`, `gc.go`, layout marker), `internal/api/grpc_server.go`, `cmd/peerpolis-cli`, `pkg/node/`, `internal/config/`.
@@ -1158,6 +1175,12 @@ Development is structured into seven incremental milestones. Each milestone prod
   * **RPC surface:** `GetLibraryConfig`/`SetLibraryConfig`, `PinLibraryItems`, `UnpinLibraryItems`, `ListLibraryPins`, `ResolveLibraryPath`, `ScanLibraryRoot`, `GetLibraryStats`, `ImportLibraryLegacy`, `ConsolidateLibrary`, `VerifyLibraryRefs`; CLI `library scan|relocate|stats|pins|consolidate|verify-refs|import-legacy`.
   * **One-time consolidation:** `library importLegacy` ingests the client's flat offline files (the daemon hashes each file locally), and pool leases whose content matches a library item are rewritten to reference leases before the duplicate is removed (dry-run first, refcount-guarded, never touching `share_mounts`).
 * **Verification:** Hermetic tests under `CGO_ENABLED=0` and `-race` proving: exactly one physical file after pin → auto-cache → Debrid fill → group pool seeding of the same content; a reference lease seeds a library path without copying and a second node downloads from it; re-pinning after deletion does not resurrect duplicates; a file moved within the root is re-attached by `ScanLibraryRoot`; legacy flat-offline import is idempotent; staging promotion and TTL never touch canonical items; GC deletes only zero-reference items. `make verify` passes.
+
+### Milestone 19.1 (Core Repo): Verified-Fill Auto-Promotion & Reference-Lease Multi-Node Proof
+* **Goal:** Stop leaving verified external/Debrid fills in TTL staging: promote them into the library automatically, and prove a second node can download from a reference lease seeded out of the library.
+* **Packages:** `internal/library/`, `internal/data/{debrid_ingest,external_public}.go`, `internal/source/`, `internal/storage/`, tests.
+* **Deliverables:** configurable auto-promotion policy (per origin, size cap, pin kind `auto_cache`) after hash verification; promotion is atomic, dedupes against existing items, and never leaves a second copy; promoted items are exempt from staging TTL; a hermetic multi-node test where node A seeds a reference lease from the library and node B downloads and verifies the content.
+* **Verification:** one-copy and idempotency tests, TTL exemption, multi-node reference-lease transfer, `make verify` passes.
 
 ### Milestone 20 (Core Repo): External HTTP Source Engine & Archive.org Provider
 * **Goal:** Make external HTTP content a first-class daemon capability and expose archive.org as its first provider: discovery/metadata, source planning (torrent vs HTTP per-file vs HTTP ZIP), hardened HTTP fetching/streaming, ZIP extraction, unified-library ingestion, durable jobs, archive-swarm seeding, and a loopback playback URL — all without moving archive network policy or data handling into UI clients.
