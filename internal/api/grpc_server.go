@@ -22,6 +22,7 @@ import (
 	"github.com/peerpolis/peerpolis/internal/indexer"
 	"github.com/peerpolis/peerpolis/internal/library"
 	ppnet "github.com/peerpolis/peerpolis/internal/network"
+	"github.com/peerpolis/peerpolis/internal/reach"
 	"github.com/peerpolis/peerpolis/internal/search"
 	"github.com/peerpolis/peerpolis/internal/session"
 	"github.com/peerpolis/peerpolis/internal/source"
@@ -33,6 +34,12 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
+
+// reachabilityRunner is the Milestone 16.1 self-test contract used by the
+// local API. *reach.Service implements it; tests inject a fake.
+type reachabilityRunner interface {
+	RunTest(ctx context.Context, req reach.Request) (*ppnet.ReachabilityTestResult, error)
+}
 
 // GRPCServer exposes the local DaemonService Control API over Unix Domain Socket or loopback TCP.
 type GRPCServer struct {
@@ -57,6 +64,7 @@ type GRPCServer struct {
 	globalShares           *GlobalShareReconciler
 	storageCfg             *storage.StorageConfigService
 	debridSource           *source.Service
+	reachability           reachabilityRunner
 	debridSourceConfigPath string
 	library                *library.Service
 	archive                *archive.Service
@@ -115,6 +123,11 @@ func (s *GRPCServer) AttachStorageHygiene(gc *storage.StorageGC, auditor *storag
 // AttachDiagnostics wires the Milestone 8 diagnostics Collector into GetDiagnostics.
 func (s *GRPCServer) AttachDiagnostics(collector *diag.Collector) {
 	s.diagCollector = collector
+}
+
+// AttachReachability wires the Milestone 16.1 port reachability self-test service.
+func (s *GRPCServer) AttachReachability(svc reachabilityRunner) {
+	s.reachability = svc
 }
 
 // AttachDebridSource wires the Milestone 18 owner-account Debrid source role.
@@ -1639,6 +1652,41 @@ func (s *GRPCServer) GetDiagnostics(ctx context.Context, req *pbv1.GetDiagnostic
 		return nil, status.Errorf(codes.Internal, "get diagnostics: %v", err)
 	}
 	return snap.ToProto(), nil
+}
+
+// RunPortReachabilityTest executes the Milestone 16.1 bounded port reachability
+// self-test. Precondition verdicts are returned as data (OK + verdict), never as
+// gRPC errors; only malformed requests and internal failures are errors.
+func (s *GRPCServer) RunPortReachabilityTest(ctx context.Context, req *pbv1.RunPortReachabilityTestRequest) (*pbv1.RunPortReachabilityTestResponse, error) {
+	if s.reachability == nil {
+		return nil, status.Error(codes.FailedPrecondition, "port reachability self-test is not initialized")
+	}
+	transports := make([]ppnet.ReachabilityTestTransport, 0, len(req.GetTransports()))
+	for _, transport := range req.GetTransports() {
+		mapped, ok := ppnet.ReachabilityTransportFromProto(transport)
+		if !ok {
+			return nil, status.Errorf(codes.InvalidArgument, "unknown reachability transport %v", transport)
+		}
+		transports = append(transports, mapped)
+	}
+	timeout := time.Duration(req.GetTimeoutMs()) * time.Millisecond
+	result, err := s.reachability.RunTest(ctx, reach.Request{
+		Transports: transports,
+		Timeout:    timeout,
+	})
+	if err != nil {
+		var requestErr *ppnet.ReachabilityRequestError
+		if errors.As(err, &requestErr) {
+			return nil, status.Errorf(codes.InvalidArgument, "run port reachability test: %v", err)
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, status.FromContextError(err).Err()
+		}
+		return nil, status.Errorf(codes.Internal, "run port reachability test: %v", err)
+	}
+	return &pbv1.RunPortReachabilityTestResponse{
+		Result: ppnet.ReachabilityTestResultToProto(result, time.Now()),
+	}, nil
 }
 
 func (s *GRPCServer) RunStorageGC(ctx context.Context, req *pbv1.RunStorageGCRequest) (*pbv1.RunStorageGCResponse, error) {

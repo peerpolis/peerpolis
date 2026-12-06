@@ -134,3 +134,50 @@ func unixOrZero(t time.Time) int64 {
 	}
 	return t.Unix()
 }
+
+// ReachabilityTestResultToProto converts a Milestone 16.1 result into the
+// additive diagnostics/RPC proto message. A nil result produces nil, so an
+// older or not-yet-tested daemon omits the field. Staleness is computed from
+// the supplied clock; the RPC response never reports stale evidence as current.
+func ReachabilityTestResultToProto(res *ReachabilityTestResult, now time.Time) *pbv1.PortReachabilityTestResult {
+	if res == nil {
+		return nil
+	}
+	out := &pbv1.PortReachabilityTestResult{
+		Verdict:           ReachabilityVerdictToProto(res.Verdict),
+		ExternalIp:        addrString(res.ExternalIP),
+		TestedAt:          unixOrZero(res.TestedAt),
+		ValidUntil:        unixOrZero(res.ValidUntil),
+		ElapsedMs:         uint64(maxDuration(res.Elapsed).Milliseconds()),
+		ProberPeerId:      res.ProberPeerID,
+		ProberPeerIdShort: ShortReachabilityPeerID(res.ProberPeerID),
+		ErrorCode:         res.ErrorCode,
+		RemediationKey:    res.RemediationKey,
+		RetryAfterSeconds: uint32(maxDuration(res.RetryAfter) / time.Second),
+		MappingState:      PortMappingStateToProto(res.MappingState),
+		Stale:             res.Stale(now),
+		TargetsTruncated:  res.TargetsTruncated,
+	}
+	for _, t := range res.Targets {
+		out.Targets = append(out.Targets, &pbv1.PortReachabilityTargetResult{
+			Transport:    ReachabilityTransportToProto(t.Endpoint.Transport),
+			Purpose:      t.Endpoint.Purpose,
+			InternalPort: uint32(t.Endpoint.InternalPort),
+			ExternalPort: uint32(t.Endpoint.ExternalPort),
+			ExternalIp:   addrString(t.Endpoint.ExternalIP),
+			State:        ReachabilityTargetStateToProto(t.State),
+			Evidence:     string(t.Evidence),
+			LatencyMs:    uint64(maxDuration(t.Latency).Milliseconds()),
+			ErrorCode:    t.ErrorCode,
+			MappingState: portMappingEntryStateToProto(t.Endpoint.MappingState),
+		})
+	}
+	return out
+}
+
+func maxDuration(d time.Duration) time.Duration {
+	if d < 0 {
+		return 0
+	}
+	return d
+}

@@ -10,6 +10,45 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 - Artifact builds are deferred to milestone readiness and landing: `make verify` runs the full verification loop and writes a tree-keyed marker, `scripts/milestone.sh finish` refuses to land without it, and the `post-merge` landing build refreshes `bin/*`. The per-commit `post-commit` hook is removed because a rebase replays it once per commit (and `git commit --amend` fires it too); `PEERPOLIS_SKIP_VERIFY_GATE=1` and `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` remain emergency-only escape hatches.
 
+## [0.27.0] - 2026-12-06
+
+### Milestone
+
+Milestone 16.1 — Port-Mapping Reachability Self-Test
+([SPEC.md §8 M16.1](SPEC.md#milestone-161-core-repo-port-mapping-reachability-self-test)).
+
+### Added
+
+- `RunPortReachabilityTest` RPC returning `open|closed|cgnat|timeout|no_peer|cooldown|disabled|no_mapping|unsupported`
+  with deterministic per-transport rows (transport, purpose, internal/external port, external IP, state,
+  evidence, latency, mapping state, category-only error) and a 300 s evidence TTL.
+- `/peerpolis/reach/1.0.0` authenticated peer-assisted dial protocol: mutual `DeviceCertificate`
+  verification, per-run nonces, domain-separated signatures over canonical payloads, one-shot frames,
+  category-only errors and strict rate limits. The prober dials only the requester's own observed public
+  IPv4 address, on at most four ports, from a fresh listener-less probe host with no relay and no payload.
+- Requester-side corroboration: `open` requires an inbound libp2p connection from the ephemeral probe peer
+  on the mapped internal port, or a public BT TCP accept matching the prober's reported source port; a
+  prober report alone never yields `open`.
+- `GetDiagnosticsResponse.last_reachability_test` (29) and `reachability_test_supported` (30), bounded
+  `peerpolis_port_reachability_*` Prometheus families, and `peerpolis-cli diag test-reachability`.
+
+### Changed
+
+- The self-test reuses the port-mapping supervisor's existing active mapping and performs no gateway
+  add/delete/renew, so it can never leave a permanent mapping behind; `disabled`, `cgnat` and `no_mapping`
+  are returned before any prober traffic.
+- The public BitTorrent TCP listener is created by the daemon, wrapped with a bounded accept trace and
+  injected into `publicClient` via `AddListener`; the library's own TCP listener creation is suppressed for
+  that client only and TCP dialing is restored with an explicit network dialer. UDP/uTP/DHT and the M16
+  mapping targets are unchanged.
+
+### Verification
+
+- `make verify`, `make proto-check` and `make version-check`; hermetic tests for
+  open/closed/identity-mismatch/timeout/cgnat/disabled/no-peer/cooldown/no-mapping, abuse rejections,
+  zero gateway mutations, stale evidence and the wrapped-listener public-BT regression, under
+  `CGO_ENABLED=0` and `-race`.
+
 ## [0.26.0] - 2026-12-05
 
 ### Milestone

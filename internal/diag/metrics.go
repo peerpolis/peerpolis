@@ -282,6 +282,8 @@ func RenderNodeMetrics(snap *DiagnosticsSnapshot) string {
 		fmt.Fprintf(&b, "peerpolis_internet_reachability{verdict=%q} %d\n", rv.label, v)
 	}
 
+	renderReachabilityProbeMetrics(&b, snap)
+
 	b.WriteString("# HELP peerpolis_active_relays Number of active Circuit Relay v2 addresses.\n")
 	b.WriteString("# TYPE peerpolis_active_relays gauge\n")
 	fmt.Fprintf(&b, "peerpolis_active_relays %d\n", len(snap.ActiveRelayAddrs))
@@ -500,4 +502,45 @@ func RenderRelayMetrics(st ppnet.RelayServerStats) string {
 	fmt.Fprintf(&b, "peerpolis_relay_bytes_transferred_total %d\n", st.BytesRelayedTotal)
 
 	return b.String()
+}
+
+// renderReachabilityProbeMetrics renders the Milestone 16.1 bounded families.
+// Labels are limited to the fixed verdict/prober vocabularies; no port, IP or
+// peer labels exist.
+func renderReachabilityProbeMetrics(b *strings.Builder, snap *DiagnosticsSnapshot) {
+	verdicts := []string{
+		"open", "closed", "cgnat", "timeout", "no_peer", "cooldown", "disabled", "no_mapping", "unsupported",
+	}
+	b.WriteString("# HELP peerpolis_port_reachability_test_total Port reachability self-test results by verdict.\n")
+	b.WriteString("# TYPE peerpolis_port_reachability_test_total counter\n")
+	for _, verdict := range verdicts {
+		fmt.Fprintf(b, "peerpolis_port_reachability_test_total{verdict=%q} %d\n", verdict, snap.ReachabilityMetrics.VerdictTotals[verdict])
+	}
+	lastTestAt := int64(0)
+	if snap.ReachabilityTest != nil {
+		lastTestAt = snap.ReachabilityTest.TestedAt.Unix()
+	}
+	b.WriteString("# HELP peerpolis_port_reachability_last_test_timestamp_seconds Unix time of the last executed reachability self-test (0 = never).\n")
+	b.WriteString("# TYPE peerpolis_port_reachability_last_test_timestamp_seconds gauge\n")
+	fmt.Fprintf(b, "peerpolis_port_reachability_last_test_timestamp_seconds %d\n", lastTestAt)
+
+	b.WriteString("# HELP peerpolis_port_reachability_test_duration_seconds Duration of executed reachability self-tests in seconds.\n")
+	b.WriteString("# TYPE peerpolis_port_reachability_test_duration_seconds histogram\n")
+	cumulative := uint64(0)
+	for i, bound := range ppnet.ReachabilityDurationBucketBounds {
+		if i < len(snap.ReachabilityMetrics.DurationBucketCounts) {
+			cumulative += snap.ReachabilityMetrics.DurationBucketCounts[i]
+		}
+		fmt.Fprintf(b, "peerpolis_port_reachability_test_duration_seconds_bucket{le=%q} %d\n", strconv.FormatFloat(bound, 'g', -1, 64), cumulative)
+	}
+	infCount := snap.ReachabilityMetrics.DurationCount
+	fmt.Fprintf(b, "peerpolis_port_reachability_test_duration_seconds_bucket{le=\"+Inf\"} %d\n", infCount)
+	fmt.Fprintf(b, "peerpolis_port_reachability_test_duration_seconds_sum %g\n", snap.ReachabilityMetrics.DurationSumSeconds)
+	fmt.Fprintf(b, "peerpolis_port_reachability_test_duration_seconds_count %d\n", snap.ReachabilityMetrics.DurationCount)
+
+	b.WriteString("# HELP peerpolis_port_reachability_prober_requests_total Requests served by this daemon as a reachability prober.\n")
+	b.WriteString("# TYPE peerpolis_port_reachability_prober_requests_total counter\n")
+	for _, result := range []string{"served", "rejected", "rate_limited"} {
+		fmt.Fprintf(b, "peerpolis_port_reachability_prober_requests_total{result=%q} %d\n", result, snap.ReachabilityMetrics.ProberRequestTotals[result])
+	}
 }

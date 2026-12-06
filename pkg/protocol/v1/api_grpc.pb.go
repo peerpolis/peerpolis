@@ -93,6 +93,7 @@ const (
 	DaemonService_ListDiscoveredSourcePeers_FullMethodName      = "/peerpolis.v1.DaemonService/ListDiscoveredSourcePeers"
 	DaemonService_CreateSourcePeerGrant_FullMethodName          = "/peerpolis.v1.DaemonService/CreateSourcePeerGrant"
 	DaemonService_ImportSourcePeerGrant_FullMethodName          = "/peerpolis.v1.DaemonService/ImportSourcePeerGrant"
+	DaemonService_RunPortReachabilityTest_FullMethodName        = "/peerpolis.v1.DaemonService/RunPortReachabilityTest"
 	DaemonService_AddGlobalShareMount_FullMethodName            = "/peerpolis.v1.DaemonService/AddGlobalShareMount"
 	DaemonService_ListGlobalShareMounts_FullMethodName          = "/peerpolis.v1.DaemonService/ListGlobalShareMounts"
 	DaemonService_RemoveGlobalShareMount_FullMethodName         = "/peerpolis.v1.DaemonService/RemoveGlobalShareMount"
@@ -222,6 +223,8 @@ type DaemonServiceClient interface {
 	ListDiscoveredSourcePeers(ctx context.Context, in *ListDiscoveredSourcePeersRequest, opts ...grpc.CallOption) (*ListDiscoveredSourcePeersResponse, error)
 	CreateSourcePeerGrant(ctx context.Context, in *CreateSourcePeerGrantRequest, opts ...grpc.CallOption) (*CreateSourcePeerGrantResponse, error)
 	ImportSourcePeerGrant(ctx context.Context, in *ImportSourcePeerGrantRequest, opts ...grpc.CallOption) (*ImportSourcePeerGrantResponse, error)
+	// Milestone 16.1: Port-Mapping Reachability Self-Test
+	RunPortReachabilityTest(ctx context.Context, in *RunPortReachabilityTestRequest, opts ...grpc.CallOption) (*RunPortReachabilityTestResponse, error)
 	// Milestone 12: Global Shared Folders (Per-Group Overrides) & Storage Path RPCs
 	AddGlobalShareMount(ctx context.Context, in *AddGlobalShareMountRequest, opts ...grpc.CallOption) (*AddGlobalShareMountResponse, error)
 	ListGlobalShareMounts(ctx context.Context, in *ListGlobalShareMountsRequest, opts ...grpc.CallOption) (*ListGlobalShareMountsResponse, error)
@@ -1045,6 +1048,16 @@ func (c *daemonServiceClient) ImportSourcePeerGrant(ctx context.Context, in *Imp
 	return out, nil
 }
 
+func (c *daemonServiceClient) RunPortReachabilityTest(ctx context.Context, in *RunPortReachabilityTestRequest, opts ...grpc.CallOption) (*RunPortReachabilityTestResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RunPortReachabilityTestResponse)
+	err := c.cc.Invoke(ctx, DaemonService_RunPortReachabilityTest_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *daemonServiceClient) AddGlobalShareMount(ctx context.Context, in *AddGlobalShareMountRequest, opts ...grpc.CallOption) (*AddGlobalShareMountResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AddGlobalShareMountResponse)
@@ -1460,6 +1473,8 @@ type DaemonServiceServer interface {
 	ListDiscoveredSourcePeers(context.Context, *ListDiscoveredSourcePeersRequest) (*ListDiscoveredSourcePeersResponse, error)
 	CreateSourcePeerGrant(context.Context, *CreateSourcePeerGrantRequest) (*CreateSourcePeerGrantResponse, error)
 	ImportSourcePeerGrant(context.Context, *ImportSourcePeerGrantRequest) (*ImportSourcePeerGrantResponse, error)
+	// Milestone 16.1: Port-Mapping Reachability Self-Test
+	RunPortReachabilityTest(context.Context, *RunPortReachabilityTestRequest) (*RunPortReachabilityTestResponse, error)
 	// Milestone 12: Global Shared Folders (Per-Group Overrides) & Storage Path RPCs
 	AddGlobalShareMount(context.Context, *AddGlobalShareMountRequest) (*AddGlobalShareMountResponse, error)
 	ListGlobalShareMounts(context.Context, *ListGlobalShareMountsRequest) (*ListGlobalShareMountsResponse, error)
@@ -1728,6 +1743,9 @@ func (UnimplementedDaemonServiceServer) CreateSourcePeerGrant(context.Context, *
 }
 func (UnimplementedDaemonServiceServer) ImportSourcePeerGrant(context.Context, *ImportSourcePeerGrantRequest) (*ImportSourcePeerGrantResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ImportSourcePeerGrant not implemented")
+}
+func (UnimplementedDaemonServiceServer) RunPortReachabilityTest(context.Context, *RunPortReachabilityTestRequest) (*RunPortReachabilityTestResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RunPortReachabilityTest not implemented")
 }
 func (UnimplementedDaemonServiceServer) AddGlobalShareMount(context.Context, *AddGlobalShareMountRequest) (*AddGlobalShareMountResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AddGlobalShareMount not implemented")
@@ -3147,6 +3165,24 @@ func _DaemonService_ImportSourcePeerGrant_Handler(srv interface{}, ctx context.C
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_RunPortReachabilityTest_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RunPortReachabilityTestRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).RunPortReachabilityTest(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_RunPortReachabilityTest_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).RunPortReachabilityTest(ctx, req.(*RunPortReachabilityTestRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _DaemonService_AddGlobalShareMount_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(AddGlobalShareMountRequest)
 	if err := dec(in); err != nil {
@@ -3984,6 +4020,10 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ImportSourcePeerGrant",
 			Handler:    _DaemonService_ImportSourcePeerGrant_Handler,
+		},
+		{
+			MethodName: "RunPortReachabilityTest",
+			Handler:    _DaemonService_RunPortReachabilityTest_Handler,
 		},
 		{
 			MethodName: "AddGlobalShareMount",

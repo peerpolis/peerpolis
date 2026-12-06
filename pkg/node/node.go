@@ -26,6 +26,7 @@ import (
 	"github.com/peerpolis/peerpolis/internal/indexer"
 	"github.com/peerpolis/peerpolis/internal/library"
 	ppnet "github.com/peerpolis/peerpolis/internal/network"
+	"github.com/peerpolis/peerpolis/internal/reach"
 	"github.com/peerpolis/peerpolis/internal/search"
 	"github.com/peerpolis/peerpolis/internal/session"
 	"github.com/peerpolis/peerpolis/internal/source"
@@ -54,6 +55,7 @@ type Node struct {
 	dedupStore       *data.DedupStore
 	swarmEngine      *data.SwarmEngine
 	portMapper       *ppnet.Supervisor
+	reachability     *reach.Service
 	searchIdx        *search.LocalFTSIndex
 	ultrapeer        *search.UltrapeerRouter
 	channelMgr       *control.ChannelManager
@@ -473,6 +475,23 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	n.portMapper = portMapper
 	host.AttachPortMapping(portMapper)
 
+	// Milestone 16.1: bounded port reachability self-test. The prober side is
+	// served by default (it only dials the caller's own observed IP) and is
+	// disabled when reachability is forced private.
+	reachSvc, err := reach.New(reach.Config{
+		Host:          host,
+		Identity:      id,
+		PortMapping:   portMapper,
+		Accepts:       swarmEngine.PublicBTAcceptTrace(),
+		Logger:        logger,
+		ProberEnabled: portMappingDisabledReason != ppnet.PortMappingDisabledForcedPrivate,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init port reachability self-test: %w", err)
+	}
+	reachSvc.Start()
+	n.reachability = reachSvc
+
 	groupMgr.SetPrivatePEXHandler(func(pctx context.Context, ann *pbv1.PrivatePEXAnnouncement) {
 		if perr := swarmEngine.AddGroupPeer(pctx, ann.GroupId, ann.InfoHashV2, data.PeerEndpoint{
 			Libp2pPeerID: ann.Libp2PPeerId,
@@ -601,6 +620,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		Data:            &dataTelemetryAdapter{engine: swarmEngine},
 		Connections:     connectionTelemetryAdapter{host: host},
 		Trackers:        trackerTelemetryAdapter{engine: swarmEngine},
+		Reachability:    reachSvc,
 		Bandwidth:       bandwidthGov,
 		Storage:         &storageTelemetryAdapter{gc: storageGC, repo: n.repo},
 		HeadlessSeedbox: headlessSeedbox,
@@ -790,6 +810,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	grpcSrv.AttachStorageHygiene(storageGC, integrityAuditor)
 	grpcSrv.AttachDebridSource(sourceSvc, paths.ConfigPath)
 	grpcSrv.AttachDiagnostics(diagCollector)
+	grpcSrv.AttachReachability(reachSvc)
 	grpcSrv.AttachSessionManager(sessionMgr)
 	grpcSrv.AttachStremioBridge(stremioBridge)
 	grpcSrv.SetHTTPStreamBaseURL(httpStreamSrv.BaseURL())
@@ -1070,6 +1091,10 @@ func (n *Node) closeResources(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("close ultrapeer router: %w", err))
 		}
 		n.ultrapeer = nil
+	}
+	if n.reachability != nil {
+		_ = n.reachability.Close()
+		n.reachability = nil
 	}
 	if n.portMapper != nil {
 		if err := n.portMapper.Close(ctx); err != nil {

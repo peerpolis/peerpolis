@@ -259,6 +259,10 @@ func TestM17MetricsBoundedLabels(t *testing.T) {
 		"relayed":   {},
 		"protocol":  {},
 		"kind":      {},
+		// M16.1: histogram bucket bound labels are fixed (ReachabilityDurationBucketBounds)
+		// and prober request results are the fixed served/rejected/rate_limited set.
+		"le":     {},
+		"result": {},
 	}
 	for _, line := range strings.Split(out, "\n") {
 		if line == "" || strings.HasPrefix(line, "#") || !strings.Contains(line, "{") {

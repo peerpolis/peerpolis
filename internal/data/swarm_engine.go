@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -184,6 +185,7 @@ type SwarmEngine struct {
 
 	privateClient  *torrent.Client
 	publicClient   *torrent.Client
+	publicBTTrace  *BTListenerTrace
 	publicNoUpload bool
 	extraTrackers  []string
 
@@ -335,6 +337,18 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 	} else {
 		pubCfg.ListenPort = 0
 	}
+	// Milestone 16.1: the daemon owns the public BitTorrent TCP listener so the
+	// reachability probe can correlate a prober's TCP connect with a real local
+	// accept. The library keeps creating the UDP/uTP/DHT sockets; only its TCP
+	// listener creation is suppressed and replaced by the traced listener below.
+	publicTCPNetwork, publicTCPAddr := publicTCPListenAddr(cfg.PublicListenAddr, cfg.DisablePublicIPv6)
+	publicTCPListener, err := net.Listen(publicTCPNetwork, publicTCPAddr)
+	if err != nil {
+		privateClient.Close()
+		return nil, fmt.Errorf("new swarm engine: listen public BT TCP %s/%s: %w", publicTCPNetwork, publicTCPAddr, err)
+	}
+	publicBTTrace := NewBTListenerTrace(publicTCPListener)
+	pubCfg.DisableTCP = true
 	pubCfg.NoDHT = !cfg.EnablePublicDHT
 	pubCfg.DisableTrackers = !cfg.EnablePublicTrackers
 	pubCfg.DisablePEX = !cfg.EnablePublicPEX
@@ -368,9 +382,16 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 
 	publicClient, err := torrent.NewClient(pubCfg)
 	if err != nil {
+		_ = publicBTTrace.Close()
 		privateClient.Close()
 		return nil, fmt.Errorf("new swarm engine: init publicClient: %w", err)
 	}
+	publicClient.AddListener(publicBTTrace)
+	// Suppressing the library's TCP listener also removes the socket dialer it
+	// would normally reuse for outgoing peer connections; restore TCP dialing
+	// with a plain network dialer so outbound public-swarm connections (BEP 9
+	// metadata, piece transfers) behave exactly as before.
+	publicClient.AddDialer(torrent.NetworkDialer{Network: publicTCPNetwork, Dialer: &net.Dialer{}})
 
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	telemetryInterval := cfg.TransferTelemetryInterval
@@ -398,6 +419,7 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		logger:                  logger,
 		privateClient:           privateClient,
 		publicClient:            publicClient,
+		publicBTTrace:           publicBTTrace,
 		publicNoUpload:          pubCfg.NoUpload,
 		extraTrackers:           normalizedExtraTrackers,
 		publishPEX:              cfg.PublishPEX,
@@ -814,6 +836,35 @@ func (e *SwarmEngine) PublicTCPAddr() (netip.AddrPort, bool) {
 		}
 	}
 	return fallback, fallback.IsValid()
+}
+
+// PublicBTAcceptTrace returns the public BitTorrent TCP accept trace used by
+// the Milestone 16.1 reachability probe. It is nil only when the engine is nil.
+func (e *SwarmEngine) PublicBTAcceptTrace() *BTListenerTrace {
+	if e == nil {
+		return nil
+	}
+	return e.publicBTTrace
+}
+
+// publicTCPListenAddr derives the daemon-owned public BT TCP listen address
+// from the configured public_listen_addr. The library keeps using the same
+// config for its UDP/uTP/DHT sockets; this listener replaces only its TCP
+// socket so the reachability probe can observe accepts.
+func publicTCPListenAddr(raw string, disableIPv6 bool) (network, addr string) {
+	network = "tcp"
+	if disableIPv6 {
+		network = "tcp4"
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return network, ":0"
+	}
+	host, port, err := net.SplitHostPort(raw)
+	if err != nil {
+		return network, raw
+	}
+	return network, net.JoinHostPort(host, port)
 }
 
 // PublicListenAddr returns the bound host:port of publicClient (standard BitTorrent endpoint).
@@ -1556,6 +1607,9 @@ func (e *SwarmEngine) Close() error {
 
 	var errs []error
 	e.privateClient.Close()
+	if e.publicBTTrace != nil {
+		_ = e.publicBTTrace.Close()
+	}
 	e.publicClient.Close()
 	for _, as := range active {
 		if as.storage != nil {

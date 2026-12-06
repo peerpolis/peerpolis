@@ -1733,7 +1733,73 @@ func runIdentityCommand(ctx context.Context, client pbv1.DaemonServiceClient, ar
 	}
 }
 
+func runDiagTestReachabilityCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	fs := flag.NewFlagSet("diag test-reachability", flag.ContinueOnError)
+	var (
+		transportList string
+		timeoutMS     int
+	)
+	fs.StringVar(&transportList, "transport", "", "Comma-separated transports to test (libp2p_tcp,libp2p_quic,public_bt_tcp; empty = all mapped)")
+	fs.IntVar(&timeoutMS, "timeout-ms", 0, "Hard timeout in milliseconds (0 = daemon default, clamped to 1000..15000)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var transports []pbv1.PortReachabilityTransport
+	for _, raw := range strings.Split(transportList, ",") {
+		raw = strings.ToLower(strings.TrimSpace(raw))
+		if raw == "" {
+			continue
+		}
+		transport, ok := pbv1.PortReachabilityTransport_value["PORT_REACHABILITY_TRANSPORT_"+strings.ToUpper(raw)]
+		if !ok {
+			return fmt.Errorf("unknown transport %q (expected libp2p_tcp, libp2p_quic or public_bt_tcp)", raw)
+		}
+		transports = append(transports, pbv1.PortReachabilityTransport(transport))
+	}
+	if timeoutMS < 0 {
+		return fmt.Errorf("timeout-ms must be >= 0")
+	}
+	resp, err := client.RunPortReachabilityTest(ctx, &pbv1.RunPortReachabilityTestRequest{
+		Transports: transports,
+		TimeoutMs:  uint32(timeoutMS),
+	})
+	if err != nil {
+		return fmt.Errorf("diag test-reachability: %w", err)
+	}
+	if asJSON {
+		return writeJSON(out, resp)
+	}
+	result := resp.GetResult()
+	if result == nil {
+		return fmt.Errorf("diag test-reachability: daemon returned no result")
+	}
+	if _, err := fmt.Fprintf(out,
+		"reachability_test verdict=%s tested_at=%d valid_until=%d elapsed_ms=%d external_ip=%s prober_peer_id=%s error_code=%s remediation_key=%s retry_after_seconds=%d mapping_state=%s targets_truncated=%t\n",
+		enumLabel(result.GetVerdict().String(), "port_reachability_verdict_"),
+		result.GetTestedAt(), result.GetValidUntil(), result.GetElapsedMs(), result.GetExternalIp(),
+		result.GetProberPeerId(), result.GetErrorCode(), result.GetRemediationKey(),
+		result.GetRetryAfterSeconds(), enumLabel(result.GetMappingState().String(), "port_mapping_state_"),
+		result.GetTargetsTruncated()); err != nil {
+		return err
+	}
+	for _, target := range result.GetTargets() {
+		if _, err := fmt.Fprintf(out,
+			"reachability_test_target transport=%s purpose=%s internal_port=%d external_port=%d external_ip=%s state=%s evidence=%s latency_ms=%d error_code=%s mapping_state=%s\n",
+			enumLabel(target.GetTransport().String(), "port_reachability_transport_"),
+			target.GetPurpose(), target.GetInternalPort(), target.GetExternalPort(), target.GetExternalIp(),
+			enumLabel(target.GetState().String(), "port_reachability_target_state_"),
+			target.GetEvidence(), target.GetLatencyMs(), target.GetErrorCode(),
+			enumLabel(target.GetMappingState().String(), "port_mapping_entry_state_")); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func runDiagCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	if len(args) > 0 && args[0] == "test-reachability" {
+		return runDiagTestReachabilityCommand(ctx, client, args[1:], asJSON, out)
+	}
 	fs := flag.NewFlagSet("diag", flag.ContinueOnError)
 	var (
 		connectionsLimit int
@@ -1789,6 +1855,17 @@ func runDiagCommand(ctx context.Context, client pbv1.DaemonServiceClient, args [
 	if _, err := fmt.Fprintf(out, "internet_reachability=%s internet_reachable=%t nat_reachability_forced=%t\n",
 		enumLabel(resp.GetInternetReachability().String(), "internet_reachability_"),
 		resp.GetInternetReachable(), resp.GetNatReachabilityForced()); err != nil {
+		return err
+	}
+	if rt := resp.GetLastReachabilityTest(); rt != nil {
+		if _, err := fmt.Fprintf(out, "reachability_test supported=%t last_verdict=%s tested_at=%d valid_until=%d stale=%t error_code=%s remediation_key=%s\n",
+			resp.GetReachabilityTestSupported(),
+			enumLabel(rt.GetVerdict().String(), "port_reachability_verdict_"),
+			rt.GetTestedAt(), rt.GetValidUntil(), rt.GetStale(), rt.GetErrorCode(), rt.GetRemediationKey()); err != nil {
+			return err
+		}
+	} else if _, err := fmt.Fprintf(out, "reachability_test supported=%t last_verdict=never tested_at=0 valid_until=0 stale=false error_code= remediation_key=\n",
+		resp.GetReachabilityTestSupported()); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintf(out, "dht_routing_table_size=%d dht_avg_lookup_ms=%.2f ultrapeer_hit_rate=%.4f\n",
@@ -2909,7 +2986,8 @@ Commands:
   version
   ping
   status
-  diag
+  diag [--connections-limit N] [--trackers-limit N]
+  diag test-reachability [--transport libp2p_tcp,libp2p_quic,public_bt_tcp] [--timeout-ms N]
   gc run [--dry-run]
   audit run [--group <group_id>] [--no-repair]
   bandwidth get

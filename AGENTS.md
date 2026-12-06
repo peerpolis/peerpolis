@@ -68,6 +68,7 @@ Follow the exact module structure (`github.com/peerpolis/peerpolis`) defined in 
 * `/peerpolis/search/1.0.0` — Federated Ultrapeer search for large/Public groups.
 * `/peerpolis/bt/1.0.0` — Authenticated BitTorrent v2 transport bridge over libp2p streams (`ISOLATED` swarms).
 * `/peerpolis/audit/1.0.0` — Lightweight Proof-of-Storage challenge/response for collective pool leases.
+* `/peerpolis/reach/1.0.0` — Authenticated peer-assisted port reachability self-test (M16.1).
 
 ---
 

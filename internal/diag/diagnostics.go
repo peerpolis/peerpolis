@@ -3,6 +3,7 @@ package diag
 import (
 	"context"
 	"sort"
+	"time"
 
 	ppnet "github.com/peerpolis/peerpolis/internal/network"
 	"github.com/peerpolis/peerpolis/internal/storage"
@@ -73,6 +74,15 @@ type ConnectionsTelemetryProvider interface {
 	ConnectionSnapshots() []ConnectionTelemetryEntry
 }
 
+// ReachabilityTelemetryProvider supplies the Milestone 16.1 port reachability
+// self-test result and its bounded metrics. A nil provider means the daemon
+// predates M16.1 (the capability boolean stays false).
+type ReachabilityTelemetryProvider interface {
+	PortReachabilityTestSnapshot() (*ppnet.ReachabilityTestResult, map[string]uint64)
+	PortReachabilityMetrics() ppnet.ReachabilityMetrics
+	Supported() bool
+}
+
 // TrackerTelemetryEntry is a sanitized, read-only view of one external-swarm tracker.
 //
 // NextAnnounceEstimate is always zero (unknown) in Milestone 17: anacrolix/torrent
@@ -138,6 +148,7 @@ type CollectorConfig struct {
 	Data            DataTelemetryProvider
 	Connections     ConnectionsTelemetryProvider
 	Trackers        TrackerTelemetryProvider
+	Reachability    ReachabilityTelemetryProvider
 	Bandwidth       BandwidthTelemetryProvider
 	Storage         StorageTelemetryProvider
 	HeadlessSeedbox bool
@@ -147,35 +158,38 @@ type CollectorConfig struct {
 // DiagnosticsSnapshot represents a point-in-time node telemetry snapshot suitable for both
 // gRPC GetDiagnostics responses and Prometheus /metrics exposition.
 type DiagnosticsSnapshot struct {
-	NATReachability          pbv1.NATReachability
-	ActiveRelayAddrs         []string
-	DCUtRUpgradesTotal       uint64
-	DHTRoutingTableSize      uint32
-	DHTAvgLookupMS           float64
-	UltrapeerHitRate         float64
-	StreamCacheBytes         uint64
-	GroupPoolBytes           uint64
-	LastGCAt                 int64
-	LastGCReclaimedBytes     uint64
-	LastAuditAt              int64
-	LastAuditCorruptedChunks uint64
-	LastAuditRepairedChunks  uint64
-	ActiveSwarms             []*pbv1.SwarmBottleneckSummary
-	BandwidthPolicy          *pbv1.BandwidthPolicy
-	HeadlessSeedbox          bool
-	MetricsAddr              string
-	InternetReachability     pbv1.InternetReachability
-	InternetReachable        bool
-	PortMapping              *pbv1.PortMappingStatus
-	NATReachabilityForced    bool
-	Connections              []ConnectionTelemetryEntry
-	ConnectionSummary        *pbv1.ConnectionSummary // full bounded set, built pre-pagination
-	Trackers                 []TrackerTelemetryEntry
-	TrackerStates            []TrackerStateCounter // full bounded set
-	ConnectionsTotal         uint32
-	TrackersTotal            uint32
-	ConnectionsLimit         uint32
-	TrackersLimit            uint32
+	NATReachability           pbv1.NATReachability
+	ActiveRelayAddrs          []string
+	DCUtRUpgradesTotal        uint64
+	DHTRoutingTableSize       uint32
+	DHTAvgLookupMS            float64
+	UltrapeerHitRate          float64
+	StreamCacheBytes          uint64
+	GroupPoolBytes            uint64
+	LastGCAt                  int64
+	LastGCReclaimedBytes      uint64
+	LastAuditAt               int64
+	LastAuditCorruptedChunks  uint64
+	LastAuditRepairedChunks   uint64
+	ActiveSwarms              []*pbv1.SwarmBottleneckSummary
+	BandwidthPolicy           *pbv1.BandwidthPolicy
+	HeadlessSeedbox           bool
+	MetricsAddr               string
+	InternetReachability      pbv1.InternetReachability
+	InternetReachable         bool
+	PortMapping               *pbv1.PortMappingStatus
+	NATReachabilityForced     bool
+	ReachabilityTest          *ppnet.ReachabilityTestResult
+	ReachabilityMetrics       ppnet.ReachabilityMetrics
+	ReachabilityTestSupported bool
+	Connections               []ConnectionTelemetryEntry
+	ConnectionSummary         *pbv1.ConnectionSummary // full bounded set, built pre-pagination
+	Trackers                  []TrackerTelemetryEntry
+	TrackerStates             []TrackerStateCounter // full bounded set
+	ConnectionsTotal          uint32
+	TrackersTotal             uint32
+	ConnectionsLimit          uint32
+	TrackersLimit             uint32
 }
 
 // Collector aggregates live telemetry across network, search, data, bandwidth, and storage subsystems.
@@ -185,6 +199,7 @@ type Collector struct {
 	data            DataTelemetryProvider
 	connections     ConnectionsTelemetryProvider
 	trackers        TrackerTelemetryProvider
+	reachability    ReachabilityTelemetryProvider
 	bandwidth       BandwidthTelemetryProvider
 	storage         StorageTelemetryProvider
 	headlessSeedbox bool
@@ -199,6 +214,7 @@ func NewCollector(cfg CollectorConfig) *Collector {
 		data:            cfg.Data,
 		connections:     cfg.Connections,
 		trackers:        cfg.Trackers,
+		reachability:    cfg.Reachability,
 		bandwidth:       cfg.Bandwidth,
 		storage:         cfg.Storage,
 		headlessSeedbox: cfg.HeadlessSeedbox,
@@ -311,6 +327,12 @@ func (c *Collector) SnapshotPage(ctx context.Context, opts PageOptions) (*Diagno
 		snap.Trackers = paginateTrackers(fullTrackers, effective.TrackersOffset, effective.TrackersLimit)
 	}
 
+	if c.reachability != nil {
+		snap.ReachabilityTest, _ = c.reachability.PortReachabilityTestSnapshot()
+		snap.ReachabilityMetrics = c.reachability.PortReachabilityMetrics()
+		snap.ReachabilityTestSupported = c.reachability.Supported()
+	}
+
 	snap.ConnectionsLimit = effective.ConnectionsLimit
 	snap.TrackersLimit = effective.TrackersLimit
 
@@ -364,34 +386,36 @@ func (s *DiagnosticsSnapshot) ToProto() *pbv1.GetDiagnosticsResponse {
 		})
 	}
 	return &pbv1.GetDiagnosticsResponse{
-		NatReachability:          s.NATReachability,
-		ActiveRelayAddrs:         append([]string(nil), s.ActiveRelayAddrs...),
-		DcutrUpgradesTotal:       s.DCUtRUpgradesTotal,
-		DhtRoutingTableSize:      s.DHTRoutingTableSize,
-		DhtAvgLookupMs:           s.DHTAvgLookupMS,
-		UltrapeerHitRate:         s.UltrapeerHitRate,
-		StreamCacheBytes:         s.StreamCacheBytes,
-		GroupPoolBytes:           s.GroupPoolBytes,
-		LastGcAt:                 s.LastGCAt,
-		LastGcReclaimedBytes:     s.LastGCReclaimedBytes,
-		LastAuditAt:              s.LastAuditAt,
-		LastAuditCorruptedChunks: s.LastAuditCorruptedChunks,
-		LastAuditRepairedChunks:  s.LastAuditRepairedChunks,
-		ActiveSwarms:             s.ActiveSwarms,
-		BandwidthPolicy:          s.BandwidthPolicy,
-		HeadlessSeedbox:          s.HeadlessSeedbox,
-		MetricsAddr:              s.MetricsAddr,
-		InternetReachability:     s.InternetReachability,
-		InternetReachable:        s.InternetReachable,
-		PortMapping:              s.PortMapping,
-		NatReachabilityForced:    s.NATReachabilityForced,
-		Connections:              connections,
-		ConnectionSummary:        s.ConnectionSummary,
-		Trackers:                 trackers,
-		ConnectionsTotal:         s.ConnectionsTotal,
-		TrackersTotal:            s.TrackersTotal,
-		ConnectionsLimit:         s.ConnectionsLimit,
-		TrackersLimit:            s.TrackersLimit,
+		NatReachability:           s.NATReachability,
+		ActiveRelayAddrs:          append([]string(nil), s.ActiveRelayAddrs...),
+		DcutrUpgradesTotal:        s.DCUtRUpgradesTotal,
+		DhtRoutingTableSize:       s.DHTRoutingTableSize,
+		DhtAvgLookupMs:            s.DHTAvgLookupMS,
+		UltrapeerHitRate:          s.UltrapeerHitRate,
+		StreamCacheBytes:          s.StreamCacheBytes,
+		GroupPoolBytes:            s.GroupPoolBytes,
+		LastGcAt:                  s.LastGCAt,
+		LastGcReclaimedBytes:      s.LastGCReclaimedBytes,
+		LastAuditAt:               s.LastAuditAt,
+		LastAuditCorruptedChunks:  s.LastAuditCorruptedChunks,
+		LastAuditRepairedChunks:   s.LastAuditRepairedChunks,
+		ActiveSwarms:              s.ActiveSwarms,
+		BandwidthPolicy:           s.BandwidthPolicy,
+		HeadlessSeedbox:           s.HeadlessSeedbox,
+		MetricsAddr:               s.MetricsAddr,
+		InternetReachability:      s.InternetReachability,
+		InternetReachable:         s.InternetReachable,
+		PortMapping:               s.PortMapping,
+		NatReachabilityForced:     s.NATReachabilityForced,
+		LastReachabilityTest:      ppnet.ReachabilityTestResultToProto(s.ReachabilityTest, time.Now()),
+		ReachabilityTestSupported: s.ReachabilityTestSupported,
+		Connections:               connections,
+		ConnectionSummary:         s.ConnectionSummary,
+		Trackers:                  trackers,
+		ConnectionsTotal:          s.ConnectionsTotal,
+		TrackersTotal:             s.TrackersTotal,
+		ConnectionsLimit:          s.ConnectionsLimit,
+		TrackersLimit:             s.TrackersLimit,
 	}
 }
 

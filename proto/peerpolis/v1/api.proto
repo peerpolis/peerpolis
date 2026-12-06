@@ -113,6 +113,9 @@ service DaemonService {
   rpc CreateSourcePeerGrant(CreateSourcePeerGrantRequest) returns (CreateSourcePeerGrantResponse);
   rpc ImportSourcePeerGrant(ImportSourcePeerGrantRequest) returns (ImportSourcePeerGrantResponse);
 
+  // Milestone 16.1: Port-Mapping Reachability Self-Test
+  rpc RunPortReachabilityTest(RunPortReachabilityTestRequest) returns (RunPortReachabilityTestResponse);
+
   // Milestone 12: Global Shared Folders (Per-Group Overrides) & Storage Path RPCs
   rpc AddGlobalShareMount(AddGlobalShareMountRequest) returns (AddGlobalShareMountResponse);
   rpc ListGlobalShareMounts(ListGlobalShareMountsRequest) returns (ListGlobalShareMountsResponse);
@@ -1084,6 +1087,77 @@ message TrackerStatusInfo {
   bool injected = 14;                // applied from [data_plane] extra_trackers fallback
 }
 
+// Milestone 16.1: Port-Mapping Reachability Self-Test
+
+enum PortReachabilityVerdict {
+  PORT_REACHABILITY_VERDICT_UNSPECIFIED = 0;
+  PORT_REACHABILITY_VERDICT_OPEN = 1;
+  PORT_REACHABILITY_VERDICT_CLOSED = 2;
+  PORT_REACHABILITY_VERDICT_CGNAT = 3;
+  PORT_REACHABILITY_VERDICT_TIMEOUT = 4;
+  PORT_REACHABILITY_VERDICT_NO_PEER = 5;
+  PORT_REACHABILITY_VERDICT_COOLDOWN = 6;
+  PORT_REACHABILITY_VERDICT_DISABLED = 7;
+  PORT_REACHABILITY_VERDICT_NO_MAPPING = 8;
+  PORT_REACHABILITY_VERDICT_UNSUPPORTED = 9;
+}
+
+enum PortReachabilityTransport {
+  PORT_REACHABILITY_TRANSPORT_UNSPECIFIED = 0;
+  PORT_REACHABILITY_TRANSPORT_LIBP2P_TCP = 1;
+  PORT_REACHABILITY_TRANSPORT_LIBP2P_QUIC = 2;
+  PORT_REACHABILITY_TRANSPORT_PUBLIC_BT_TCP = 3;
+}
+
+enum PortReachabilityTargetState {
+  PORT_REACHABILITY_TARGET_STATE_UNSPECIFIED = 0;
+  PORT_REACHABILITY_TARGET_STATE_OPEN = 1;
+  PORT_REACHABILITY_TARGET_STATE_CLOSED = 2;
+  PORT_REACHABILITY_TARGET_STATE_TIMEOUT = 3;
+  PORT_REACHABILITY_TARGET_STATE_UNSUPPORTED = 4;
+}
+
+message RunPortReachabilityTestRequest {
+  // Empty = every currently mapped transport with a supported evidence path.
+  repeated PortReachabilityTransport transports = 1;
+  // 0 = server default (15000); clamped to [1000, 15000].
+  uint32 timeout_ms = 2;
+}
+
+message PortReachabilityTargetResult {
+  PortReachabilityTransport transport = 1;
+  string purpose = 2;                 // "libp2p" | "public_bt"
+  uint32 internal_port = 3;
+  uint32 external_port = 4;
+  string external_ip = 5;
+  PortReachabilityTargetState state = 6;
+  string evidence = 7;                // "libp2p_handshake" | "tcp_connect" | "tcp_connect_accepted" | "none"
+  uint64 latency_ms = 8;
+  string error_code = 9;
+  PortMappingEntryState mapping_state = 10;
+}
+
+message PortReachabilityTestResult {
+  PortReachabilityVerdict verdict = 1;
+  repeated PortReachabilityTargetResult targets = 2;  // deterministic order
+  string external_ip = 3;
+  int64 tested_at = 4;                 // unix seconds
+  int64 valid_until = 5;               // unix seconds; 0 when not applicable
+  uint64 elapsed_ms = 6;
+  string prober_peer_id = 7;           // authenticated prober (not the ephemeral probe host)
+  string prober_peer_id_short = 8;     // first 8 chars, server-computed
+  string error_code = 9;               // category only
+  string remediation_key = 10;         // stable copy selector
+  uint32 retry_after_seconds = 11;
+  PortMappingState mapping_state = 12;
+  bool stale = 13;                     // diagnostics-only; false in the RPC response
+  bool targets_truncated = 14;         // true when more mapped endpoints exist than were tested
+}
+
+message RunPortReachabilityTestResponse {
+  PortReachabilityTestResult result = 1;
+}
+
 message GetDiagnosticsResponse {
   NATReachability nat_reachability = 1;
   repeated string active_relay_addrs = 2;
@@ -1113,6 +1187,8 @@ message GetDiagnosticsResponse {
   uint32 trackers_total = 26;
   uint32 connections_limit = 27;  // effective clamp actually applied
   uint32 trackers_limit = 28;
+  PortReachabilityTestResult last_reachability_test = 29;
+  bool reachability_test_supported = 30;
 }
 
 message RunStorageGCRequest {
