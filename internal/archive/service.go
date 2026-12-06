@@ -38,6 +38,14 @@ var identifierRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{4,99}$`)
 // transport and M20.1 seeding. The node adapter implements it with SwarmEngine.
 type TorrentDownloader interface {
 	DownloadFile(ctx context.Context, infoHash string, metainfo []byte, trackers []string, fileIndex int, destPath string, progress func(done, total uint64)) (int64, error)
+	SeedFiles(ctx context.Context, infoHash string, metainfo []byte, trackers []string, files []SeedFile) error
+}
+
+// SeedFile maps a torrent-relative path to a local canonical file.
+type SeedFile struct {
+	TorrentPath string
+	LocalPath   string
+	SizeBytes   int64
 }
 
 // Service owns archive provider calls, durable jobs and library ingestion.
@@ -536,6 +544,7 @@ func (s *Service) executeJob(ctx context.Context, jobID string) {
 			fail("import", "Library import failed.")
 			return
 		}
+		s.seedIfEligible(ctx, &job, item)
 		job.State = JobCompleted
 		job.BytesDone = job.TotalBytes
 		job.UpdatedAt = s.now()
@@ -590,6 +599,7 @@ func (s *Service) executeJob(ctx context.Context, jobID string) {
 			continue
 		}
 	}
+	s.seedIfEligible(ctx, &job, item)
 	finalizeJob(&job, s.now())
 	s.persistJobFiles(ctx, &job)
 	_ = s.store.UpdateJob(ctx, job)
@@ -699,6 +709,54 @@ func max64(a, b int64) int64 {
 		return a
 	}
 	return b
+}
+
+func (s *Service) seedIfEligible(ctx context.Context, job *Job, item Item) {
+	if job == nil {
+		return
+	}
+	if !job.Seed || s.torrent == nil || !item.Torrent.Valid || strings.TrimSpace(item.Torrent.InfoHash) == "" {
+		job.SeedState = "disabled"
+		return
+	}
+	seen := map[string]bool{}
+	var files []SeedFile
+	for _, jf := range job.Files {
+		if !jf.Seedable || jf.AbsPath == "" || jf.TorrentFileIndex < 0 {
+			continue
+		}
+		tp := torrentPathForIndex(item, jf.TorrentFileIndex)
+		if tp == "" || seen[tp] {
+			continue
+		}
+		seen[tp] = true
+		files = append(files, SeedFile{TorrentPath: tp, LocalPath: jf.AbsPath, SizeBytes: jf.SizeBytes})
+	}
+	if len(files) == 0 {
+		job.SeedState = "not_seedable"
+		return
+	}
+	if err := s.torrent.SeedFiles(ctx, item.Torrent.InfoHash, item.Torrent.Metainfo, item.Torrent.Trackers, files); err != nil {
+		job.SeedState = "failed"
+		return
+	}
+	job.SeedState = "seeding"
+	job.SeedBytes = 0
+	for i := range job.Files {
+		if job.Files[i].Seedable && job.Files[i].TorrentFileIndex >= 0 {
+			job.Files[i].SeedState = "seeding"
+			job.SeedBytes += job.Files[i].SizeBytes
+		}
+	}
+}
+
+func torrentPathForIndex(item Item, index int) string {
+	for _, tf := range item.Torrent.Files {
+		if tf.Index == index {
+			return tf.Path
+		}
+	}
+	return ""
 }
 
 func (s *Service) persistJobFiles(ctx context.Context, job *Job) {
@@ -982,15 +1040,21 @@ func (s *Service) importExtracted(ctx context.Context, job *Job, item Item, stag
 	entries := make([]library.IngestEntry, 0, len(files))
 	for _, ex := range files {
 		meta, matched := trackMetaForExtracted(ex, item)
+		matchedFile := archiveFileForExtracted(item, ex.RelPath)
 		entries = append(entries, library.IngestEntry{
 			RelPath: filepath.Join("extracted", ex.RelPath), Meta: meta,
 			SourceKind: string(job.Transport), SourceID: item.Identifier, SourcePath: ex.RelPath,
 			Quality: ex.Format, PinKind: pinKind(job.PinKind), ScopeType: "archive_org", ScopeID: item.Identifier,
 		})
-		job.Files = append(job.Files, JobFile{
+		jf := JobFile{
 			JobID: job.JobID, FileName: ex.RelPath, State: FilePending, Format: ex.Format,
-			SizeBytes: ex.SizeBytes, Seedable: matched, UpdatedAt: s.now(),
-		})
+			SizeBytes: ex.SizeBytes, Seedable: matched && matchedFile.Seedable, UpdatedAt: s.now(),
+		}
+		if matchedFile.Name != "" {
+			jf.TorrentFileIndex = matchedFile.TorrentFileIndex
+			jf.SeedabilityReason = matchedFile.SeedabilityReason
+		}
+		job.Files = append(job.Files, jf)
 		job.FileCount = len(job.Files)
 	}
 	if len(entries) == 0 {
@@ -1054,10 +1118,20 @@ func trackMetaForArchive(f File) library.TrackMeta {
 	}
 }
 
+func archiveFileForExtracted(item Item, rel string) File {
+	base := path.Base(strings.ReplaceAll(rel, "\\", "/"))
+	for _, f := range item.Files {
+		if path.Base(strings.ReplaceAll(f.Name, "\\", "/")) == base {
+			return f
+		}
+	}
+	return File{}
+}
+
 func trackMetaForExtracted(ex ExtractedFile, item Item) (library.TrackMeta, bool) {
 	base := path.Base(strings.ReplaceAll(ex.RelPath, "\\", "/"))
 	for _, f := range item.Files {
-		if path.Base(f.Name) == base {
+		if path.Base(strings.ReplaceAll(f.Name, "\\", "/")) == base {
 			return trackMetaForArchive(f), f.Seedable
 		}
 	}
@@ -1126,6 +1200,7 @@ func (s *Service) executeTorrent(ctx context.Context, job *Job, item Item, stage
 			continue
 		}
 	}
+	s.seedIfEligible(ctx, job, item)
 	finalizeJob(job, s.now())
 	s.persistJobFiles(ctx, job)
 	_ = s.store.UpdateJob(ctx, *job)

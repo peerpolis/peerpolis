@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/peerpolis/peerpolis/internal/archive"
 	"github.com/peerpolis/peerpolis/internal/data"
 )
 
@@ -74,6 +75,19 @@ func (a *archiveTorrentDownloader) DownloadFile(ctx context.Context, infoHash st
 		return 0, err
 	}
 	return int64(written), nil
+}
+
+func (a *archiveTorrentDownloader) SeedFiles(ctx context.Context, infoHash string, metainfo []byte, trackers []string, files []archive.SeedFile) error {
+	if a == nil || a.engine == nil {
+		return fmt.Errorf("archive torrent seeder: data plane unavailable")
+	}
+	seedFiles := make([]data.SeedFile, 0, len(files))
+	for _, f := range files {
+		seedFiles = append(seedFiles, data.SeedFile{TorrentPath: f.TorrentPath, LocalPath: f.LocalPath, SizeBytes: f.SizeBytes})
+	}
+	return a.engine.SeedExternalFiles(ctx, data.ExternalTorrentRequest{
+		InfoHash: infoHash, Metainfo: append([]byte(nil), metainfo...), Trackers: append([]string(nil), trackers...),
+	}, seedFiles)
 }
 
 func pathDir(p string) string {

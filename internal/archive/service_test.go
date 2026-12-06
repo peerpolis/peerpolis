@@ -137,3 +137,40 @@ func (b *testBytesReader) Seek(off int64, whence int) (int64, error) {
 	}
 	return b.pos, nil
 }
+
+type fakeSeeder struct {
+	called bool
+	files  []SeedFile
+	err    error
+}
+
+func (f *fakeSeeder) DownloadFile(context.Context, string, []byte, []string, int, string, func(uint64, uint64)) (int64, error) {
+	return 0, nil
+}
+func (f *fakeSeeder) SeedFiles(_ context.Context, _ string, _ []byte, _ []string, files []SeedFile) error {
+	f.called = true
+	f.files = append([]SeedFile(nil), files...)
+	return f.err
+}
+
+func TestSeedIfEligibleMatchesTorrentFiles(t *testing.T) {
+	seeder := &fakeSeeder{}
+	svc := &Service{torrent: seeder}
+	item := Item{Identifier: "seed-item", Torrent: TorrentInfo{
+		Valid: true, InfoHash: "0123456789abcdef0123456789abcdef01234567",
+		Files: []TorrentFile{{Index: 0, Path: "dir/track.flac", SizeBytes: 10}},
+	}}
+	job := &Job{Seed: true, Files: []JobFile{{
+		FileName: "track.flac", Seedable: true, AbsPath: "/library/track.flac", TorrentFileIndex: 0, SizeBytes: 10,
+	}}}
+	svc.seedIfEligible(context.Background(), job, item)
+	if !seeder.called {
+		t.Fatal("expected seeder call")
+	}
+	if len(seeder.files) != 1 || seeder.files[0].TorrentPath != "dir/track.flac" {
+		t.Fatalf("seed files = %+v", seeder.files)
+	}
+	if job.SeedState != "seeding" {
+		t.Fatalf("seed state = %q", job.SeedState)
+	}
+}
