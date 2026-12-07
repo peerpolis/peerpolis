@@ -14,6 +14,7 @@ All notable changes to PeerPolis Core are documented here. The format follows
 ### Fixed
 
 - Test determinism in `pkg/node`: milestone-7 waits now use a load-tolerant budget that still respects an imminent test-binary deadline, retry `SyncGroupWithPeer` instead of ignoring its error, and report the elapsed budget on timeout. The `TestMilestone7_DeviceRevocationAndKeyRotation` failure under `-race` full-suite runs is fixed, so `make verify` no longer needs the `GOFLAGS=-p=1` workaround.
+- Reachability self-test determinism: the requester now bounds inbound-corroboration polling with a configurable `CorroborationWindow` (default 3 s) for both the libp2p handshake and the public-BT accept paths, instead of a fixed 750 ms libp2p window and a single BT check. A prober that succeeded while the requester's swarm or listener registered the effect late is no longer reported as `corroboration_failed` under `-race` full-suite load.
 
 
 

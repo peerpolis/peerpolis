@@ -359,7 +359,7 @@ func (s *Service) corroborate(results []wireTargetResult, endpoints []ppnet.Reac
 				out = append(out, result)
 				continue
 			}
-			if s.matchBTAccept(windowStart, proberIP, uint16(r.SourcePort), ep.InternalPort) {
+			if s.matchBTAcceptWithin(proberIP, uint16(r.SourcePort), ep.InternalPort, windowStart, s.now().Add(s.cfg.CorroborationWindow)) {
 				result.Evidence = ppnet.ReachabilityEvidenceTCPConnectCorroborated
 			} else {
 				result.State = ppnet.ReachabilityTargetClosed
@@ -372,7 +372,7 @@ func (s *Service) corroborate(results []wireTargetResult, endpoints []ppnet.Reac
 				break
 			}
 			probePID, perr := peer.Decode(probePeerID)
-			if perr != nil || !s.matchInboundLibp2pConnWithin(probePID, ep, windowStart, s.now().Add(750*time.Millisecond)) {
+			if perr != nil || !s.matchInboundLibp2pConnWithin(probePID, ep, windowStart, s.now().Add(s.cfg.CorroborationWindow)) {
 				result.State = ppnet.ReachabilityTargetClosed
 				result.ErrorCode = ppnet.ReachabilityErrCorroborationFailed
 				break
@@ -394,6 +394,21 @@ func (s *Service) matchBTAccept(windowStart time.Time, proberIP netip.Addr, sour
 		}
 	}
 	return false
+}
+
+// matchBTAcceptWithin polls for the listener's accept record until the
+// corroboration window expires, mirroring the libp2p path so a slow accept
+// registration is not misread as a closed port.
+func (s *Service) matchBTAcceptWithin(proberIP netip.Addr, sourcePort, internalPort uint16, windowStart, deadline time.Time) bool {
+	for {
+		if s.matchBTAccept(windowStart, proberIP, sourcePort, internalPort) {
+			return true
+		}
+		if !s.now().Before(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // matchInboundLibp2pConnWithin bounds the corroboration race: the prober's

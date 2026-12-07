@@ -39,11 +39,17 @@ type Config struct {
 	ProberEnabled bool
 
 	// Test seams and tunables (production defaults via applyDefaults).
-	Cooldown                time.Duration
-	Timeout                 time.Duration
-	HandshakeTimeout        time.Duration
-	DialTimeout             time.Duration
-	ResultHoldTimeout       time.Duration
+	Cooldown          time.Duration
+	Timeout           time.Duration
+	HandshakeTimeout  time.Duration
+	DialTimeout       time.Duration
+	ResultHoldTimeout time.Duration
+	// CorroborationWindow bounds how long the requester waits for its own swarm
+	// or BT listener to record the prober's inbound effect after the prober
+	// reported success. Registration can lag the prober's Connect by scheduler
+	// ticks (much more under -race and full-suite load), so a fixed short window
+	// caused false "corroboration_failed" verdicts.
+	CorroborationWindow     time.Duration
 	MaxConcurrentProbes     int
 	MaxConcurrentPerPeer    int
 	ProberRequestsPerMinute int
@@ -73,6 +79,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.ResultHoldTimeout <= 0 {
 		c.ResultHoldTimeout = 2 * time.Second
+	}
+	if c.CorroborationWindow <= 0 {
+		c.CorroborationWindow = 3 * time.Second
 	}
 	if c.MaxConcurrentProbes <= 0 {
 		c.MaxConcurrentProbes = 8
