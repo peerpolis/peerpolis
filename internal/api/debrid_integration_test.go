@@ -462,10 +462,15 @@ func TestWatchTransfersGRPCLifecycle(t *testing.T) {
 	}()
 
 	var kinds = map[pbv1.TransferEventKind]int{}
+	// The tracker coalesces progress notifications per min-interval; a transfer that
+	// finishes faster than the interval legitimately delivers SNAPSHOT + terminal
+	// STATE_CHANGED without any PROGRESS event. Accept that case only when the
+	// terminal status proves every byte arrived.
+	terminalComplete := false
 	deadline := time.After(20 * time.Second)
 	for kinds[pbv1.TransferEventKind_TRANSFER_EVENT_KIND_SNAPSHOT] == 0 ||
 		kinds[pbv1.TransferEventKind_TRANSFER_EVENT_KIND_STATE_CHANGED] == 0 ||
-		kinds[pbv1.TransferEventKind_TRANSFER_EVENT_KIND_PROGRESS] == 0 {
+		(kinds[pbv1.TransferEventKind_TRANSFER_EVENT_KIND_PROGRESS] == 0 && !terminalComplete) {
 		select {
 		case <-deadline:
 			t.Fatalf("missing expected transfer events; got %v", kinds)
@@ -479,6 +484,14 @@ func TestWatchTransfersGRPCLifecycle(t *testing.T) {
 				continue
 			}
 			kinds[ev.GetKind()]++
+			if st := ev.GetStatus(); st != nil {
+				switch st.GetState() {
+				case pbv1.TransferState_TRANSFER_STATE_COMPLETED, pbv1.TransferState_TRANSFER_STATE_SEEDING:
+					if st.GetTotalBytes() == 0 || st.GetBytesDownloaded() >= st.GetTotalBytes() {
+						terminalComplete = true
+					}
+				}
+			}
 		case err := <-recvErr:
 			t.Fatalf("WatchTransfers recv: %v", err)
 		}
