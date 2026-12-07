@@ -166,6 +166,14 @@ patches only `discover_global`, `advertise_global`, `discovery_groups` and
 `SetDebridSourceConfig` policy/limits change waiting for a daemon restart is
 preserved.
 
+**Per-group channel state (M18.4.2):** `Get/SetDebridSourceDiscoveryConfig`
+also return one `group_channels` entry per configured group with a stable
+`state` (`active`, `joined`, `inactive`, `unavailable`), a `reason`
+(`not_joined`, `no_secret`, `topic_unavailable`, `topic_not_joined`,
+`groups_unavailable`), `topic_derived`, `topic_joined`, `advertising` and
+`last_publish_ms`. The derived topic name and group secrets are never exposed.
+Inspect it with `peerpolis-cli source discovery [--discovered]`.
+
 ## Verification and retention
 
 * Owner: the existing ingest verifies pieces before marking/seeding. Only a

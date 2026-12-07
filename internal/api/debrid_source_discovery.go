@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/peerpolis/peerpolis/internal/config"
+	"github.com/peerpolis/peerpolis/internal/source"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -24,6 +25,22 @@ func discoveryWarnings(discover, advertise bool) []string {
 	return warnings
 }
 
+func groupChannelsToProto(channels []source.GroupDiscoveryChannel) []*pbv1.DebridSourceGroupChannel {
+	out := make([]*pbv1.DebridSourceGroupChannel, 0, len(channels))
+	for _, ch := range channels {
+		out = append(out, &pbv1.DebridSourceGroupChannel{
+			GroupId:       ch.GroupID,
+			TopicDerived:  ch.TopicDerived,
+			TopicJoined:   ch.TopicJoined,
+			Advertising:   ch.Advertising,
+			LastPublishMs: ch.LastPublish.UnixMilli(),
+			State:         ch.State,
+			Reason:        ch.Reason,
+		})
+	}
+	return out
+}
+
 // GetDebridSourceDiscoveryConfig returns the live signed-discovery preferences.
 func (s *GRPCServer) GetDebridSourceDiscoveryConfig(ctx context.Context, _ *pbv1.GetDebridSourceDiscoveryConfigRequest) (*pbv1.GetDebridSourceDiscoveryConfigResponse, error) {
 	if s.debridSource == nil {
@@ -35,6 +52,7 @@ func (s *GRPCServer) GetDebridSourceDiscoveryConfig(ctx context.Context, _ *pbv1
 		AdvertiseGlobal: cfg.AdvertiseGlobal,
 		DiscoveryGroups: append([]string(nil), cfg.DiscoveryGroups...),
 		AdvertiseGroups: append([]string(nil), cfg.AdvertiseGroups...),
+		GroupChannels:   groupChannelsToProto(s.debridSource.GroupDiscoveryChannels(ctx)),
 		Warnings:        discoveryWarnings(cfg.DiscoverGlobal, cfg.AdvertiseGlobal),
 	}, nil
 }
@@ -69,6 +87,7 @@ func (s *GRPCServer) SetDebridSourceDiscoveryConfig(ctx context.Context, req *pb
 		AdvertiseGlobal: applied.AdvertiseGlobal,
 		DiscoveryGroups: append([]string(nil), applied.DiscoveryGroups...),
 		AdvertiseGroups: append([]string(nil), applied.AdvertiseGroups...),
+		GroupChannels:   groupChannelsToProto(s.debridSource.GroupDiscoveryChannels(ctx)),
 		Warnings:        warnings,
 	}, nil
 }

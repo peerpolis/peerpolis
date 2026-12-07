@@ -133,3 +133,84 @@ func TestM18_4GroupScopeRequiresTopicProvider(t *testing.T) {
 		t.Fatalf("no discovery expected without provider: %+v", got)
 	}
 }
+
+type fakeGroupStateProvider struct {
+	base    string
+	joined  map[string]bool
+	secrets map[string]bool
+}
+
+func (f fakeGroupStateProvider) SourceDiscoveryTopic(_ context.Context, groupID string) (string, bool) {
+	if !f.joined[groupID] || !f.secrets[groupID] {
+		return "", false
+	}
+	return f.base + "/" + groupID, true
+}
+
+func (f fakeGroupStateProvider) SourceDiscoveryGroupStatus(_ context.Context, groupID string) (joined, hasSecret, exists bool) {
+	return f.joined[groupID], f.secrets[groupID], true
+}
+
+func TestM18_4_2GroupChannelStates(t *testing.T) {
+	provider := fakeGroupStateProvider{
+		base: "/peerpolis/source-ad/1.0.0/group",
+		joined: map[string]bool{
+			"g-active": true, "g-listen": true, "g-nosecret": true,
+		},
+		secrets: map[string]bool{
+			"g-active": true, "g-listen": true,
+		},
+	}
+	node := startSourceNode(t, Config{
+		Enabled: true, Policy: "open",
+		DiscoveryGroups: []string{"g-active", "g-listen", "g-nosecret", "g-missing"},
+		AdvertiseGroups: []string{"g-active"},
+	}, newFakeTransfers(), newFakeRetention(), "channels",
+		func(d *Deps) { d.Groups = provider })
+
+	states := node.svc.GroupDiscoveryChannels(context.Background())
+	if len(states) != 4 {
+		t.Fatalf("states = %+v", states)
+	}
+	want := map[string]struct{ state, reason string }{
+		"g-active":   {"active", ""},
+		"g-listen":   {"joined", ""},
+		"g-missing":  {"unavailable", "not_joined"},
+		"g-nosecret": {"unavailable", "no_secret"},
+	}
+	for i, st := range states {
+		if i > 0 && states[i-1].GroupID > st.GroupID {
+			t.Fatalf("states not sorted: %+v", states)
+		}
+		wantState, ok := want[st.GroupID]
+		if !ok {
+			t.Fatalf("unexpected group %q", st.GroupID)
+		}
+		if st.State != wantState.state || st.Reason != wantState.reason {
+			t.Fatalf("group %s = state %q reason %q, want %q/%q", st.GroupID, st.State, st.Reason, wantState.state, wantState.reason)
+		}
+	}
+	for _, st := range states {
+		if st.GroupID == "g-active" {
+			if !st.TopicDerived || !st.TopicJoined || !st.Advertising {
+				t.Fatalf("active channel = %+v", st)
+			}
+		}
+	}
+}
+
+func TestM18_4_2EligibleButInactiveChannel(t *testing.T) {
+	provider := fakeGroupStateProvider{
+		base:   "/peerpolis/source-ad/1.0.0/group",
+		joined: map[string]bool{"g-idle": true}, secrets: map[string]bool{"g-idle": true},
+	}
+	svc := &Service{deps: Deps{Groups: provider}, cfg: Config{Enabled: true}}
+	dm := newDiscoveryManager(svc, Config{DiscoveryGroups: []string{"g-idle"}})
+	states := dm.groupChannels(context.Background())
+	if len(states) != 1 || states[0].State != "inactive" || states[0].Reason != "topic_not_joined" {
+		t.Fatalf("inactive states = %+v", states)
+	}
+	if !states[0].TopicDerived || states[0].TopicJoined {
+		t.Fatalf("inactive channel = %+v", states[0])
+	}
+}

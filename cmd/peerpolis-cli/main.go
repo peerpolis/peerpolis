@@ -2758,7 +2758,7 @@ func formatTransferStatusLine(st *pbv1.TransferStatus) string {
 
 func runSourceCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: peerpolis-cli source <info|status|requests|cancel|request> [flags]")
+		return errors.New("usage: peerpolis-cli source <info|status|requests|cancel|request|discovery> [flags]")
 	}
 	switch args[0] {
 	case "info":
@@ -2774,6 +2774,53 @@ func runSourceCommand(ctx context.Context, client pbv1.DaemonServiceClient, args
 			resp.GetBytesFetchedToday(), resp.GetBudgetBytesToday(), resp.GetFillsToday(), resp.GetMaxFillsToday(),
 			resp.GetCacheBytes(), resp.GetCacheMaxBytes())
 		return err
+
+	case "discovery":
+		fs := flag.NewFlagSet("source discovery", flag.ContinueOnError)
+		listDiscovered := fs.Bool("discovered", false, "Also list verified discovered source peers")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		resp, err := client.GetDebridSourceDiscoveryConfig(ctx, &pbv1.GetDebridSourceDiscoveryConfigRequest{})
+		if err != nil {
+			return fmt.Errorf("source discovery: %w", err)
+		}
+		if asJSON {
+			if !*listDiscovered {
+				return writeJSON(out, resp)
+			}
+			peers, err := client.ListDiscoveredSourcePeers(ctx, &pbv1.ListDiscoveredSourcePeersRequest{IncludeGrants: true})
+			if err != nil {
+				return fmt.Errorf("source discovery: list peers: %w", err)
+			}
+			return writeJSON(out, map[string]any{"config": resp, "peers": peers.GetPeers()})
+		}
+		if _, err := fmt.Fprintf(out, "discover_global=%t advertise_global=%t discovery_groups=%s advertise_groups=%s\n",
+			resp.GetDiscoverGlobal(), resp.GetAdvertiseGlobal(),
+			strings.Join(resp.GetDiscoveryGroups(), ","), strings.Join(resp.GetAdvertiseGroups(), ",")); err != nil {
+			return err
+		}
+		for _, ch := range resp.GetGroupChannels() {
+			if _, err := fmt.Fprintf(out, "group=%s state=%s reason=%s topic_derived=%t joined=%t advertising=%t last_publish_ms=%d\n",
+				ch.GetGroupId(), ch.GetState(), ch.GetReason(), ch.GetTopicDerived(),
+				ch.GetTopicJoined(), ch.GetAdvertising(), ch.GetLastPublishMs()); err != nil {
+				return err
+			}
+		}
+		if *listDiscovered {
+			peers, err := client.ListDiscoveredSourcePeers(ctx, &pbv1.ListDiscoveredSourcePeersRequest{IncludeGrants: true})
+			if err != nil {
+				return fmt.Errorf("source discovery: list peers: %w", err)
+			}
+			for _, p := range peers.GetPeers() {
+				if _, err := fmt.Fprintf(out, "peer=%s user=%s scope=%s group=%s expires_at_ms=%d verified=%t\n",
+					p.GetPeerId(), p.GetUserId(), enumLabel(p.GetScope().String(), "debrid_source_ad_scope_"),
+					p.GetGroupId(), p.GetExpiresAtMs(), p.GetVerified()); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 
 	case "status":
 		fs := flag.NewFlagSet("source status", flag.ContinueOnError)
@@ -2944,7 +2991,7 @@ func runSourceCommand(ctx context.Context, client pbv1.DaemonServiceClient, args
 		return err
 
 	default:
-		return errors.New("usage: peerpolis-cli source <info|status|requests|cancel|request> [flags]")
+		return errors.New("usage: peerpolis-cli source <info|status|requests|cancel|request|discovery> [flags]")
 	}
 }
 

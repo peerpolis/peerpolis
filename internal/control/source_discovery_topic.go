@@ -36,3 +36,24 @@ func (gm *GroupManager) SourceDiscoveryTopic(ctx context.Context, groupID string
 	sum := mac.Sum(nil)
 	return "/peerpolis/source-ad/1.0.0/group/" + hex.EncodeToString(sum[:16]), true
 }
+
+// SourceDiscoveryGroupStatus reports whether groupID is joined locally and has
+// group key material, without deriving the topic. Clients use it to distinguish
+// "eligible but inactive" from "not joined" / "no secret" (Core M18.4.2).
+func (gm *GroupManager) SourceDiscoveryGroupStatus(ctx context.Context, groupID string) (joined, hasSecret, exists bool) {
+	if gm == nil || gm.repo == nil || ctx.Err() != nil {
+		return false, false, false
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return false, false, false
+	}
+	gm.mu.RLock()
+	_, joined = gm.runtimes[groupID]
+	gm.mu.RUnlock()
+	rec, err := gm.repo.GetGroup(ctx, groupID)
+	if err != nil || rec == nil {
+		return joined, false, false
+	}
+	return joined, len(rec.GroupSecret) > 0, true
+}

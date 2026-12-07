@@ -12,6 +12,41 @@ All notable changes to PeerPolis Core are documented here. The format follows
 - Artifact builds are deferred to milestone readiness and landing: `make verify` runs the full verification loop and writes a tree-keyed marker, `scripts/milestone.sh finish` refuses to land without it, and the `post-merge` landing build refreshes `bin/*`. The per-commit `post-commit` hook is removed because a rebase replays it once per commit (and `git commit --amend` fires it too); `PEERPOLIS_SKIP_VERIFY_GATE=1` and `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` remain emergency-only escape hatches.
 
 
+
+## [0.30.0] - 2026-12-07
+
+### Milestone
+
+Milestone 18.4.2 — Per-Group Discovery Channel State
+([SPEC.md §8 M18.4.2](SPEC.md#milestone-1842-core-repo-per-group-discovery-channel-state)).
+
+### Added
+
+- `DebridSourceGroupChannel` on the discovery config RPCs: deterministic
+  per-group `state` (`active`/`joined`/`inactive`/`unavailable`), a stable
+  `reason` (`not_joined`, `no_secret`, `topic_unavailable`,
+  `topic_not_joined`, `groups_unavailable`), `topic_derived`, `topic_joined`,
+  `advertising` and `last_publish_ms`.
+- `peerpolis-cli source discovery [--discovered]` prints the live preferences,
+  every configured group's channel state and, optionally, verified discovered
+  peers.
+
+### Changed
+
+- Group discovery no longer silently skips groups with no runtime topic: the
+  daemon reports eligibility versus activity without exposing the derived topic
+  name or any group secret.
+
+### Fixed
+
+- Clients can distinguish "eligible but inactive" from "not joined"/"no
+  secret"/"topic not joined" instead of inferring state from tier/key material.
+
+### Verification
+
+- Hermetic tests cover active/joined/inactive/unavailable states, stable reason
+  tokens, deterministic ordering and the API↔proto mapping; `make verify`,
+  `make proto-check` and `make version-check` pass.
 ## [0.29.0] - 2026-12-07
 
 ### Milestone

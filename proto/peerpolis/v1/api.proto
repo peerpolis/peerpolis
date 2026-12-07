@@ -2090,6 +2090,24 @@ message DiscoveredSourcePeer {
   string group_id = 9;
 }
 
+// DebridSourceGroupChannel is the per-group runtime state of signed discovery.
+// It distinguishes "eligible but inactive" (topic derivable/joined but not
+// advertising or not subscribed) from "active" without exposing the derived
+// topic name or any group secret (Core M18.4.2).
+message DebridSourceGroupChannel {
+  string group_id = 1;
+  bool topic_derived = 2;
+  bool topic_joined = 3;
+  bool advertising = 4;
+  int64 last_publish_ms = 5;
+  // Stable token: active | joined | inactive | unavailable.
+  string state = 6;
+  // Stable reason token for non-active states: not_joined | no_secret |
+  // topic_unavailable | topic_not_joined | groups_unavailable. Empty when
+  // active/joined.
+  string reason = 7;
+}
+
 message GetDebridSourceDiscoveryConfigRequest {}
 
 message GetDebridSourceDiscoveryConfigResponse {
@@ -2098,6 +2116,7 @@ message GetDebridSourceDiscoveryConfigResponse {
   repeated string warnings = 3;
   repeated string discovery_groups = 4;
   repeated string advertise_groups = 5;
+  repeated DebridSourceGroupChannel group_channels = 6;
 }
 
 message SetDebridSourceDiscoveryConfigRequest {
@@ -2113,6 +2132,7 @@ message SetDebridSourceDiscoveryConfigResponse {
   repeated string warnings = 3;
   repeated string discovery_groups = 4;
   repeated string advertise_groups = 5;
+  repeated DebridSourceGroupChannel group_channels = 6;
 }
 
 message ListDiscoveredSourcePeersRequest {

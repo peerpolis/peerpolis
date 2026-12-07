@@ -57,6 +57,23 @@ type GroupTopicProvider interface {
 	SourceDiscoveryTopic(ctx context.Context, groupID string) (string, bool)
 }
 
+// GroupDiscoveryStatusProvider optionally reports local group eligibility
+// without deriving the topic (Core M18.4.2).
+type GroupDiscoveryStatusProvider interface {
+	SourceDiscoveryGroupStatus(ctx context.Context, groupID string) (joined, hasSecret, exists bool)
+}
+
+// GroupDiscoveryChannel is the per-group runtime state exposed to clients.
+type GroupDiscoveryChannel struct {
+	GroupID      string
+	TopicDerived bool
+	TopicJoined  bool
+	Advertising  bool
+	LastPublish  time.Time
+	State        string
+	Reason       string
+}
+
 // DiscoveryConfig exposes the live discovery preferences.
 type DiscoveryConfig struct {
 	DiscoverGlobal  bool
@@ -90,6 +107,7 @@ type discoveryManager struct {
 	publisherOn     bool
 	cache           map[string]*pbv1.DiscoveredSourcePeer
 	lastSeen        map[string]time.Time
+	lastPublish     map[string]time.Time
 }
 
 func newDiscoveryManager(svc *Service, cfg Config) *discoveryManager {
@@ -102,6 +120,7 @@ func newDiscoveryManager(svc *Service, cfg Config) *discoveryManager {
 		channels:        make(map[string]*discoveryChannel),
 		cache:           make(map[string]*pbv1.DiscoveredSourcePeer),
 		lastSeen:        make(map[string]time.Time),
+		lastPublish:     make(map[string]time.Time),
 	}
 }
 
@@ -317,8 +336,16 @@ func (d *discoveryManager) publishOnce(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		if err := ch.topic.Publish(ctx, raw); err != nil && ctx.Err() == nil {
-			d.svc.logger.Debug("source discovery publish failed", "err", err)
+		if err := ch.topic.Publish(ctx, raw); err != nil {
+			if ctx.Err() == nil {
+				d.svc.logger.Debug("source discovery publish failed", "err", err)
+			}
+			continue
+		}
+		if ch.scope == pbv1.DebridSourceAdScope_DEBRID_SOURCE_AD_SCOPE_GROUP {
+			d.mu.Lock()
+			d.lastPublish[ch.groupID] = d.svc.clock().UTC()
+			d.mu.Unlock()
 		}
 	}
 }
@@ -528,6 +555,86 @@ func boundedAddrs(addrs []string) []string {
 		}
 	}
 	return out
+}
+
+// groupChannels reports one deterministic entry per configured group, including
+// groups whose topic could not be joined. It never exposes the derived topic
+// name or any secret.
+func (d *discoveryManager) groupChannels(ctx context.Context) []GroupDiscoveryChannel {
+	d.mu.Lock()
+	groups := make([]string, 0, len(d.discoveryGroups)+len(d.advertiseGroups))
+	seen := make(map[string]struct{}, len(d.discoveryGroups)+len(d.advertiseGroups))
+	for _, list := range [][]string{d.discoveryGroups, d.advertiseGroups} {
+		for _, id := range list {
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			groups = append(groups, id)
+		}
+	}
+	channels := make(map[string]*discoveryChannel, len(d.channels))
+	for key, ch := range d.channels {
+		channels[key] = ch
+	}
+	lastPublish := make(map[string]time.Time, len(d.lastPublish))
+	for id, at := range d.lastPublish {
+		lastPublish[id] = at
+	}
+	d.mu.Unlock()
+	sort.Strings(groups)
+	out := make([]GroupDiscoveryChannel, 0, len(groups))
+	for _, groupID := range groups {
+		entry := GroupDiscoveryChannel{GroupID: groupID}
+		ch := channels["group:"+groupID]
+		if ch != nil {
+			entry.TopicJoined = ch.sub != nil
+			entry.Advertising = ch.advertise
+		}
+		if at, ok := lastPublish[groupID]; ok {
+			entry.LastPublish = at
+		}
+		if d.svc == nil || d.svc.deps.Groups == nil {
+			entry.State = "unavailable"
+			entry.Reason = "groups_unavailable"
+			out = append(out, entry)
+			continue
+		}
+		_, topicDerived := d.svc.deps.Groups.SourceDiscoveryTopic(ctx, groupID)
+		entry.TopicDerived = topicDerived
+		joined, hasSecret := topicDerived, topicDerived
+		if sp, ok := d.svc.deps.Groups.(GroupDiscoveryStatusProvider); ok {
+			joined, hasSecret, _ = sp.SourceDiscoveryGroupStatus(ctx, groupID)
+		}
+		switch {
+		case entry.TopicJoined && entry.Advertising:
+			entry.State = "active"
+		case entry.TopicJoined:
+			entry.State = "joined"
+		case !joined:
+			entry.State = "unavailable"
+			entry.Reason = "not_joined"
+		case !hasSecret:
+			entry.State = "unavailable"
+			entry.Reason = "no_secret"
+		case !topicDerived:
+			entry.State = "unavailable"
+			entry.Reason = "topic_unavailable"
+		default:
+			entry.State = "inactive"
+			entry.Reason = "topic_not_joined"
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+// GroupDiscoveryChannels returns the per-group runtime discovery state.
+func (s *Service) GroupDiscoveryChannels(ctx context.Context) []GroupDiscoveryChannel {
+	if s == nil || s.discovery == nil {
+		return nil
+	}
+	return s.discovery.groupChannels(ctx)
 }
 
 // DiscoveryConfig returns the live discovery preferences and consent warnings.
