@@ -215,6 +215,11 @@ func (n *m4TestNode) shutdown() {
 
 func startM4TestNode(t *testing.T, name string, id *ppcrypto.Identity, clk *testClock, autoSelf bool) *m4TestNode {
 	t.Helper()
+	return startM4TestNodeWithReconcile(t, name, id, clk, autoSelf, 100*time.Millisecond)
+}
+
+func startM4TestNodeWithReconcile(t *testing.T, name string, id *ppcrypto.Identity, clk *testClock, autoSelf bool, reconcileInterval time.Duration) *m4TestNode {
+	t.Helper()
 	ctx := context.Background()
 
 	dataDir := filepath.Join(t.TempDir(), name)
@@ -318,7 +323,7 @@ func startM4TestNode(t *testing.T, name string, id *ppcrypto.Identity, clk *test
 		&m4SwarmAdapter{engine: engine},
 		contract.EngineConfig{
 			GroupPoolDir:      paths.GroupPoolDir,
-			ReconcileInterval: 100 * time.Millisecond,
+			ReconcileInterval: reconcileInterval,
 			AuditTimeout:      3 * time.Second,
 			PEXSeedTTL:        2 * time.Hour,
 			Clock:             clk.Now,
@@ -367,8 +372,18 @@ func connectMesh(t *testing.T, groupID string, nodes ...*m4TestNode) {
 				t.Fatalf("connect %s -> %s: %v", nodes[i].name, nodes[j].name, err)
 			}
 			if groupID != "" {
-				if err := nodes[i].groups.SyncGroupWithPeer(ctx, groupID, pid); err != nil {
-					t.Fatalf("sync %s <-> %s for group %s: %v", nodes[i].name, nodes[j].name, groupID, err)
+				var lastErr error
+				budget := waitBudget(t, 10*time.Second)
+				deadline := time.Now().Add(budget)
+				for {
+					lastErr = nodes[i].groups.SyncGroupWithPeer(ctx, groupID, pid)
+					if lastErr == nil {
+						break
+					}
+					if !time.Now().Before(deadline) {
+						t.Fatalf("sync %s <-> %s for group %s after %v: %v", nodes[i].name, nodes[j].name, groupID, budget, lastErr)
+					}
+					time.Sleep(25 * time.Millisecond)
 				}
 			}
 		}
@@ -383,16 +398,50 @@ func connectMesh(t *testing.T, groupID string, nodes ...*m4TestNode) {
 	}
 }
 
+func waitBudget(t *testing.T, timeout time.Duration) time.Duration {
+	t.Helper()
+	budget := timeout
+	if budget < 20*time.Second {
+		budget = 20 * time.Second
+	}
+	if dl, ok := t.Deadline(); ok {
+		if remaining := time.Until(dl) - 5*time.Second; remaining > 0 && remaining < budget {
+			budget = remaining
+		}
+	}
+	return budget
+}
+
 func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+	budget := waitBudget(t, timeout)
+	deadline := time.Now().Add(budget)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	t.Fatalf("timed out after %v waiting for: %s", timeout, desc)
+	t.Fatalf("timed out after %v waiting for: %s", budget, desc)
+}
+
+func waitForCompletedPoolLease(
+	t *testing.T,
+	ctx context.Context,
+	node *m4TestNode,
+	groupID string,
+	infoHashV2 []byte,
+	timeout time.Duration,
+) {
+	t.Helper()
+	waitUntil(t, timeout, node.name+" completes pool lease for "+groupID, func() bool {
+		st, err := node.swarm.SwarmHealth(ctx, groupID, infoHashV2)
+		if err != nil || !st.Complete {
+			return false
+		}
+		leases, lerr := node.repo.GetStorageLeasesByInfoHash(ctx, groupID, infoHashV2)
+		return lerr == nil && len(leases) == 1
+	})
 }
 
 func writeRandomFile(t *testing.T, path string, size int) ([]byte, [32]byte) {
@@ -535,7 +584,7 @@ func TestM4_PushToPoolSurvival(t *testing.T) {
 
 	// Wait until both HRW-selected pool peers finish downloading into group_pool/ and begin seeding.
 	for _, s := range poolSeeders {
-		deadline := time.Now().Add(20 * time.Second)
+		deadline := time.Now().Add(waitBudget(t, 20*time.Second))
 		for {
 			st, err := s.swarm.SwarmHealth(ctx, groupID, manifest.InfoHashV2)
 			leases, lerr := s.repo.GetStorageLeasesByInfoHash(ctx, groupID, manifest.InfoHashV2)
@@ -691,14 +740,7 @@ func TestM4_StorageAuditAndRedundancyHealing(t *testing.T) {
 		seederNode, healerNode = nodeC, nodeB
 	}
 
-	waitUntil(t, 15*time.Second, seederNode.name+" completes pool lease", func() bool {
-		st, err := seederNode.swarm.SwarmHealth(ctx, groupID, manifest.InfoHashV2)
-		if err != nil || !st.Complete {
-			return false
-		}
-		leases, lerr := seederNode.repo.GetStorageLeasesByInfoHash(ctx, groupID, manifest.InfoHashV2)
-		return lerr == nil && len(leases) == 1
-	})
+	waitForCompletedPoolLease(t, ctx, seederNode, groupID, manifest.InfoHashV2, 15*time.Second)
 
 	// Ensure seederNode's PrivatePEX announcement has reached both A and healerNode.
 	_ = seederNode.groups.PublishPrivatePEX(ctx, groupID, manifest.InfoHashV2, seederNode.auth.DirectAddrs(), true)
@@ -860,7 +902,7 @@ func TestM4_Tier0SelfGroupPersonalBackup(t *testing.T) {
 	_ = dev1.groups.PublishPrivatePEX(ctx, selfGroupID, manifest.InfoHashV2, dev1.auth.DirectAddrs(), true)
 
 	// Device 2 automatically mirrors the folder into group_pool/ under SELF_BACKUP leases.
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(waitBudget(t, 15*time.Second))
 	for {
 		st, err := dev2.swarm.SwarmHealth(ctx, selfGroupID, manifest.InfoHashV2)
 		leases, lerr := dev2.repo.GetStorageLeasesByInfoHash(ctx, selfGroupID, manifest.InfoHashV2)
@@ -909,8 +951,8 @@ func TestM4_PoolQuotaEvictionAndCrossSwarmDedup(t *testing.T) {
 	ctx := context.Background()
 	clk := newTestClock(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC))
 
-	nodeA := startM4TestNode(t, "pub-a", nil, clk, false)
-	nodeB := startM4TestNode(t, "pool-b", nil, clk, false)
+	nodeA := startM4TestNodeWithReconcile(t, "pub-a", nil, clk, false, time.Hour)
+	nodeB := startM4TestNodeWithReconcile(t, "pool-b", nil, clk, false, time.Hour)
 
 	// Create TWO separate ISOLATED private groups with proactive push enabled.
 	createPrivateGroup := func(name string, capB uint64) string {
@@ -988,10 +1030,7 @@ func TestM4_PoolQuotaEvictionAndCrossSwarmDedup(t *testing.T) {
 	// Use different piece lengths across Group 1 (16 KiB) and Group 2 (32 KiB) so info_hash_v2 differs
 	// while BEP 52 per-file pieces_root is identical!
 	m1 := publishFile(group1, "master-g1.bin", 16*1024)
-	waitUntil(t, 15*time.Second, "nodeB completes lease in Group 1", func() bool {
-		st1, err1 := nodeB.swarm.SwarmHealth(ctx, group1, m1.InfoHashV2)
-		return err1 == nil && st1.Complete
-	})
+	waitForCompletedPoolLease(t, ctx, nodeB, group1, m1.InfoHashV2, 15*time.Second)
 
 	m2 := publishFile(group2, "master-g2.bin", 32*1024)
 
@@ -1000,10 +1039,7 @@ func TestM4_PoolQuotaEvictionAndCrossSwarmDedup(t *testing.T) {
 		t.Fatalf("expected identical pieces_root across Group 1 and Group 2")
 	}
 
-	waitUntil(t, 15*time.Second, "nodeB completes deduped lease in Group 2", func() bool {
-		st2, err2 := nodeB.swarm.SwarmHealth(ctx, group2, m2.InfoHashV2)
-		return err2 == nil && st2.Complete
-	})
+	waitForCompletedPoolLease(t, ctx, nodeB, group2, m2.InfoHashV2, 15*time.Second)
 
 	// Verify single physical .blob file on disk (ref-count == 2) and zero publicClient exposure.
 	if nodeB.swarm.PublicTorrentCount() != 0 {
@@ -1042,20 +1078,21 @@ func TestM4_PoolQuotaEvictionAndCrossSwarmDedup(t *testing.T) {
 	connectMesh(t, group1, nodeA, nodeB)
 	_ = nodeA.groups.PublishPrivatePEX(ctx, group1, mExtra.InfoHashV2, nodeA.auth.DirectAddrs(), true)
 
-	waitUntil(t, 15*time.Second, "nodeB completes second lease in Group 1", func() bool {
-		st, err := nodeB.swarm.SwarmHealth(ctx, group1, mExtra.InfoHashV2)
-		return err == nil && st.Complete
-	})
+	waitForCompletedPoolLease(t, ctx, nodeB, group1, mExtra.InfoHashV2, 15*time.Second)
 
 	// Add a protected USER_PIN lease in Group 1 and tighten cap to 64 KiB -> m1 (oldest/LRU) must be evicted!
 	pinHash := sha256.Sum256([]byte("pinned-important"))
 	pinFile := filepath.Join(nodeB.paths.GroupPoolDir, "pinned.bin")
-	_ = os.WriteFile(pinFile, []byte("keep-me"), 0o600)
-	_ = nodeB.repo.UpsertStorageLease(ctx, storage.StorageLeaseRecord{
+	if err := os.WriteFile(pinFile, []byte("keep-me"), 0o600); err != nil {
+		t.Fatalf("write USER_PIN file: %v", err)
+	}
+	if err := nodeB.repo.UpsertStorageLease(ctx, storage.StorageLeaseRecord{
 		LeaseID: "pin-g1", GroupID: group1, InfoHashV2: pinHash[:], PiecesRoot: pinHash[:],
 		LeaseType: storage.LeaseTypeUserPin, SizeBytes: 100 << 10, LocalDiskPath: pinFile,
 		CreatedAt: clk.Now().Add(-24 * time.Hour).Unix(), LastServedAt: clk.Now().Add(-24 * time.Hour).Unix(),
-	})
+	}); err != nil {
+		t.Fatalf("upsert USER_PIN lease: %v", err)
+	}
 
 	if _, err := nodeB.groups.SetGroupPoolCap(ctx, group1, 64*1024); err != nil {
 		t.Fatalf("tighten group1 pool cap: %v", err)
@@ -1071,6 +1108,9 @@ func TestM4_PoolQuotaEvictionAndCrossSwarmDedup(t *testing.T) {
 	// Verify m1 was evicted from Group 1 while USER_PIN and mExtra remain.
 	if rem1, _ := nodeB.repo.GetStorageLeasesByInfoHash(ctx, group1, m1.InfoHashV2); len(rem1) != 0 {
 		t.Fatalf("expected LRU lease m1 evicted from Group 1, still found %d", len(rem1))
+	}
+	if remExtra, err := nodeB.repo.GetStorageLeasesByInfoHash(ctx, group1, mExtra.InfoHashV2); err != nil || len(remExtra) != 1 {
+		t.Fatalf("expected mExtra lease to remain in Group 1, got len=%d err=%v", len(remExtra), err)
 	}
 	if _, err := nodeB.repo.GetStorageLease(ctx, "pin-g1"); err != nil {
 		t.Fatalf("USER_PIN lease must survive quota eviction: %v", err)

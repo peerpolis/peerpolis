@@ -240,3 +240,132 @@ func TestEnforcePoolQuotas_MaxPooledReleasesPerChannel(t *testing.T) {
 		t.Fatalf("expected ch-lease-3 kept: %v", err)
 	}
 }
+
+type fakePoolSwarmHandle struct{}
+
+func (h *fakePoolSwarmHandle) WaitComplete(context.Context) error { return nil }
+func (h *fakePoolSwarmHandle) Stats() SwarmHealthSnapshot         { return SwarmHealthSnapshot{Complete: true} }
+
+type orderCheckingControl struct {
+	peerID string
+}
+
+func (c *orderCheckingControl) OnlineGroupUsers(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+func (c *orderCheckingControl) ObservedSeeders(string, []byte, time.Duration) []ObservedSeeder {
+	return []ObservedSeeder{{PeerID: c.peerID}}
+}
+func (c *orderCheckingControl) PeerUserID(string) (string, bool) { return "", false }
+func (c *orderCheckingControl) UserPeerIDs(string) []string      { return nil }
+func (c *orderCheckingControl) PublishEvent(context.Context, string, string, []byte) (*pbv1.GroupEvent, error) {
+	return nil, nil
+}
+
+type orderCheckingSwarm struct {
+	repo           *storage.Repository
+	dedupBlobPath  string
+	leaseAtAddPeer int
+	ensureCalled   bool
+	addPeerCalled  bool
+}
+
+func (s *orderCheckingSwarm) EnsurePoolSwarm(context.Context, string, *pbv1.ContentManifest, string) (PoolSwarmHandle, error) {
+	s.ensureCalled = true
+	return &fakePoolSwarmHandle{}, nil
+}
+
+func (s *orderCheckingSwarm) AddGroupPeer(ctx context.Context, groupID string, infoHashV2 []byte, _ string, _ []string, _ bool) error {
+	s.addPeerCalled = true
+	leases, err := s.repo.GetStorageLeasesByInfoHash(ctx, groupID, infoHashV2)
+	if err != nil {
+		return err
+	}
+	s.leaseAtAddPeer = len(leases)
+	return nil
+}
+
+func (s *orderCheckingSwarm) DropSwarm(context.Context, string, []byte, bool) error { return nil }
+func (s *orderCheckingSwarm) SwarmHealth(context.Context, string, []byte) (SwarmHealthSnapshot, error) {
+	return SwarmHealthSnapshot{Complete: true}, nil
+}
+func (s *orderCheckingSwarm) DedupBlobPath([]byte) (string, bool) {
+	return s.dedupBlobPath, s.dedupBlobPath != ""
+}
+func (s *orderCheckingSwarm) ReadDedupBlock([]byte, uint32) ([]byte, error) {
+	return nil, os.ErrNotExist
+}
+
+func TestStartPoolSeed_PersistsLeasesBeforeAddGroupPeer(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	tmp := t.TempDir()
+	poolDir := filepath.Join(tmp, "group_pool")
+	if err := os.MkdirAll(poolDir, 0o750); err != nil {
+		t.Fatalf("mkdir pool: %v", err)
+	}
+	db, err := storage.Open(ctx, filepath.Join(tmp, "engine.db"))
+	if err != nil {
+		t.Fatalf("storage.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	repo := storage.NewRepository(db)
+
+	id, err := ppcrypto.GenerateIdentity("unit-node", now, 0)
+	if err != nil {
+		t.Fatalf("GenerateIdentity: %v", err)
+	}
+	groupID := "grp-lease-order"
+	grp := storage.GroupRecord{
+		GroupID:           groupID,
+		Name:              "Order",
+		Tier:              pbv1.GroupTier_GROUP_TIER_PRIVATE,
+		KeyEpoch:          1,
+		GroupSecret:       make([]byte, 32),
+		LocalPoolCapBytes: 1 << 20,
+		CreatedAt:         now.Unix(),
+	}
+	if err := repo.CreateGroup(ctx, grp); err != nil {
+		t.Fatalf("CreateGroup: %v", err)
+	}
+
+	blobPath := filepath.Join(poolDir, "dedup", "shared.blob")
+	swarmMock := &orderCheckingSwarm{repo: repo, dedupBlobPath: blobPath}
+	ctrlMock := &orderCheckingControl{peerID: "peer-1"}
+	eng, err := NewEngine(nil, id, repo, ctrlMock, swarmMock, EngineConfig{
+		GroupPoolDir: poolDir,
+		Clock:        func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	t.Cleanup(eng.Close)
+
+	infoHash := sha256.Sum256([]byte("manifest-info"))
+	piecesRoot := sha256.Sum256([]byte("pieces-root"))
+	manifest := &pbv1.ContentManifest{
+		InfoHashV2:      infoHash[:],
+		TotalSizeBytes:  4096,
+		SwarmVisibility: pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED,
+		Files: []*pbv1.FileEntry{
+			{RelativePath: "file.bin", SizeBytes: 4096, PiecesRoot: piecesRoot[:]},
+		},
+	}
+
+	if err := eng.startPoolSeed(ctx, &grp, &pbv1.GroupContract{
+		DefaultSwarmVisibility: pbv1.SwarmVisibility_SWARM_VISIBILITY_ISOLATED,
+	}, manifest, storage.LeaseTypeProactivePool, ""); err != nil {
+		t.Fatalf("startPoolSeed: %v", err)
+	}
+
+	if !swarmMock.ensureCalled || !swarmMock.addPeerCalled {
+		t.Fatalf("expected EnsurePoolSwarm and AddGroupPeer called, got ensure=%v addPeer=%v", swarmMock.ensureCalled, swarmMock.addPeerCalled)
+	}
+	if swarmMock.leaseAtAddPeer != 1 {
+		t.Fatalf("expected 1 persisted lease visible before AddGroupPeer, got %d", swarmMock.leaseAtAddPeer)
+	}
+	leases, err := repo.GetStorageLeasesByInfoHash(ctx, groupID, infoHash[:])
+	if err != nil || len(leases) != 1 || leases[0].LocalDiskPath != blobPath {
+		t.Fatalf("expected persisted dedup lease path %q, got leases=%+v err=%v", blobPath, leases, err)
+	}
+}

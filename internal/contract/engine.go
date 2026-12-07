@@ -744,6 +744,26 @@ func (e *Engine) startPoolSeed(
 		return fmt.Errorf("start pool seed %s/%s: %w", group.GroupID, infoHex, err)
 	}
 
+	// Persist leases immediately after EnsurePoolSwarm registers the swarm/dedup blob path
+	// and before dialing peers or awaiting completion, so SwarmHealth.Complete never outpaces
+	// SQLite lease visibility.
+	nowUnix := e.clock().UTC().Unix()
+	var expiresAt int64
+	if leaseType != storage.LeaseTypeSelfBackup && leaseType != storage.LeaseTypeUserPin &&
+		activeContract != nil && activeContract.DefaultRetentionSeconds > 0 {
+		expiresAt = nowUnix + int64(activeContract.DefaultRetentionSeconds)
+	}
+
+	if err := e.recordManifestLeases(ctx, group.GroupID, manifest, vis, leaseType, channelID, destDir, nowUnix, expiresAt); err != nil {
+		_ = e.swarm.DropSwarm(ctx, group.GroupID, manifest.InfoHashV2, false)
+		return fmt.Errorf("record pool leases %s/%s: %w", group.GroupID, infoHex, err)
+	}
+
+	// Re-enforce quota ceiling immediately if inserting this item pushed us over cap.
+	if leaseType != storage.LeaseTypeSelfBackup && leaseType != storage.LeaseTypeUserPin && group.LocalPoolCapBytes > 0 {
+		_, _ = e.EnforcePoolQuotas(ctx, group.GroupID)
+	}
+
 	// Bootstrap known authenticated group peer endpoints (e.g. publisher or observed seeders) so
 	// peers that synced via DAG catch-up do not have to wait for a future PrivatePEX broadcast.
 	if e.control != nil {
@@ -766,23 +786,6 @@ func (e *Engine) startPoolSeed(
 				}
 			}
 		}
-	}
-
-	// Record leases immediately (with dedup blob path for ISOLATED deduped pools, or destDir file path).
-	nowUnix := e.clock().UTC().Unix()
-	var expiresAt int64
-	if leaseType != storage.LeaseTypeSelfBackup && leaseType != storage.LeaseTypeUserPin &&
-		activeContract != nil && activeContract.DefaultRetentionSeconds > 0 {
-		expiresAt = nowUnix + int64(activeContract.DefaultRetentionSeconds)
-	}
-
-	if err := e.recordManifestLeases(ctx, group.GroupID, manifest, vis, leaseType, channelID, destDir, nowUnix, expiresAt); err != nil {
-		return fmt.Errorf("record pool leases %s/%s: %w", group.GroupID, infoHex, err)
-	}
-
-	// Re-enforce quota ceiling immediately if inserting this item pushed us over cap.
-	if leaseType != storage.LeaseTypeSelfBackup && leaseType != storage.LeaseTypeUserPin && group.LocalPoolCapBytes > 0 {
-		_, _ = e.EnforcePoolQuotas(ctx, group.GroupID)
 	}
 
 	// Wait for completion asynchronously so WaitComplete triggers seeder PrivatePEX announcement.
