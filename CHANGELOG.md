@@ -18,6 +18,27 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 
 
+## [0.34.0] - 2026-12-07
+
+### Milestone
+
+Milestone 18.4.3 — Zero Timestamp for Never-Published Discovery Channels
+([SPEC.md §8 M18.4.3](SPEC.md#milestone-1843-core-repo-zero-timestamp-for-never-published-discovery-channels)).
+
+### Fixed
+
+- `groupChannelsToProto` (`internal/api/debrid_source_discovery.go`) now emits `last_publish_ms = 0` whenever `LastPublish.IsZero()` (or `LastPublish.UnixMilli() <= 0`) instead of Go's zero-time negative millisecond timestamp (`-62135596800000`), while preserving positive Unix-ms timestamps for published channels.
+
+### Added
+
+- Regression coverage for zero/pre-epoch and published `last_publish_ms` across unit mapping (`internal/api/debrid_source_discovery_test.go`), end-to-end gRPC `Get/SetDebridSourceDiscoveryConfig`, `GroupDiscoveryChannels` publish-state tracking (`internal/source/discovery_test.go`), and `peerpolis-cli source discovery` text/JSON output (`cmd/peerpolis-cli/milestone18_4_3_test.go`).
+
+### Verification
+
+- `make proto-check`, `CGO_ENABLED=0 go build ./...`, `CGO_ENABLED=0 go test -count=1 ./...`, `go test -race -count=1 ./internal/... ./cmd/... ./pkg/...`, `gofmt -s -w .`, `go vet ./...`, `make version-check`, and `make verify` pass.
+
+
+
 ## [0.33.0] - 2026-12-07
 
 ### Milestone

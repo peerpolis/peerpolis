@@ -1170,6 +1170,12 @@ Development is structured into seven incremental milestones. Each milestone prod
 * **Deliverables:** additive fields on the discovery config/status response with deterministic ordering; no secret or group-name leakage beyond what the local client already knows; CLI/diagnostics exposure.
 * **Verification:** hermetic tests for active/inactive/not-joined states, `-race`, `make verify`.
 
+### Milestone 18.4.3 (Core Repo): Zero Timestamp for Never-Published Discovery Channels
+* **Goal:** Emit `last_publish_ms = 0` instead of Go's zero-time negative millisecond value (`time.Time{}.UnixMilli() == -62135596800000`) for per-group discovery channels that have never published.
+* **Packages:** `internal/api/debrid_source_discovery.go`, `internal/api/`, `internal/source/`, `cmd/peerpolis-cli/`, tests.
+* **Deliverables:** `groupChannelsToProto` sets `LastPublishMs = 0` whenever `ch.LastPublish.IsZero()` or `ch.LastPublish.UnixMilli() <= 0`, preserving positive Unix-ms timestamps for published channels without changing `proto/peerpolis/v1/`.
+* **Verification:** unit test (`TestGroupChannelsToProto`), gRPC `Get/SetDebridSourceDiscoveryConfig` test, `internal/source` publish-state test, `peerpolis-cli source discovery` test, `make proto-check`, `make verify`.
+
 ### Milestone 18.5 (Core Repo): Direct Relay Variant Evaluation (Conditional)
 * **Goal:** Decide whether a direct relayed byte stream (no public-swarm exposure of the requester's IP or info hash) is worth building; **triggered only if** the public-swarm exposure of the landed M18 model is judged unacceptable.
 * **Deliverables (design only):** an evaluation reusing the M18.4 signed discovery/grant surfaces, covering relay bandwidth accounting, reciprocity exemption, abuse limits, cost, and privacy delta, ending in a go/no-go recommendation.

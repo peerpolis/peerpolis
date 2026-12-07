@@ -28,12 +28,18 @@ func discoveryWarnings(discover, advertise bool) []string {
 func groupChannelsToProto(channels []source.GroupDiscoveryChannel) []*pbv1.DebridSourceGroupChannel {
 	out := make([]*pbv1.DebridSourceGroupChannel, 0, len(channels))
 	for _, ch := range channels {
+		var lastPublishMS int64
+		if !ch.LastPublish.IsZero() {
+			if ms := ch.LastPublish.UnixMilli(); ms > 0 {
+				lastPublishMS = ms
+			}
+		}
 		out = append(out, &pbv1.DebridSourceGroupChannel{
 			GroupId:       ch.GroupID,
 			TopicDerived:  ch.TopicDerived,
 			TopicJoined:   ch.TopicJoined,
 			Advertising:   ch.Advertising,
-			LastPublishMs: ch.LastPublish.UnixMilli(),
+			LastPublishMs: lastPublishMS,
 			State:         ch.State,
 			Reason:        ch.Reason,
 		})

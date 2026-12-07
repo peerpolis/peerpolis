@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/peerpolis/peerpolis/internal/control"
+	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 )
 
@@ -189,6 +191,9 @@ func TestM18_4_2GroupChannelStates(t *testing.T) {
 		if st.State != wantState.state || st.Reason != wantState.reason {
 			t.Fatalf("group %s = state %q reason %q, want %q/%q", st.GroupID, st.State, st.Reason, wantState.state, wantState.reason)
 		}
+		if st.GroupID != "g-active" && !st.LastPublish.IsZero() {
+			t.Fatalf("group %s never published, want zero LastPublish, got %v", st.GroupID, st.LastPublish)
+		}
 	}
 	for _, st := range states {
 		if st.GroupID == "g-active" {
@@ -212,5 +217,114 @@ func TestM18_4_2EligibleButInactiveChannel(t *testing.T) {
 	}
 	if !states[0].TopicDerived || states[0].TopicJoined {
 		t.Fatalf("inactive channel = %+v", states[0])
+	}
+	if !states[0].LastPublish.IsZero() {
+		t.Fatalf("inactive channel LastPublish = %v, want zero", states[0].LastPublish)
+	}
+}
+
+func TestM18_4_3LastPublishZeroUntilPublishSucceeds(t *testing.T) {
+	provider := fakeGroupStateProvider{
+		base: "/peerpolis/source-ad/1.0.0/group",
+		joined: map[string]bool{
+			"g-pub":    true,
+			"g-listen": true,
+		},
+		secrets: map[string]bool{
+			"g-pub":    true,
+			"g-listen": true,
+		},
+	}
+	// When source role is disabled, publishOnce skips publishing and LastPublish stays zero.
+	disabled := startSourceNode(t, Config{
+		Enabled:         false,
+		DiscoveryGroups: []string{"g-pub", "g-listen"},
+		AdvertiseGroups: []string{"g-pub"},
+	}, newFakeTransfers(), newFakeRetention(), "disabled-pub",
+		func(d *Deps) { d.Groups = provider })
+	disabled.svc.discovery.publishOnce(context.Background())
+	for _, st := range disabled.svc.GroupDiscoveryChannels(context.Background()) {
+		if !st.LastPublish.IsZero() {
+			t.Fatalf("disabled node channel %s LastPublish = %v, want zero", st.GroupID, st.LastPublish)
+		}
+	}
+
+	// When enabled, publishOnce records a positive timestamp only after a
+	// successful publish for g-pub, while g-listen (not advertising) and
+	// g-missing (not joined) stay zero.
+	fixedNow := time.Unix(1733616000, 0).UTC()
+	id, err := ppcrypto.GenerateIdentity("enabled-pub", fixedNow, 0)
+	if err != nil {
+		t.Fatalf("GenerateIdentity: %v", err)
+	}
+	host, err := control.NewHost(context.Background(), id, control.HostConfig{
+		ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"},
+		EnableMDNS:  false,
+		EnableDHT:   false,
+		EnableNAT:   false,
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	t.Cleanup(func() { _ = host.Close() })
+	svc, err := New(Config{
+		Enabled:         true,
+		Policy:          "open",
+		DiscoveryGroups: []string{"g-pub", "g-listen", "g-missing"},
+		AdvertiseGroups: []string{"g-pub"},
+	}, Deps{
+		Host:          host,
+		Identity:      id,
+		Transfers:     newFakeTransfers(),
+		Retention:     newFakeRetention(),
+		ManifestsDir:  t.TempDir(),
+		PublicBTAddrs: func() []string { return nil },
+		Groups:        provider,
+		Clock:         func() time.Time { return fixedNow },
+	})
+	if err != nil {
+		t.Fatalf("New source service: %v", err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	svc.discovery.syncChannels(context.Background())
+
+	// Failed publish (closed topic) must not record LastPublish.
+	svc.discovery.mu.Lock()
+	closedCh := svc.discovery.channels["group:g-pub"]
+	svc.discovery.mu.Unlock()
+	if closedCh == nil || closedCh.topic == nil {
+		t.Fatal("expected g-pub channel to be joined")
+	}
+	svc.discovery.closeChannel(closedCh)
+	svc.discovery.publishOnce(context.Background())
+	for _, st := range svc.GroupDiscoveryChannels(context.Background()) {
+		if st.GroupID == "g-pub" && !st.LastPublish.IsZero() {
+			t.Fatalf("failed publish recorded LastPublish = %v, want zero", st.LastPublish)
+		}
+	}
+
+	// Re-open channel and verify successful publish sets LastPublish on g-pub only.
+	svc.discovery.mu.Lock()
+	delete(svc.discovery.channels, "group:g-pub")
+	svc.discovery.mu.Unlock()
+	svc.discovery.syncChannels(context.Background())
+	svc.discovery.publishOnce(context.Background())
+	states := svc.GroupDiscoveryChannels(context.Background())
+	if len(states) != 3 {
+		t.Fatalf("states = %+v", states)
+	}
+	for _, st := range states {
+		switch st.GroupID {
+		case "g-pub":
+			if !st.LastPublish.Equal(fixedNow) || st.LastPublish.UnixMilli() != fixedNow.UnixMilli() {
+				t.Fatalf("g-pub LastPublish = %v, want %v", st.LastPublish, fixedNow)
+			}
+		case "g-listen", "g-missing":
+			if !st.LastPublish.IsZero() {
+				t.Fatalf("%s LastPublish = %v, want zero", st.GroupID, st.LastPublish)
+			}
+		default:
+			t.Fatalf("unexpected group %q", st.GroupID)
+		}
 	}
 }
