@@ -63,14 +63,26 @@ func startHermeticM7Node(t *testing.T, dataDir, deviceName string) (*Node, pbv1.
 
 func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+	// Race-enabled full-suite runs share the host with every other package, so a
+	// five-second budget is not a property of correctness. Give every wait a
+	// generous floor, while still respecting an imminent test-binary deadline.
+	budget := timeout
+	if budget < 20*time.Second {
+		budget = 20 * time.Second
+	}
+	if dl, ok := t.Deadline(); ok {
+		if remaining := time.Until(dl) - 5*time.Second; remaining > 0 && remaining < budget {
+			budget = remaining
+		}
+	}
+	deadline := time.Now().Add(budget)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	t.Fatalf("timed out waiting for: %s", desc)
+	t.Fatalf("timed out after %v waiting for: %s", budget, desc)
 }
 
 func pairNodesViaGRPC(
@@ -323,15 +335,22 @@ func TestMilestone7_DeviceRevocationAndKeyRotation(t *testing.T) {
 		t.Fatalf("expected AuthorDeviceId=%q, got %q", deviceBID, preRevEv.GetEvent().GetAuthorDeviceId())
 	}
 
-	// Ensure Device A & Peer C have synced Device B's pre-revocation event.
-	_ = nodeA.groupMgr.SyncGroupWithPeer(ctx, groupID, nodeB.host.PeerID())
-	_ = nodeC.groupMgr.SyncGroupWithPeer(ctx, groupID, nodeA.host.PeerID())
-	waitUntil(t, 5*time.Second, "Device A has Device B pre-revocation event", func() bool {
-		has, _ := nodeA.repo.HasGroupEvent(ctx, groupID, preRevEv.GetEvent().GetEventId())
+	// Ensure Device A & Peer C have synced Device B's pre-revocation event. Retry the
+	// sync inside the wait loop and stop ignoring its error, so a transient failure is
+	// retried instead of turning into a blind timeout.
+	preRevEventID := preRevEv.GetEvent().GetEventId()
+	waitUntil(t, 20*time.Second, "Device A has Device B pre-revocation event", func() bool {
+		if err := nodeA.groupMgr.SyncGroupWithPeer(ctx, groupID, nodeB.host.PeerID()); err != nil {
+			return false
+		}
+		has, _ := nodeA.repo.HasGroupEvent(ctx, groupID, preRevEventID)
 		return has
 	})
-	waitUntil(t, 5*time.Second, "Peer C has Device B pre-revocation event", func() bool {
-		has, _ := nodeC.repo.HasGroupEvent(ctx, groupID, preRevEv.GetEvent().GetEventId())
+	waitUntil(t, 20*time.Second, "Peer C has Device B pre-revocation event", func() bool {
+		if err := nodeC.groupMgr.SyncGroupWithPeer(ctx, groupID, nodeA.host.PeerID()); err != nil {
+			return false
+		}
+		has, _ := nodeC.repo.HasGroupEvent(ctx, groupID, preRevEventID)
 		return has
 	})
 
