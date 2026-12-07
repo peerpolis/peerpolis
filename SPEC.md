@@ -1158,6 +1158,18 @@ Development is structured into seven incremental milestones. Each milestone prod
   * **Consent/safety:** joining a group topic requires membership and key material; advertisements remain signed, short-lived, capability-only, bounded and rate-limited. Discovery still never requests content, and allowlist/budget/dial authorization is unchanged.
 * **Verification:** Hermetic tests prove group-scoped advertisements propagate only between two nodes given the same derived topic, that no discovery occurs without a group-topic provider, and that the existing global/grant flows and config patch continue to pass. `make verify`, `make proto-check` and `make version-check` pass.
 
+### Milestone 18.4.1 (Core Repo): Discovery Config Writes Only Discovery Keys
+* **Goal:** Make `SetDebridSourceDiscoveryConfig` patch only the discovery keys of the `[source]` table instead of rewriting it from the running config, so a pending `config.set` (restart required) is never reverted by a later discovery save.
+* **Packages:** `internal/config/`, `internal/source/`, `internal/api/grpc_server.go`, tests.
+* **Deliverables:** key-scoped TOML patch preserving comments and unrelated fields; regression test proving a pending config change survives a discovery save; client-visible behavior unchanged.
+* **Verification:** hermetic config tests (pending change + discovery save), `CGO_ENABLED=0` build, `make verify`.
+
+### Milestone 18.4.2 (Core Repo): Per-Group Discovery Channel State
+* **Goal:** Expose per-group discovery channel state (derived topic, joined/not joined, last publish) so clients can distinguish "eligible but inactive" from "active" instead of silently skipping groups without a topic runtime.
+* **Packages:** `proto/peerpolis/v1/api.proto`, `internal/source/`, `internal/control/`, `internal/api/grpc_server.go`, `cmd/peerpolis-cli`, tests.
+* **Deliverables:** additive fields on the discovery config/status response with deterministic ordering; no secret or group-name leakage beyond what the local client already knows; CLI/diagnostics exposure.
+* **Verification:** hermetic tests for active/inactive/not-joined states, `-race`, `make verify`.
+
 ### Milestone 18.5 (Core Repo): Direct Relay Variant Evaluation (Conditional)
 * **Goal:** Decide whether a direct relayed byte stream (no public-swarm exposure of the requester's IP or info hash) is worth building; **triggered only if** the public-swarm exposure of the landed M18 model is judged unacceptable.
 * **Deliverables (design only):** an evaluation reusing the M18.4 signed discovery/grant surfaces, covering relay bandwidth accounting, reciprocity exemption, abuse limits, cost, and privacy delta, ending in a go/no-go recommendation.
@@ -1181,6 +1193,24 @@ Development is structured into seven incremental milestones. Each milestone prod
 * **Packages:** `internal/library/`, `internal/data/{debrid_ingest,external_public,transfer_close}.go` plus `internal/data/fill_promotion.go` (new), `internal/source/`, `internal/config/`, `proto/peerpolis/v1/api.proto`, `internal/api/`, `pkg/node/`, `cmd/peerpolis-cli`, tests.
 * **Deliverables:** `[library]` auto-promotion policy (origins, per-file/per-release/total caps, free-disk guard, pin kind `auto_cache`, conservative zero-value defaults); verified-only promotion after hash verification through `StageReserve` + a hard-link bridge + `IngestStaged`, so the live staging path is never moved and exactly one physical file remains; per-transfer promotion claims serialize promotion against `CleanStreamCache`/teardown; promoted items are exempt from staging TTL by construction; pre-flight dedupe by BEP 52 `pieces_root` before any provider/transfer work while the daemon already holds hash-verified metainfo, plus owner-side fill dedupe that never charges provider quota for library-held content; additive `served_from_library`/`library_content_id`/`library_path` fields on the external/Debrid open responses; running `[library]` policy reported by `GetLibraryConfig`; a hermetic multi-node test where A imports verified bytes into its library, B publishes the manifest, A records a reference lease and seeds the canonical file in place, and B downloads and verifies the content while A keeps exactly one copy and keeps serving a second download.
 * **Verification:** one-copy, inode/link-count and idempotency tests; TTL exemption; verified-only refusal; pre-flight and owner-fill dedupe with zero provider requests; GC/refcount protection; `-race` multi-node reference-lease transfer with continued seeding; `make verify`, `make proto-check` and `make version-check` pass.
+
+### Milestone 19.2 (Core Repo): Fill Promotion on Real Platforms & Cross-Filesystem Caches
+* **Goal:** Validate fill promotion on real Windows hardware/CI (hardlink/rename with an open file) and with `[storage] cache_dir` on another filesystem (deferred-copy fallback at teardown), today covered only by injectable seams in Linux tests.
+* **Packages:** `internal/library/`, `internal/storage/`, CI workflows, tests.
+* **Deliverables:** explicit cross-device fallback path with crash safety; Windows open-file rename strategy; CI coverage or documented manual validation; no second copy left behind.
+* **Verification:** platform-specific tests plus the existing hermetic suite; `make verify`.
+
+### Milestone 19.3 (Core Repo): Library Config for the Auto-Promotion Policy
+* **Goal:** Expose `SetLibraryConfig` for the auto-promotion policy (TOML patch preserving comments) and unify the `auto_cache` total budget between the library and the archive into one library-owned limit.
+* **Packages:** `proto/peerpolis/v1/api.proto`, `internal/library/`, `internal/config/`, `internal/archive/`, `internal/api/grpc_server.go`, tests.
+* **Deliverables:** additive RPC/config fields, normalization rules, single budget authority, validation errors, client-visible effective policy.
+* **Verification:** config round-trip tests, budget unification tests, `make verify`.
+
+### Milestone 19.4 (Core Repo): Promotion Counters & Diagnostics
+* **Goal:** Record promotion counters (promoted items, bytes, skips by reason, dedupe hits) in metrics/diagnostics and surface the effective policy in Settings.
+* **Packages:** `internal/library/`, `internal/diag/`, `internal/api/`, `cmd/peerpolis-cli`, client Settings (UI M32 or later).
+* **Deliverables:** bounded-label Prometheus metrics, diagnostics fields, CLI output, deterministic ordering; no per-item labels.
+* **Verification:** metrics/diagnostics tests, `make verify`.
 
 ### Milestone 20 (Core Repo): External HTTP Source Engine & Archive.org Provider
 * **Goal:** Make external HTTP content a first-class daemon capability and expose archive.org as its first provider: discovery/metadata, source planning (torrent vs HTTP per-file vs HTTP ZIP), hardened HTTP fetching/streaming, ZIP extraction, unified-library ingestion, durable jobs, archive-swarm seeding, and a loopback playback URL — all without moving archive network policy or data handling into UI clients.
