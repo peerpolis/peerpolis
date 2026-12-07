@@ -1715,6 +1715,17 @@ message ScanLibraryRootResponse {
   repeated string warnings = 5;
 }
 
+message LibraryPromotionPolicy {
+  bool auto_promote = 1;
+  repeated string auto_promote_origins = 2;
+  uint64 auto_promote_max_file_bytes = 3;
+  uint64 auto_promote_max_album_bytes = 4;
+  uint64 auto_promote_max_total_bytes = 5;
+  uint64 auto_promote_min_free_bytes = 6;
+  uint64 auto_promote_min_free_percent = 7;
+  string auto_promote_pin_kind = 8;
+}
+
 message GetLibraryConfigRequest {}
 
 message GetLibraryConfigResponse {
@@ -1723,7 +1734,7 @@ message GetLibraryConfigResponse {
   uint64 free_bytes = 3;
   bool restart_required = 4;
   string marker_state = 5;           // ok|missing|foreign|unreadable
-  // Milestone 19.1 effective [library] auto-promotion policy (read-only here).
+  // Milestone 19.1 / 19.3 effective [library] auto-promotion policy.
   bool auto_promote = 6;
   repeated string auto_promote_origins = 7;
   uint64 auto_promote_max_file_bytes = 8;
@@ -1732,11 +1743,16 @@ message GetLibraryConfigResponse {
   uint64 auto_promote_min_free_bytes = 11;
   uint64 auto_promote_min_free_percent = 12;
   string auto_promote_pin_kind = 13;
+  LibraryPromotionPolicy policy = 14;         // Structured mirror of fields 6-13
+  uint64 auto_cache_max_total_bytes = 15;     // Unified auto_cache total budget (= auto_promote_max_total_bytes)
+  string auto_cache_budget_authority = 16;    // "library"
+  bool policy_restart_required = 17;          // True only if live policy applier is unavailable
 }
 
 message SetLibraryConfigRequest {
   string library_dir = 1;            // Empty = unchanged (absolute path)
   bool accept_relocation = 2;        // Required to persist a new root
+  LibraryPromotionPolicy policy = 3; // Optional: updates [library] auto-promotion policy
 }
 
 message SetLibraryConfigResponse {

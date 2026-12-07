@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/peerpolis/peerpolis/internal/archive"
@@ -46,40 +47,43 @@ type reachabilityRunner interface {
 type GRPCServer struct {
 	pbv1.UnimplementedDaemonServiceServer
 
-	host                   *control.Host
-	groups                 *control.GroupManager
-	repo                   *storage.Repository
-	swarm                  *data.SwarmEngine
-	watcher                *indexer.Watcher
-	searchIdx              search.SearchIndex
-	ultrapeer              *search.UltrapeerRouter
-	channels               *control.ChannelManager
-	contracts              *contract.Engine
-	identityMgr            *identity.Manager
-	bandwidthGov           *ppnet.BandwidthGovernor
-	storageGC              *storage.StorageGC
-	integrityAuditor       *storage.IntegrityAuditor
-	diagCollector          *diag.Collector
-	sessionMgr             *session.Manager
-	stremioBridge          *StremioBridge
-	globalShares           *GlobalShareReconciler
-	storageCfg             *storage.StorageConfigService
-	debridSource           *source.Service
-	reachability           reachabilityRunner
-	debridSourceConfigPath string
-	library                *library.Service
-	archive                *archive.Service
-	archiveConfigPath      string
-	libraryConfigPath      string
-	libraryPolicy          config.LibraryConfig
-	libraryPolicySet       bool
-	protectedPaths         []string
-	httpStreamBaseURL      string
-	privateBTAddr          string
-	startedAt              time.Time
-	server                 *grpc.Server
-	listener               net.Listener
-	unixPath               string
+	host                        *control.Host
+	groups                      *control.GroupManager
+	repo                        *storage.Repository
+	swarm                       *data.SwarmEngine
+	watcher                     *indexer.Watcher
+	searchIdx                   search.SearchIndex
+	ultrapeer                   *search.UltrapeerRouter
+	channels                    *control.ChannelManager
+	contracts                   *contract.Engine
+	identityMgr                 *identity.Manager
+	bandwidthGov                *ppnet.BandwidthGovernor
+	storageGC                   *storage.StorageGC
+	integrityAuditor            *storage.IntegrityAuditor
+	diagCollector               *diag.Collector
+	sessionMgr                  *session.Manager
+	stremioBridge               *StremioBridge
+	globalShares                *GlobalShareReconciler
+	storageCfg                  *storage.StorageConfigService
+	debridSource                *source.Service
+	reachability                reachabilityRunner
+	debridSourceConfigPath      string
+	library                     *library.Service
+	archive                     *archive.Service
+	archiveConfigPath           string
+	libraryConfigPath           string
+	libraryMu                   sync.RWMutex
+	libraryPolicy               config.LibraryConfig
+	libraryPolicySet            bool
+	libraryPolicyPendingRestart bool
+	libraryPolicyApplier        func(config.LibraryConfig) error
+	protectedPaths              []string
+	httpStreamBaseURL           string
+	privateBTAddr               string
+	startedAt                   time.Time
+	server                      *grpc.Server
+	listener                    net.Listener
+	unixPath                    string
 }
 
 // AttachDataPlane wires the Milestone 2 storage repository, SwarmEngine, and mount Watcher
@@ -145,12 +149,25 @@ func (s *GRPCServer) AttachDebridSource(svc *source.Service, configPath ...strin
 // AttachLibrary wires the Milestone 19 unified content library into the RPC surface.
 // The optional running [library] policy is reported by GetLibraryConfig (M19.1).
 func (s *GRPCServer) AttachLibrary(svc *library.Service, configPath string, policy ...config.LibraryConfig) {
+	s.libraryMu.Lock()
+	defer s.libraryMu.Unlock()
 	s.library = svc
-	s.libraryConfigPath = configPath
+	s.libraryConfigPath = strings.TrimSpace(configPath)
 	if len(policy) > 0 {
-		s.libraryPolicy = policy[0]
+		p := policy[0]
+		p.Normalize()
+		s.libraryPolicy = p
 		s.libraryPolicySet = true
+		s.libraryPolicyPendingRestart = false
 	}
+}
+
+// SetLibraryPolicyApplier installs a live policy-reconfiguration callback used by
+// SetLibraryConfig when updating [library] auto-promotion settings.
+func (s *GRPCServer) SetLibraryPolicyApplier(fn func(config.LibraryConfig) error) {
+	s.libraryMu.Lock()
+	defer s.libraryMu.Unlock()
+	s.libraryPolicyApplier = fn
 }
 
 // AttachArchive wires the Milestone 20 external HTTP/archive provider into the RPC surface.

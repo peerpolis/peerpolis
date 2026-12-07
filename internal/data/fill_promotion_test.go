@@ -629,3 +629,76 @@ func TestFillPromotionUnverifiedNeverPromotes(t *testing.T) {
 		t.Fatal("unreachable")
 	}
 }
+
+func TestUpdateFillPromotionPolicyLiveToggleAndBudgetUnderRace(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	node := startM2TestNode(t, "m193-policy", false)
+	libSvc := newPromotionTestLibrary(t)
+
+	// Start with promotion disabled (worker initially nil).
+	initial := testFillPromotionPolicy()
+	initial.Enabled = false
+	if err := node.swarm.UpdateFillPromotionPolicy(initial, libSvc); err != nil {
+		t.Fatalf("initial disabled update: %v", err)
+	}
+	if node.swarm.PromotionEnabled() {
+		t.Fatal("expected promotion disabled initially")
+	}
+
+	// Enable promotion with a tight 100-byte total cap.
+	enabled := testFillPromotionPolicy()
+	enabled.Enabled = true
+	enabled.MaxFileBytes = 64
+	enabled.MaxReleaseBytes = 64
+	enabled.MaxTotalBytes = 100
+	if err := node.swarm.UpdateFillPromotionPolicy(enabled, libSvc); err != nil {
+		t.Fatalf("enable promotion: %v", err)
+	}
+	if !node.swarm.PromotionEnabled() {
+		t.Fatal("expected promotion enabled after update")
+	}
+
+	p1 := bytes.Repeat([]byte{1}, 60)
+	res1 := node.swarm.PromoteVerifiedFill(ctx, promotionCandidate(promotionStagingFile(t, "a.bin", p1), "r1", p1))
+	if !res1.promoted() {
+		t.Fatalf("first promote failed: %+v", res1)
+	}
+
+	// Concurrent policy updates + promotions must stay race-free.
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 10; i++ {
+			p := enabled
+			p.MaxTotalBytes = uint64(100 + i)
+			_ = node.swarm.UpdateFillPromotionPolicy(p, libSvc)
+		}
+	}()
+	p2 := bytes.Repeat([]byte{2}, 60)
+	res2 := node.swarm.PromoteVerifiedFill(ctx, promotionCandidate(promotionStagingFile(t, "b.bin", p2), "r2", p2))
+	wg.Wait()
+	if !res2.promoted() {
+		t.Fatalf("second promote failed: %+v", res2)
+	}
+	// Total budget (100..109) must have evicted the first 60-byte item.
+	if _, _, ok, _ := libSvc.Resolve(ctx, library.Key{ContentID: res1.ContentID}); ok {
+		t.Fatal("expected oldest auto_cache pin to be evicted under tight live budget")
+	}
+
+	// Disable live without tearing down inflight structures.
+	disabled := enabled
+	disabled.Enabled = false
+	if err := node.swarm.UpdateFillPromotionPolicy(disabled, libSvc); err != nil {
+		t.Fatalf("disable promotion: %v", err)
+	}
+	if node.swarm.PromotionEnabled() {
+		t.Fatal("expected promotion disabled after live toggle")
+	}
+	p3 := bytes.Repeat([]byte{3}, 40)
+	res3 := node.swarm.PromoteVerifiedFill(ctx, promotionCandidate(promotionStagingFile(t, "c.bin", p3), "r3", p3))
+	if res3.Status != "skipped" || res3.Reason != "policy_disabled" {
+		t.Fatalf("disabled promote status/reason = %q/%q, want skipped/policy_disabled", res3.Status, res3.Reason)
+	}
+}

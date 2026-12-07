@@ -1114,7 +1114,7 @@ func (s *debridStream) markSeeding() {
 // reached SEEDING. Promotion links the verified staging inode into the library; it
 // never moves the bytes the stream is seeding from.
 func (s *debridStream) enqueuePromotion() {
-	if s == nil || s.engine == nil || s.engine.fillPromotion == nil {
+	if s == nil || s.engine == nil || !s.engine.PromotionEnabled() {
 		return
 	}
 	s.mu.Lock()
@@ -1208,7 +1208,7 @@ func (e *SwarmEngine) debridPromotionCandidate(s *debridStream) (FillPromotionCa
 // stream-cache directory is reclaimed. It permits the cross-device copy fallback
 // because the transfer is already quiescent.
 func (e *SwarmEngine) promoteDebridOnTeardown(ctx context.Context, s *debridStream) {
-	if e == nil || s == nil || e.fillPromotion == nil {
+	if e == nil || s == nil || !e.PromotionEnabled() {
 		return
 	}
 	s.mu.Lock()

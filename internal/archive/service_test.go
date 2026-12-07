@@ -229,3 +229,171 @@ func TestEnsureAutoCacheCapacityEvictsOldestPins(t *testing.T) {
 		t.Fatal("expected capacity error when all candidates are active")
 	}
 }
+
+func TestEnsureAutoCacheCapacityUsesInjectedLiveBudget(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	db, err := storage.Open(ctx, filepath.Join(tmp, "db", "peerpolis.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close(ctx)
+	libStore, err := library.NewStore(db)
+	if err != nil {
+		t.Fatalf("library store: %v", err)
+	}
+	lib, err := library.New(filepath.Join(tmp, "library"), libStore, library.Options{StoreUUID: "auto-cache-live-budget"})
+	if err != nil {
+		t.Fatalf("library: %v", err)
+	}
+	add := func(transfer, name string, data []byte) {
+		stage, serr := lib.StageReserve(ctx, library.StageHint{TransferID: transfer})
+		if serr != nil {
+			t.Fatalf("stage: %v", serr)
+		}
+		if werr := os.WriteFile(filepath.Join(stage.Dir, name), data, 0o640); werr != nil {
+			t.Fatalf("write: %v", werr)
+		}
+		rep, ierr := lib.IngestStaged(ctx, library.IngestRequest{
+			TransferID: transfer, OriginRef: "item-live",
+			Entries: []library.IngestEntry{{RelPath: name, PinKind: library.PinAutoCache, ScopeType: "archive_org", ScopeID: "item-live"}},
+		})
+		if ierr != nil || len(rep.Results) != 1 || rep.Results[0].Status != "imported" {
+			t.Fatalf("ingest %s: %+v err=%v", name, rep, ierr)
+		}
+	}
+	add("t1", "a.flac", []byte("aaaaaa")) // 6 bytes
+	add("t2", "b.flac", []byte("bbbbbb")) // 6 bytes
+
+	cfg := config.DefaultConfig().Archive
+	cfg.AutoCacheEnabled = true
+	cfg.AutoCacheMaxTotalBytes = 100 << 20 // Large static cfg limit must be overridden by live budget.
+
+	liveBudget := uint64(20)
+	svc := (&Service{
+		cfg:     func() config.ArchiveConfig { return cfg },
+		library: lib,
+		logger:  slog.Default(),
+		now:     func() time.Time { return time.Now().UTC() },
+	}).WithAutoCacheBudget(func() uint64 { return liveBudget })
+
+	if got := svc.Config().AutoCacheMaxTotalBytes; got != 20 {
+		t.Fatalf("Config().AutoCacheMaxTotalBytes = %d, want 20", got)
+	}
+	// 12 used + 4 <= 20: no eviction needed.
+	if err := svc.ensureAutoCacheCapacity(ctx, 4); err != nil {
+		t.Fatalf("capacity at budget 20: %v", err)
+	}
+	pins, _, _ := lib.ListPins(ctx, library.PinAutoCache, "", 10)
+	if len(pins) != 2 {
+		t.Fatalf("expected 2 pins preserved under budget 20, got %d", len(pins))
+	}
+
+	// Lower live budget dynamically to 10; adding 4 bytes now must evict one 6-byte pin.
+	liveBudget = 10
+	if got := svc.Config().AutoCacheMaxTotalBytes; got != 10 {
+		t.Fatalf("updated Config().AutoCacheMaxTotalBytes = %d, want 10", got)
+	}
+	if err := svc.ensureAutoCacheCapacity(ctx, 4); err != nil {
+		t.Fatalf("capacity after shrinking live budget: %v", err)
+	}
+	pins, _, _ = lib.ListPins(ctx, library.PinAutoCache, "", 10)
+	if len(pins) != 1 {
+		t.Fatalf("expected 1 pin after eviction under budget 10, got %d", len(pins))
+	}
+}
+
+func TestArchiveServiceStartDownloadUsesLiveAutoCacheBudget(t *testing.T) {
+	payload := []byte("0123456789abcdef0123456789abcdef") // 32 bytes
+	mux := http.NewServeMux()
+	mux.HandleFunc("/metadata/live-budget-item", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"metadata": map[string]any{
+				"identifier": "live-budget-item", "title": "Live Budget", "creator": "Artist",
+				"mediatype": "audio", "date": "2024-01-01",
+			},
+			"files": []map[string]any{{
+				"name": "track.flac", "format": "Flac", "size": fmt.Sprint(len(payload)),
+				"source": "original", "title": "Track", "artist": "Artist", "album": "Live Budget", "track": "1",
+			}},
+			"files_count": 1, "item_size": len(payload),
+		})
+	})
+	mux.HandleFunc("/download/live-budget-item/track.flac", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "audio/flac")
+		w.Header().Set("Content-Length", fmt.Sprint(len(payload)))
+		_, _ = w.Write(payload)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	httpClient, err := httpsource.New(httpsource.Config{
+		UserAgent: "PeerPolisTest/0.0", Timeout: 5 * time.Second,
+		Policy: httpsource.Policy{Mode: "denylist", AllowPrivate: true, AllowLoopbackHTTP: true},
+	})
+	if err != nil {
+		t.Fatalf("http client: %v", err)
+	}
+	cfg := config.DefaultConfig().Archive
+	cfg.Enabled = true
+	cfg.DefaultTransport = "http_file"
+	cfg.AutoCacheEnabled = true
+	cfg.AutoCacheMaxAlbumBytes = 64
+	cfg.AutoCacheMaxTotalBytes = 1024
+
+	provider := NewProvider(httpClient, func() RuntimeConfig {
+		return RuntimeConfig{Enabled: true, DefaultTransport: "http_file", HTTPFallback: true, MaxFileBytes: cfg.MaxFileBytes, MaxAlbumBytes: cfg.MaxAlbumBytes, CacheTTLSeconds: 60}
+	}, slog.Default())
+	provider.baseURL = srv.URL
+
+	ctx := context.Background()
+	tmp := t.TempDir()
+	db, err := storage.Open(ctx, filepath.Join(tmp, "db", "peerpolis.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close(ctx)
+	libStore, err := library.NewStore(db)
+	if err != nil {
+		t.Fatalf("library store: %v", err)
+	}
+	lib, err := library.New(filepath.Join(tmp, "library"), libStore, library.Options{StoreUUID: "live-budget-start-download"})
+	if err != nil {
+		t.Fatalf("library: %v", err)
+	}
+
+	liveBudget := uint64(24) // smaller than 32-byte item
+	svc := NewService(ctx, func() config.ArchiveConfig { return cfg }, httpClient, provider, NewStore(db), lib, config.Paths{}, slog.Default(), nil).
+		WithAutoCacheBudget(func() uint64 { return liveBudget })
+	defer svc.Close()
+
+	if _, err := svc.StartDownload(ctx, StartRequest{
+		Identifier: "live-budget-item",
+		Transport:  TransportHTTPFile,
+		FileNames:  []string{"track.flac"},
+		PinKind:    "auto_cache",
+	}); err == nil {
+		t.Fatal("expected ErrAutoCacheFull when live library budget is 24 < 32")
+	}
+
+	// Raise live budget dynamically without touching cfg.AutoCacheMaxTotalBytes.
+	liveBudget = 64
+	job, err := svc.StartDownload(ctx, StartRequest{
+		Identifier: "live-budget-item",
+		Transport:  TransportHTTPFile,
+		FileNames:  []string{"track.flac"},
+		PinKind:    "auto_cache",
+	})
+	if err != nil {
+		t.Fatalf("StartDownload after raising live budget: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		got, _, gerr := svc.GetJob(ctx, job.JobID)
+		if gerr == nil && got.State == JobCompleted {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("archive auto_cache job did not complete after raising live budget")
+}

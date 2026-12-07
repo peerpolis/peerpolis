@@ -75,8 +75,10 @@ type Node struct {
 	library          *library.Service
 	archive          *archive.Service
 
-	archiveMu  sync.RWMutex
-	archiveCfg config.ArchiveConfig
+	archiveMu     sync.RWMutex
+	archiveCfg    config.ArchiveConfig
+	libraryMu     sync.RWMutex
+	libraryPolicy config.LibraryConfig
 
 	headlessSeedbox         bool
 	boundMetricsAddr        string
@@ -292,6 +294,9 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		n.library = librarySvc
 	}
 
+	n.libraryMu.Lock()
+	n.libraryPolicy = fileCfg.Library
+	n.libraryMu.Unlock()
 	n.archiveMu.Lock()
 	n.archiveCfg = fileCfg.Archive
 	n.archiveMu.Unlock()
@@ -302,6 +307,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		archiveProvider := archive.NewProvider(archiveHTTP, n.archiveRuntimeConfig, logger)
 		n.archive = archive.NewService(ctx, n.archiveConfig, archiveHTTP, archiveProvider, archiveStore, n.library, paths, logger, nil).
 			WithConfigApplier(n.setArchiveConfig).
+			WithAutoCacheBudget(n.effectiveAutoCacheMaxTotalBytes).
 			WithActivePath(func(absPath string) bool { return nodeActiveStoragePath(n, absPath) })
 	}
 
@@ -824,6 +830,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	grpcSrv.SetPrivateBTAddr(authTransport.DirectAddr())
 	grpcSrv.AttachGlobalShares(globalReconciler)
 	grpcSrv.AttachLibrary(n.library, paths.ConfigPath, fileCfg.Library)
+	grpcSrv.SetLibraryPolicyApplier(n.applyLibraryPolicy)
 	if n.archive != nil {
 		grpcSrv.AttachArchive(n.archive, paths.ConfigPath)
 	}
@@ -1252,12 +1259,17 @@ func fillPromotionPolicy(cfg config.LibraryConfig) *data.FillPromotionPolicy {
 	if !cfg.AutoPromote {
 		return nil
 	}
+	p := fillPromotionPolicyValue(cfg)
+	return &p
+}
+
+func fillPromotionPolicyValue(cfg config.LibraryConfig) data.FillPromotionPolicy {
 	origins := make([]library.Origin, 0, len(cfg.AutoPromoteOrigins))
 	for _, origin := range cfg.AutoPromoteOrigins {
 		origins = append(origins, library.Origin(origin))
 	}
-	return &data.FillPromotionPolicy{
-		Enabled:         true,
+	return data.FillPromotionPolicy{
+		Enabled:         cfg.AutoPromote,
 		Origins:         origins,
 		MaxFileBytes:    cfg.AutoPromoteMaxFileBytes,
 		MaxReleaseBytes: cfg.AutoPromoteMaxAlbumBytes,
@@ -1266,6 +1278,33 @@ func fillPromotionPolicy(cfg config.LibraryConfig) *data.FillPromotionPolicy {
 		MinFreePercent:  cfg.AutoPromoteMinFreePercent,
 		PinKind:         library.PinKind(cfg.AutoPromotePinKind),
 	}
+}
+
+func (n *Node) effectiveAutoCacheMaxTotalBytes() uint64 {
+	n.libraryMu.RLock()
+	defer n.libraryMu.RUnlock()
+	return n.libraryPolicy.AutoPromoteMaxTotalBytes
+}
+
+func (n *Node) applyLibraryPolicy(cfg config.LibraryConfig) error {
+	cfg.Normalize()
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	n.libraryMu.Lock()
+	n.libraryPolicy = cfg
+	n.libraryMu.Unlock()
+
+	n.archiveMu.Lock()
+	n.archiveCfg.AutoCacheMaxTotalBytes = cfg.AutoPromoteMaxTotalBytes
+	n.archiveMu.Unlock()
+
+	if n.swarmEngine != nil {
+		if err := n.swarmEngine.UpdateFillPromotionPolicy(fillPromotionPolicyValue(cfg), fillPromotionSinkOrNil(n.library)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // nodeActiveStoragePath reports whether absPath is currently used by a swarm/reader. It is
@@ -1433,6 +1472,9 @@ func (n *Node) archiveConfig() config.ArchiveConfig {
 }
 
 func (n *Node) setArchiveConfig(cfg config.ArchiveConfig) {
+	if budget := n.effectiveAutoCacheMaxTotalBytes(); budget > 0 {
+		cfg.AutoCacheMaxTotalBytes = budget
+	}
 	n.archiveMu.Lock()
 	n.archiveCfg = cfg
 	n.archiveMu.Unlock()
@@ -1440,12 +1482,16 @@ func (n *Node) setArchiveConfig(cfg config.ArchiveConfig) {
 
 func (n *Node) archiveRuntimeConfig() archive.RuntimeConfig {
 	c := n.archiveConfig()
+	totalBudget := n.effectiveAutoCacheMaxTotalBytes()
+	if totalBudget == 0 {
+		totalBudget = c.AutoCacheMaxTotalBytes
+	}
 	return archive.RuntimeConfig{
 		Enabled: c.Enabled, DefaultTransport: c.DefaultTransport, HTTPFallback: c.HTTPFallback,
 		SeedTorrentDefault: c.SeedTorrentDefault, SeedHTTPMatched: c.SeedHTTPMatched,
 		MaxConcurrentJobs: c.MaxConcurrentJobs, MaxConcurrentDownloads: c.MaxConcurrentDownloads,
 		MaxFileBytes: c.MaxFileBytes, MaxAlbumBytes: c.MaxAlbumBytes,
-		AutoCacheEnabled: c.AutoCacheEnabled, AutoCacheMaxTotalBytes: c.AutoCacheMaxTotalBytes,
+		AutoCacheEnabled: c.AutoCacheEnabled, AutoCacheMaxTotalBytes: totalBudget,
 		AutoCacheMaxAlbumBytes: c.AutoCacheMaxAlbumBytes, AutoCachePromptOverBytes: c.AutoCachePromptOverBytes,
 		CacheMaxBytes: c.CacheMaxBytes, CacheTTLSeconds: c.CacheTTLSeconds,
 		RequestTimeoutSeconds: c.RequestTimeoutSeconds, UserAgent: c.UserAgent,

@@ -3104,10 +3104,10 @@ Commands:
   source request (--peer-id <peer_id> | --multiaddr <maddr>) --info-hash <hex> --file-index N [--expected-size N] [--metainfo-file <path>] [--timeout 45m]`)
 }
 
-// runLibraryCommand implements `peerpolis-cli library ...` (Milestone 19).
+// runLibraryCommand implements `peerpolis-cli library ...` (Milestone 19 / 19.3).
 func runLibraryCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: peerpolis-cli library <config|scan|resolve|relocate|stats|pins|consolidate|verify-refs|import-legacy> [flags]")
+		return errors.New("usage: peerpolis-cli library <config|set-policy|scan|resolve|relocate|stats|pins|consolidate|verify-refs|import-legacy> [flags]")
 	}
 	switch args[0] {
 	case "config":
@@ -3123,12 +3123,121 @@ func runLibraryCommand(ctx context.Context, client pbv1.DaemonServiceClient, arg
 			resp.GetRestartRequired(), resp.GetMarkerState()); err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(out, "auto_promote=%t origins=%s max_file_bytes=%d max_album_bytes=%d max_total_bytes=%d min_free_bytes=%d min_free_percent=%d pin_kind=%s\n",
+		_, err = fmt.Fprintf(out, "auto_promote=%t origins=%s max_file_bytes=%d max_album_bytes=%d max_total_bytes=%d min_free_bytes=%d min_free_percent=%d pin_kind=%s auto_cache_max_total_bytes=%d authority=%s policy_restart_required=%t\n",
 			resp.GetAutoPromote(), strings.Join(resp.GetAutoPromoteOrigins(), ","),
 			resp.GetAutoPromoteMaxFileBytes(), resp.GetAutoPromoteMaxAlbumBytes(),
 			resp.GetAutoPromoteMaxTotalBytes(), resp.GetAutoPromoteMinFreeBytes(),
-			resp.GetAutoPromoteMinFreePercent(), resp.GetAutoPromotePinKind())
+			resp.GetAutoPromoteMinFreePercent(), resp.GetAutoPromotePinKind(),
+			resp.GetAutoCacheMaxTotalBytes(), resp.GetAutoCacheBudgetAuthority(), resp.GetPolicyRestartRequired())
 		return err
+
+	case "set-policy":
+		fs := flag.NewFlagSet("library set-policy", flag.ContinueOnError)
+		var (
+			autoPromote    bool
+			originsCSV     string
+			maxFileBytes   uint64
+			maxAlbumBytes  uint64
+			maxTotalBytes  uint64
+			minFreeBytes   uint64
+			minFreePercent uint64
+			pinKind        string
+		)
+		fs.BoolVar(&autoPromote, "auto-promote", true, "Enable verified-fill auto-promotion")
+		fs.StringVar(&originsCSV, "origins", "", "Comma-separated auto-promote origins (debrid,external)")
+		fs.Uint64Var(&maxFileBytes, "max-file-bytes", 0, "Maximum single promoted fill size in bytes")
+		fs.Uint64Var(&maxAlbumBytes, "max-album-bytes", 0, "Maximum promoted bytes per release")
+		fs.Uint64Var(&maxTotalBytes, "max-total-bytes", 0, "Unified auto_cache total budget in bytes")
+		fs.Uint64Var(&minFreeBytes, "min-free-bytes", 0, "Minimum free bytes to preserve on library volume")
+		fs.Uint64Var(&minFreePercent, "min-free-percent", 0, "Minimum free percentage (<= 50) to preserve")
+		fs.StringVar(&pinKind, "pin-kind", "", "Library pin kind for promoted fills (auto_cache)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		visited := make(map[string]bool)
+		fs.Visit(func(f *flag.Flag) {
+			visited[f.Name] = true
+		})
+		if len(visited) == 0 {
+			return errors.New("usage: peerpolis-cli library set-policy [--auto-promote=true|false] [--origins debrid,external] [--max-file-bytes N] [--max-album-bytes N] [--max-total-bytes N] [--min-free-bytes N] [--min-free-percent N] [--pin-kind auto_cache]")
+		}
+		def := config.DefaultLibraryConfig()
+		policy := &pbv1.LibraryPromotionPolicy{
+			AutoPromote:               def.AutoPromote,
+			AutoPromoteOrigins:        append([]string(nil), def.AutoPromoteOrigins...),
+			AutoPromoteMaxFileBytes:   def.AutoPromoteMaxFileBytes,
+			AutoPromoteMaxAlbumBytes:  def.AutoPromoteMaxAlbumBytes,
+			AutoPromoteMaxTotalBytes:  def.AutoPromoteMaxTotalBytes,
+			AutoPromoteMinFreeBytes:   def.AutoPromoteMinFreeBytes,
+			AutoPromoteMinFreePercent: def.AutoPromoteMinFreePercent,
+			AutoPromotePinKind:        def.AutoPromotePinKind,
+		}
+		if cur, gerr := client.GetLibraryConfig(ctx, &pbv1.GetLibraryConfigRequest{}); gerr == nil && cur.GetAutoPromoteMaxTotalBytes() > 0 {
+			policy.AutoPromote = cur.GetAutoPromote()
+			if len(cur.GetAutoPromoteOrigins()) > 0 {
+				policy.AutoPromoteOrigins = append([]string(nil), cur.GetAutoPromoteOrigins()...)
+			}
+			policy.AutoPromoteMaxFileBytes = cur.GetAutoPromoteMaxFileBytes()
+			policy.AutoPromoteMaxAlbumBytes = cur.GetAutoPromoteMaxAlbumBytes()
+			policy.AutoPromoteMaxTotalBytes = cur.GetAutoPromoteMaxTotalBytes()
+			policy.AutoPromoteMinFreeBytes = cur.GetAutoPromoteMinFreeBytes()
+			policy.AutoPromoteMinFreePercent = cur.GetAutoPromoteMinFreePercent()
+			if strings.TrimSpace(cur.GetAutoPromotePinKind()) != "" {
+				policy.AutoPromotePinKind = cur.GetAutoPromotePinKind()
+			}
+		}
+		if visited["auto-promote"] {
+			policy.AutoPromote = autoPromote
+		}
+		if visited["origins"] {
+			var origins []string
+			for _, part := range strings.Split(originsCSV, ",") {
+				if trimmed := strings.TrimSpace(part); trimmed != "" {
+					origins = append(origins, trimmed)
+				}
+			}
+			policy.AutoPromoteOrigins = origins
+		}
+		if visited["max-file-bytes"] {
+			policy.AutoPromoteMaxFileBytes = maxFileBytes
+		}
+		if visited["max-album-bytes"] {
+			policy.AutoPromoteMaxAlbumBytes = maxAlbumBytes
+		}
+		if visited["max-total-bytes"] {
+			policy.AutoPromoteMaxTotalBytes = maxTotalBytes
+		}
+		if visited["min-free-bytes"] {
+			policy.AutoPromoteMinFreeBytes = minFreeBytes
+		}
+		if visited["min-free-percent"] {
+			policy.AutoPromoteMinFreePercent = minFreePercent
+		}
+		if visited["pin-kind"] {
+			policy.AutoPromotePinKind = pinKind
+		}
+		resp, err := client.SetLibraryConfig(ctx, &pbv1.SetLibraryConfigRequest{Policy: policy})
+		if err != nil {
+			return fmt.Errorf("library set-policy: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		cfgResp := resp.GetConfig()
+		if _, err := fmt.Fprintf(out, "persisted=%t auto_promote=%t origins=%s max_file_bytes=%d max_album_bytes=%d max_total_bytes=%d min_free_bytes=%d min_free_percent=%d pin_kind=%s auto_cache_max_total_bytes=%d authority=%s policy_restart_required=%t\n",
+			resp.GetPersisted(), cfgResp.GetAutoPromote(), strings.Join(cfgResp.GetAutoPromoteOrigins(), ","),
+			cfgResp.GetAutoPromoteMaxFileBytes(), cfgResp.GetAutoPromoteMaxAlbumBytes(),
+			cfgResp.GetAutoPromoteMaxTotalBytes(), cfgResp.GetAutoPromoteMinFreeBytes(),
+			cfgResp.GetAutoPromoteMinFreePercent(), cfgResp.GetAutoPromotePinKind(),
+			cfgResp.GetAutoCacheMaxTotalBytes(), cfgResp.GetAutoCacheBudgetAuthority(), cfgResp.GetPolicyRestartRequired()); err != nil {
+			return err
+		}
+		for _, warning := range resp.GetWarnings() {
+			if _, err := fmt.Fprintf(out, "warning: %s\n", warning); err != nil {
+				return err
+			}
+		}
+		return nil
 
 	case "scan":
 		fs := flag.NewFlagSet("library scan", flag.ContinueOnError)

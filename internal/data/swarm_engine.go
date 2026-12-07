@@ -235,8 +235,9 @@ type SwarmEngine struct {
 
 	// Milestone 19.1: verified-fill auto-promotion and the short-lived map that serves
 	// a loopback reader directly from canonical library content when a fill was deduped.
-	fillPromotion *fillPromotionService
-	libraryHits   map[string]libraryHit // key: lowercase info_hash hex + "|" + file_index
+	fillPromotion           *fillPromotionService
+	fillPromotionActivePath func(absPath string) bool
+	libraryHits             map[string]libraryHit // key: lowercase info_hash hex + "|" + file_index
 }
 
 // NewSwarmEngine initializes both physically separated anacrolix/torrent clients using
@@ -458,6 +459,7 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		rootCtx:                 rootCtx,
 		rootCancel:              rootCancel,
 		sourceRetention:         make(map[string]time.Time),
+		fillPromotionActivePath: cfg.FillPromotionActivePath,
 		libraryHits:             make(map[string]libraryHit),
 	}
 	if cfg.FillPromotion != nil && cfg.FillPromotion.Enabled && cfg.FillPromotionSink != nil {

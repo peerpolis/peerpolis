@@ -56,7 +56,9 @@ func DefaultFillPromotionPolicy() FillPromotionPolicy {
 func (p FillPromotionPolicy) normalized() FillPromotionPolicy {
 	def := DefaultFillPromotionPolicy()
 	if len(p.Origins) == 0 {
-		p.Origins = def.Origins
+		p.Origins = append([]library.Origin(nil), def.Origins...)
+	} else {
+		p.Origins = append([]library.Origin(nil), p.Origins...)
 	}
 	if p.MaxFileBytes == 0 {
 		p.MaxFileBytes = def.MaxFileBytes
@@ -150,6 +152,7 @@ func (r FillPromotionResult) promoted() bool {
 
 // fillPromotionService runs verified-fill promotion on a bounded background worker.
 type fillPromotionService struct {
+	policyMu  sync.RWMutex
 	policy    FillPromotionPolicy
 	sink      FillPromotionSink
 	logger    *slog.Logger
@@ -170,6 +173,29 @@ type fillPromotionService struct {
 	pending  map[string]struct{} // transfer ids queued/running
 	outcomes map[string]FillPromotionResult
 	closed   bool
+}
+
+// currentPolicy returns a race-free copy of the active promotion policy.
+func (s *fillPromotionService) currentPolicy() FillPromotionPolicy {
+	if s == nil {
+		return FillPromotionPolicy{}
+	}
+	s.policyMu.RLock()
+	p := s.policy
+	p.Origins = append([]library.Origin(nil), p.Origins...)
+	s.policyMu.RUnlock()
+	return p
+}
+
+// setPolicy atomically replaces the active promotion policy.
+func (s *fillPromotionService) setPolicy(p FillPromotionPolicy) {
+	if s == nil {
+		return
+	}
+	norm := p.normalized()
+	s.policyMu.Lock()
+	s.policy = norm
+	s.policyMu.Unlock()
 }
 
 // newFillPromotionService builds a promotion worker; call start to run it.
@@ -250,6 +276,9 @@ func (s *fillPromotionService) close() {
 // teardown always performs a final synchronous flush.
 func (s *fillPromotionService) enqueue(cand FillPromotionCandidate) bool {
 	if s == nil || cand.TransferID == "" {
+		return false
+	}
+	if !s.currentPolicy().Enabled {
 		return false
 	}
 	s.mu.Lock()
@@ -358,7 +387,7 @@ func (s *fillPromotionService) promote(ctx context.Context, cand FillPromotionCa
 	if s == nil || s.sink == nil {
 		return skip("promotion_not_configured")
 	}
-	policy := s.policy
+	policy := s.currentPolicy()
 	if !policy.Enabled || !policy.allowsOrigin(cand.Origin) {
 		return skip("policy_disabled")
 	}
@@ -398,7 +427,7 @@ func (s *fillPromotionService) promote(ctx context.Context, cand FillPromotionCa
 	if releaseKey == "" {
 		releaseKey = strings.TrimSpace(cand.TorrentName)
 	}
-	if err := s.enforceCaps(ctx, releaseKey, size); err != nil {
+	if err := s.enforceCaps(ctx, policy, releaseKey, size); err != nil {
 		var capErr *fillPromotionCapError
 		if errors.As(err, &capErr) {
 			s.logger.Info("fill promotion skipped by capacity policy",
@@ -408,7 +437,7 @@ func (s *fillPromotionService) promote(ctx context.Context, cand FillPromotionCa
 		}
 		return fail("capacity_check_failed")
 	}
-	if !s.diskGuard(size) {
+	if !s.diskGuard(policy, size) {
 		s.logger.Info("fill promotion skipped: insufficient free disk",
 			"plane", string(cand.Origin), "transfer_id", cand.TransferID, "bytes", size)
 		return skip("insufficient_disk")
@@ -528,7 +557,7 @@ func (e *fillPromotionCapError) Error() string { return e.reason }
 
 // enforceCaps applies the per-release and total auto_cache caps, evicting the
 // oldest auto_cache pins (oldest first, skipping active paths) when needed.
-func (s *fillPromotionService) enforceCaps(ctx context.Context, releaseKey string, size uint64) error {
+func (s *fillPromotionService) enforceCaps(ctx context.Context, policy FillPromotionPolicy, releaseKey string, size uint64) error {
 	pins, err := s.listAutoCachePins(ctx)
 	if err != nil {
 		return err
@@ -544,7 +573,6 @@ func (s *fillPromotionService) enforceCaps(ctx context.Context, releaseKey strin
 			release += bytes
 		}
 	}
-	policy := s.policy
 	if policy.MaxReleaseBytes > 0 && release+size > policy.MaxReleaseBytes {
 		return &fillPromotionCapError{reason: "album_cap"}
 	}
@@ -600,7 +628,7 @@ func (s *fillPromotionService) listAutoCachePins(ctx context.Context) ([]library
 }
 
 // diskGuard reports whether promoting size keeps the configured free-space floor.
-func (s *fillPromotionService) diskGuard(size uint64) bool {
+func (s *fillPromotionService) diskGuard(policy FillPromotionPolicy, size uint64) bool {
 	if s.freeBytes == nil {
 		return true
 	}
@@ -613,8 +641,8 @@ func (s *fillPromotionService) diskGuard(size uint64) bool {
 		// Unsupported platform or unreadable filesystem: caps still apply.
 		return true
 	}
-	required := s.policy.MinFreeBytes
-	if pct := free * s.policy.MinFreePercent / 100; pct > required {
+	required := policy.MinFreeBytes
+	if pct := free * policy.MinFreePercent / 100; pct > required {
 		required = pct
 	}
 	if size >= free {
@@ -802,59 +830,76 @@ func (e *SwarmEngine) libraryHitForFile(ctx context.Context, parsed *parsedExter
 	}, true
 }
 
-// PromotionEnabled reports whether verified-fill auto-promotion is configured.
+func (e *SwarmEngine) promotionService() *fillPromotionService {
+	if e == nil {
+		return nil
+	}
+	e.mu.RLock()
+	fp := e.fillPromotion
+	e.mu.RUnlock()
+	return fp
+}
+
+// PromotionEnabled reports whether verified-fill auto-promotion is configured and enabled.
 func (e *SwarmEngine) PromotionEnabled() bool {
-	return e != nil && e.fillPromotion != nil
+	fp := e.promotionService()
+	return fp != nil && fp.currentPolicy().Enabled
 }
 
 // PromoteVerifiedFill synchronously promotes one verified fill. It links the live
 // staging inode into library staging (never renaming the live file) and is safe
 // while the transfer is still seeding.
 func (e *SwarmEngine) PromoteVerifiedFill(ctx context.Context, cand FillPromotionCandidate) FillPromotionResult {
-	if e == nil || e.fillPromotion == nil {
+	fp := e.promotionService()
+	if fp == nil {
 		return FillPromotionResult{Status: "skipped", Reason: "promotion_not_configured"}
 	}
-	return e.fillPromotion.promote(ctx, cand, false)
+	return fp.promote(ctx, cand, false)
 }
 
 // PromoteVerifiedFillDeferred is the quiescent fallback used by transfer teardown:
 // it permits one bounded copy when a hard link is impossible (cross-device or
 // platform rename limits) because nothing is seeding from the source any more.
 func (e *SwarmEngine) PromoteVerifiedFillDeferred(ctx context.Context, cand FillPromotionCandidate) FillPromotionResult {
-	if e == nil || e.fillPromotion == nil {
+	fp := e.promotionService()
+	if fp == nil {
 		return FillPromotionResult{Status: "skipped", Reason: "promotion_not_configured"}
 	}
-	return e.fillPromotion.promote(ctx, cand, true)
+	return fp.promote(ctx, cand, true)
 }
 
 // enqueueVerifiedFill schedules an asynchronous promotion; it never blocks a reader.
 func (e *SwarmEngine) enqueueVerifiedFill(cand FillPromotionCandidate) bool {
-	if e == nil || e.fillPromotion == nil {
+	fp := e.promotionService()
+	if fp == nil {
 		return false
 	}
-	return e.fillPromotion.enqueue(cand)
+	return fp.enqueue(cand)
 }
 
 // promotionOutcome reports the last recorded promotion result for a transfer.
 func (e *SwarmEngine) promotionOutcome(transferID string) (FillPromotionResult, bool) {
-	if e == nil || e.fillPromotion == nil {
+	fp := e.promotionService()
+	if fp == nil {
 		return FillPromotionResult{}, false
 	}
-	return e.fillPromotion.outcome(transferID)
+	return fp.outcome(transferID)
 }
 
 // promotionClaimed reports whether a staging directory is mid-promotion.
 func (e *SwarmEngine) promotionClaimed(dir string) bool {
-	if e == nil || e.fillPromotion == nil {
+	fp := e.promotionService()
+	if fp == nil {
 		return false
 	}
-	return e.fillPromotion.claimed(dir)
+	return fp.claimed(dir)
 }
 
 // waitPromotionClaim waits briefly for an in-flight promotion to release dir so a
 // teardown never removes the only staging link while it is being promoted.
 func (e *SwarmEngine) waitPromotionClaim(ctx context.Context, dir string, timeout time.Duration) bool {
-	if e == nil || e.fillPromotion == nil || !e.fillPromotion.claimed(dir) {
+	fp := e.promotionService()
+	if fp == nil || !fp.claimed(dir) {
 		return true
 	}
 	if timeout <= 0 {
@@ -869,9 +914,9 @@ func (e *SwarmEngine) waitPromotionClaim(ctx context.Context, dir string, timeou
 		case <-ctx.Done():
 			return false
 		case <-deadline.C:
-			return !e.fillPromotion.claimed(dir)
+			return !fp.claimed(dir)
 		case <-ticker.C:
-			if !e.fillPromotion.claimed(dir) {
+			if !fp.claimed(dir) {
 				return true
 			}
 		}
@@ -953,7 +998,7 @@ func (e *SwarmEngine) externalPromotionCandidate(es *externalSwarm, fileIndex in
 // enqueueCompletedExternalFiles schedules promotion for every verified external file
 // that is not promoted yet. It never blocks the reader path.
 func (e *SwarmEngine) enqueueCompletedExternalFiles(es *externalSwarm) {
-	if e == nil || e.fillPromotion == nil || es == nil {
+	if !e.PromotionEnabled() || es == nil {
 		return
 	}
 	for _, idx := range e.externalCompletedFileIndexes(es) {
@@ -971,7 +1016,7 @@ func (e *SwarmEngine) enqueueCompletedExternalFiles(es *externalSwarm) {
 // promoteCompletedExternalFiles synchronously promotes every completed, not-yet-promoted
 // external file. Called from quiescent teardown paths, so the copy fallback is allowed.
 func (e *SwarmEngine) promoteCompletedExternalFiles(ctx context.Context, es *externalSwarm) {
-	if e == nil || e.fillPromotion == nil || es == nil {
+	if !e.PromotionEnabled() || es == nil {
 		return
 	}
 	for _, idx := range e.externalCompletedFileIndexes(es) {
@@ -1124,7 +1169,47 @@ func (e *SwarmEngine) EnableFillPromotion(policy FillPromotionPolicy, sink FillP
 	if resolver, ok := sink.(LibraryResolver); ok && e.library == nil {
 		e.library = resolver
 	}
-	e.fillPromotion = newFillPromotionService(e.rootCtx, policy, sink, e.logger, e.clock)
+	fp := newFillPromotionService(e.rootCtx, policy, sink, e.logger, e.clock)
+	fp.activePath = e.fillPromotionActivePath
+	e.fillPromotion = fp
 	e.fillPromotion.start()
+	return nil
+}
+
+// UpdateFillPromotionPolicy updates the live fill-promotion policy atomically.
+// If promotion was previously disabled (worker absent) and policy.Enabled is true,
+// the background worker is started using sink; when disabling, pending/in-flight
+// claims remain undisturbed while new promotions become no-ops.
+func (e *SwarmEngine) UpdateFillPromotionPolicy(policy FillPromotionPolicy, sink FillPromotionSink) error {
+	if e == nil {
+		return errors.New("update fill promotion policy: engine is nil")
+	}
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return errors.New("update fill promotion policy: engine is closed")
+	}
+	fp := e.fillPromotion
+	if fp == nil {
+		if !policy.Enabled {
+			e.mu.Unlock()
+			return nil
+		}
+		if sink == nil {
+			e.mu.Unlock()
+			return errors.New("update fill promotion policy: sink is required")
+		}
+		if resolver, ok := sink.(LibraryResolver); ok && e.library == nil {
+			e.library = resolver
+		}
+		fp = newFillPromotionService(e.rootCtx, policy, sink, e.logger, e.clock)
+		fp.activePath = e.fillPromotionActivePath
+		e.fillPromotion = fp
+		fp.start()
+		e.mu.Unlock()
+		return nil
+	}
+	e.mu.Unlock()
+	fp.setPolicy(policy)
 	return nil
 }

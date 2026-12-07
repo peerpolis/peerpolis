@@ -67,10 +67,11 @@ type Service struct {
 	wg     sync.WaitGroup
 	sem    chan struct{}
 
-	mu         sync.Mutex
-	jobCancels map[string]context.CancelFunc
-	subs       map[chan Job]struct{}
-	applyCfg   func(config.ArchiveConfig)
+	mu              sync.Mutex
+	jobCancels      map[string]context.CancelFunc
+	subs            map[chan Job]struct{}
+	applyCfg        func(config.ArchiveConfig)
+	autoCacheBudget func() uint64
 
 	streamBaseURL string
 	streamMu      sync.Mutex
@@ -136,6 +137,35 @@ func (s *Service) WithConfigApplier(fn func(config.ArchiveConfig)) *Service {
 	return s
 }
 
+// WithAutoCacheBudget installs the live unified auto_cache total budget provider.
+func (s *Service) WithAutoCacheBudget(fn func() uint64) *Service {
+	s.SetAutoCacheBudget(fn)
+	return s
+}
+
+// SetAutoCacheBudget sets or updates the live unified auto_cache total budget provider.
+func (s *Service) SetAutoCacheBudget(fn func() uint64) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.autoCacheBudget = fn
+	s.mu.Unlock()
+}
+
+func (s *Service) effectiveAutoCacheMaxTotalBytes(c config.ArchiveConfig) uint64 {
+	if s == nil {
+		return c.AutoCacheMaxTotalBytes
+	}
+	s.mu.Lock()
+	fn := s.autoCacheBudget
+	s.mu.Unlock()
+	if fn != nil {
+		return fn()
+	}
+	return c.AutoCacheMaxTotalBytes
+}
+
 // ApplyConfig normalizes and applies a new configuration to the running service.
 func (s *Service) ApplyConfig(cfg config.ArchiveConfig) error {
 	cfg.Normalize()
@@ -173,7 +203,7 @@ func (s *Service) runtimeConfig() RuntimeConfig {
 		SeedTorrentDefault: c.SeedTorrentDefault, SeedHTTPMatched: c.SeedHTTPMatched,
 		MaxConcurrentJobs: c.MaxConcurrentJobs, MaxConcurrentDownloads: c.MaxConcurrentDownloads,
 		MaxFileBytes: c.MaxFileBytes, MaxAlbumBytes: c.MaxAlbumBytes,
-		AutoCacheEnabled: c.AutoCacheEnabled, AutoCacheMaxTotalBytes: c.AutoCacheMaxTotalBytes,
+		AutoCacheEnabled: c.AutoCacheEnabled, AutoCacheMaxTotalBytes: s.effectiveAutoCacheMaxTotalBytes(c),
 		AutoCacheMaxAlbumBytes: c.AutoCacheMaxAlbumBytes, AutoCachePromptOverBytes: c.AutoCachePromptOverBytes,
 		CacheMaxBytes: c.CacheMaxBytes, CacheTTLSeconds: c.CacheTTLSeconds,
 		RequestTimeoutSeconds: c.RequestTimeoutSeconds, UserAgent: c.UserAgent,
@@ -732,7 +762,7 @@ func (s *Service) ensureAutoCacheCapacity(ctx context.Context, addBytes uint64) 
 		return nil
 	}
 	cfg := s.currentConfig()
-	limit := cfg.AutoCacheMaxTotalBytes
+	limit := s.effectiveAutoCacheMaxTotalBytes(cfg)
 	if !cfg.AutoCacheEnabled || limit == 0 {
 		return nil
 	}
@@ -1180,7 +1210,9 @@ func (s *Service) Config() config.ArchiveConfig {
 	if s == nil || s.cfg == nil {
 		return config.DefaultConfig().Archive
 	}
-	return s.cfg()
+	cfg := s.cfg()
+	cfg.AutoCacheMaxTotalBytes = s.effectiveAutoCacheMaxTotalBytes(cfg)
+	return cfg
 }
 
 func (s *Service) importOne(ctx context.Context, job *Job, item Item, stageDir string, f File, rel string) error {

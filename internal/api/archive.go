@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -243,12 +244,24 @@ func (s *GRPCServer) WatchArchiveJobs(req *pbv1.WatchArchiveJobsRequest, stream 
 	}
 }
 
+func (s *GRPCServer) effectiveAutoCacheBudget() (uint64, bool) {
+	s.libraryMu.RLock()
+	defer s.libraryMu.RUnlock()
+	if !s.libraryPolicySet {
+		return 0, false
+	}
+	return s.libraryPolicy.AutoPromoteMaxTotalBytes, true
+}
+
 func (s *GRPCServer) GetArchiveConfig(ctx context.Context, _ *pbv1.GetArchiveConfigRequest) (*pbv1.GetArchiveConfigResponse, error) {
 	svc, err := s.archiveService()
 	if err != nil {
 		return nil, err
 	}
 	cfg := svc.Config()
+	if authBudget, ok := s.effectiveAutoCacheBudget(); ok {
+		cfg.AutoCacheMaxTotalBytes = authBudget
+	}
 	return &pbv1.GetArchiveConfigResponse{Config: archiveConfigToProto(cfg), ConfigPath: strings.TrimSpace(s.archiveConfigPath)}, nil
 }
 
@@ -265,6 +278,14 @@ func (s *GRPCServer) SetArchiveConfig(ctx context.Context, req *pbv1.SetArchiveC
 	}
 	cfg := archiveConfigFromProto(req.GetConfig())
 	cfg.Normalize()
+	var warnings []string
+	if authBudget, ok := s.effectiveAutoCacheBudget(); ok && authBudget > 0 && cfg.AutoCacheMaxTotalBytes != authBudget {
+		warnings = append(warnings, fmt.Sprintf(
+			"archive.auto_cache_max_total_bytes (%d) is governed by library.auto_promote_max_total_bytes (%d); keeping unified library budget",
+			cfg.AutoCacheMaxTotalBytes, authBudget,
+		))
+		cfg.AutoCacheMaxTotalBytes = authBudget
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "set archive config: %v", err)
 	}
@@ -274,7 +295,7 @@ func (s *GRPCServer) SetArchiveConfig(ctx context.Context, req *pbv1.SetArchiveC
 	if err := svc.ApplyConfig(cfg); err != nil {
 		return nil, status.Errorf(codes.Internal, "apply archive config: %v", err)
 	}
-	return &pbv1.SetArchiveConfigResponse{Config: archiveConfigToProto(cfg)}, nil
+	return &pbv1.SetArchiveConfigResponse{Config: archiveConfigToProto(cfg), Warnings: warnings}, nil
 }
 
 func archiveItemToProto(it archive.Item) *pbv1.ArchiveItem {

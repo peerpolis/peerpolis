@@ -18,6 +18,29 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 
 
+## [0.31.0] - 2026-12-07
+
+### Milestone
+
+Milestone 19.3 — Library Config for the Auto-Promotion Policy
+([SPEC.md §8 M19.3](SPEC.md#milestone-193-core-repo-library-config-for-the-auto-promotion-policy)).
+
+### Added
+
+- `proto/peerpolis/v1/api.proto`: structured `LibraryPromotionPolicy` message and additive fields on `SetLibraryConfigRequest` (`policy`) and `GetLibraryConfigResponse` (`policy`, `auto_cache_max_total_bytes`, `auto_cache_budget_authority`, `policy_restart_required`).
+- `config.PatchLibraryConfigFile` backed by shared line-oriented TOML table-patching helpers (`internal/config/toml_patch.go`) extracted from `source_patch.go`, preserving comments, blank lines, key ordering, and unrelated tables.
+- `SwarmEngine.UpdateFillPromotionPolicy` and mutex-guarded policy reads in `internal/data/fill_promotion.go` for race-free live updates, plus `archive.Service.WithAutoCacheBudget` / `SetAutoCacheBudget` in `internal/archive/service.go`.
+- `GRPCServer.SetLibraryPolicyApplier` wired in `pkg/node/node.go`, plus `peerpolis-cli library set-policy` and unified budget output in `peerpolis-cli library config`.
+
+### Changed
+
+- Unified the `auto_cache` total budget under `[library].auto_promote_max_total_bytes`: `config.Load` adopts a legacy `[archive].auto_cache_max_total_bytes` only when `[library].auto_promote_max_total_bytes` is absent, `Config.Normalize` syncs `Archive.AutoCacheMaxTotalBytes` to `Library.AutoPromoteMaxTotalBytes`, `GetArchiveConfig` reports the unified library budget, and `SetArchiveConfig` preserves the library budget with a warning instead of splitting it.
+- `SetLibraryConfig` accepts `library_dir` relocation, `policy` updates, or both, rejecting invalid policy inputs with `codes.InvalidArgument` before touching `config.toml` or running state.
+
+### Verification
+
+- Config TOML patching, legacy adoption, and cross-section validation tests (`internal/config/library_patch_test.go`); live `UpdateFillPromotionPolicy` `-race` tests (`internal/data/fill_promotion_test.go`); live `AutoCacheBudget` callback and `StartDownload` tests (`internal/archive/service_test.go`); gRPC `SetLibraryConfig`/`GetArchiveConfig`/`SetArchiveConfig` tests (`internal/api/milestone19_3_test.go`); end-to-end `Node` budget unification and live policy toggle tests (`pkg/node/milestone19_3_test.go`); CLI `library config`/`set-policy` tests (`cmd/peerpolis-cli/milestone19_3_test.go`); `make proto-check`, `make version-check`, and `make verify` pass.
+
 ## [0.30.0] - 2026-12-07
 
 ### Milestone

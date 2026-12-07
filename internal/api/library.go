@@ -63,35 +63,73 @@ func (s *GRPCServer) GetLibraryConfig(_ context.Context, _ *pbv1.GetLibraryConfi
 	return s.libraryConfigResponse(configured), nil
 }
 
-// SetLibraryConfig validates and persists a new [storage] library_dir without moving data.
+// SetLibraryConfig validates and persists [storage] library_dir (restart-only)
+// and/or the [library] auto-promotion policy (applied live when an applier is attached).
 func (s *GRPCServer) SetLibraryConfig(_ context.Context, req *pbv1.SetLibraryConfigRequest) (*pbv1.SetLibraryConfigResponse, error) {
 	if err := s.requireLibrary(); err != nil {
 		return nil, err
 	}
-	raw := strings.TrimSpace(req.GetLibraryDir())
-	if raw == "" {
-		return nil, status.Error(codes.InvalidArgument, "set library config: library_dir is required")
+	rawDir := strings.TrimSpace(req.GetLibraryDir())
+	reqPolicy := req.GetPolicy()
+	if rawDir == "" && reqPolicy == nil {
+		return nil, status.Error(codes.InvalidArgument, "set library config: library_dir or policy is required")
 	}
-	if !filepath.IsAbs(raw) {
-		return nil, status.Error(codes.InvalidArgument, "set library config: library_dir must be an absolute path")
+
+	var cleanDir string
+	if rawDir != "" {
+		if !filepath.IsAbs(rawDir) {
+			return nil, status.Error(codes.InvalidArgument, "set library config: library_dir must be an absolute path")
+		}
+		if !req.GetAcceptRelocation() {
+			return nil, status.Error(codes.InvalidArgument, "set library config: accept_relocation=true is required to persist a new library root")
+		}
+		var err error
+		cleanDir, err = library.ValidateRoot(rawDir, s.protectedLibraryPaths())
+		if err != nil {
+			if errors.Is(err, library.ErrRootInvalid) {
+				return nil, status.Errorf(codes.InvalidArgument, "set library config: %v", err)
+			}
+			return nil, status.Errorf(codes.Internal, "set library config: %v", err)
+		}
 	}
-	if !req.GetAcceptRelocation() {
-		return nil, status.Error(codes.InvalidArgument, "set library config: accept_relocation=true is required to persist a new library root")
-	}
-	if strings.TrimSpace(s.libraryConfigPath) == "" {
-		return nil, status.Error(codes.FailedPrecondition, "set library config: daemon config path is not configured")
-	}
-	clean, err := library.ValidateRoot(raw, s.protectedLibraryPaths())
-	if err != nil {
-		if errors.Is(err, library.ErrRootInvalid) {
+
+	var nextPolicy config.LibraryConfig
+	if reqPolicy != nil {
+		nextPolicy = libraryConfigFromProto(reqPolicy)
+		nextPolicy.Normalize()
+		if err := nextPolicy.Validate(); err != nil {
 			return nil, status.Errorf(codes.InvalidArgument, "set library config: %v", err)
 		}
-		return nil, status.Errorf(codes.Internal, "set library config: %v", err)
 	}
-	patch := config.StoragePathPatch{LibraryDir: &clean}
-	if err := config.PatchStoragePathsFile(s.libraryConfigPath, patch); err != nil {
-		return nil, status.Errorf(codes.Internal, "set library config: persist: %v", err)
+
+	configPath := strings.TrimSpace(s.libraryConfigPath)
+	if configPath == "" {
+		return nil, status.Error(codes.FailedPrecondition, "set library config: daemon config path is not configured")
 	}
+
+	if rawDir != "" {
+		patch := config.StoragePathPatch{LibraryDir: &cleanDir}
+		if err := config.PatchStoragePathsFile(configPath, patch); err != nil {
+			return nil, status.Errorf(codes.Internal, "set library config: persist: %v", err)
+		}
+	}
+	if reqPolicy != nil {
+		if err := config.PatchLibraryConfigFile(configPath, nextPolicy); err != nil {
+			return nil, status.Errorf(codes.Internal, "set library config: persist policy: %v", err)
+		}
+		applier := s.getLibraryPolicyApplier()
+		if applier != nil {
+			if err := applier(nextPolicy); err != nil {
+				return nil, status.Errorf(codes.Internal, "set library config: apply policy: %v", err)
+			}
+		}
+		s.libraryMu.Lock()
+		s.libraryPolicy = nextPolicy
+		s.libraryPolicySet = true
+		s.libraryPolicyPendingRestart = applier == nil
+		s.libraryMu.Unlock()
+	}
+
 	persisted, err := s.configuredLibraryDir()
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "set library config: reload: %v", err)
@@ -104,7 +142,16 @@ func (s *GRPCServer) SetLibraryConfig(_ context.Context, req *pbv1.SetLibraryCon
 	if state := resp.GetMarkerState(); state != "" && state != "ok" {
 		warnings = append(warnings, fmt.Sprintf("active library root marker state is %q", state))
 	}
+	if reqPolicy != nil && resp.GetPolicyRestartRequired() {
+		warnings = append(warnings, "library auto-promotion policy persisted; a daemon restart is required to apply it live")
+	}
 	return &pbv1.SetLibraryConfigResponse{Config: resp, Persisted: true, Warnings: warnings}, nil
+}
+
+func (s *GRPCServer) getLibraryPolicyApplier() func(config.LibraryConfig) error {
+	s.libraryMu.RLock()
+	defer s.libraryMu.RUnlock()
+	return s.libraryPolicyApplier
 }
 
 // configuredLibraryDir resolves the [storage] library_dir override, defaulting to
@@ -158,16 +205,23 @@ func (s *GRPCServer) protectedLibraryPaths() []string {
 // libraryConfigResponse builds the shared Get/Set config payload.
 func (s *GRPCServer) libraryConfigResponse(configured string) *pbv1.GetLibraryConfigResponse {
 	active := s.library.Root()
+	s.libraryMu.RLock()
+	policy := s.libraryPolicy
+	policySet := s.libraryPolicySet
+	policyRestart := s.libraryPolicyPendingRestart
+	s.libraryMu.RUnlock()
+
 	resp := &pbv1.GetLibraryConfigResponse{
-		LibraryDir:       configured,
-		ActiveLibraryDir: active,
-		FreeBytes:        library.FreeBytes(active),
-		RestartRequired:  filepath.Clean(configured) != filepath.Clean(active),
-		MarkerState:      s.library.MarkerState(),
+		LibraryDir:               configured,
+		ActiveLibraryDir:         active,
+		FreeBytes:                library.FreeBytes(active),
+		RestartRequired:          filepath.Clean(configured) != filepath.Clean(active),
+		MarkerState:              s.library.MarkerState(),
+		AutoCacheBudgetAuthority: "library",
+		PolicyRestartRequired:    policyRestart,
 	}
-	// Milestone 19.1: report the running auto-promotion policy (restart-only TOML).
-	if s.libraryPolicySet {
-		policy := s.libraryPolicy
+	// Milestone 19.1 / 19.3: report the effective auto-promotion policy and unified budget.
+	if policySet {
 		resp.AutoPromote = policy.AutoPromote
 		resp.AutoPromoteOrigins = append([]string(nil), policy.AutoPromoteOrigins...)
 		resp.AutoPromoteMaxFileBytes = policy.AutoPromoteMaxFileBytes
@@ -176,8 +230,36 @@ func (s *GRPCServer) libraryConfigResponse(configured string) *pbv1.GetLibraryCo
 		resp.AutoPromoteMinFreeBytes = policy.AutoPromoteMinFreeBytes
 		resp.AutoPromoteMinFreePercent = policy.AutoPromoteMinFreePercent
 		resp.AutoPromotePinKind = policy.AutoPromotePinKind
+		resp.Policy = libraryPromotionPolicyToProto(policy)
+		resp.AutoCacheMaxTotalBytes = policy.AutoPromoteMaxTotalBytes
 	}
 	return resp
+}
+
+func libraryPromotionPolicyToProto(policy config.LibraryConfig) *pbv1.LibraryPromotionPolicy {
+	return &pbv1.LibraryPromotionPolicy{
+		AutoPromote:               policy.AutoPromote,
+		AutoPromoteOrigins:        append([]string(nil), policy.AutoPromoteOrigins...),
+		AutoPromoteMaxFileBytes:   policy.AutoPromoteMaxFileBytes,
+		AutoPromoteMaxAlbumBytes:  policy.AutoPromoteMaxAlbumBytes,
+		AutoPromoteMaxTotalBytes:  policy.AutoPromoteMaxTotalBytes,
+		AutoPromoteMinFreeBytes:   policy.AutoPromoteMinFreeBytes,
+		AutoPromoteMinFreePercent: policy.AutoPromoteMinFreePercent,
+		AutoPromotePinKind:        policy.AutoPromotePinKind,
+	}
+}
+
+func libraryConfigFromProto(p *pbv1.LibraryPromotionPolicy) config.LibraryConfig {
+	return config.LibraryConfig{
+		AutoPromote:               p.GetAutoPromote(),
+		AutoPromoteOrigins:        append([]string(nil), p.GetAutoPromoteOrigins()...),
+		AutoPromoteMaxFileBytes:   p.GetAutoPromoteMaxFileBytes(),
+		AutoPromoteMaxAlbumBytes:  p.GetAutoPromoteMaxAlbumBytes(),
+		AutoPromoteMaxTotalBytes:  p.GetAutoPromoteMaxTotalBytes(),
+		AutoPromoteMinFreeBytes:   p.GetAutoPromoteMinFreeBytes(),
+		AutoPromoteMinFreePercent: p.GetAutoPromoteMinFreePercent(),
+		AutoPromotePinKind:        p.GetAutoPromotePinKind(),
+	}
 }
 
 // ResolveLibraryPath resolves one content identity to an absolute library path.

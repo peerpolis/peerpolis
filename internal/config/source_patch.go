@@ -1,24 +1,9 @@
 package config
 
 import (
-	"fmt"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
-
-func formatTOMLStringArray(values []string) string {
-	quoted := make([]string, 0, len(values))
-	for _, v := range values {
-		v = strings.TrimSpace(v)
-		if v == "" {
-			continue
-		}
-		quoted = append(quoted, quoteTOMLString(v))
-	}
-	return "[" + strings.Join(quoted, ", ") + "]"
-}
 
 // SourceDiscoverySettings is the subset of [source] that belongs to signed
 // discovery. It exists so a discovery-preference save can patch ONLY its own
@@ -46,11 +31,11 @@ func PatchSourceDiscoveryConfigFile(path string, settings SourceDiscoverySetting
 	if err != nil {
 		return err
 	}
-	patched, err := patchSourceKeys(splitConfigLines(preImage), desired)
+	patched, err := patchTableKeys(splitConfigLines(preImage), "source", desired)
 	if err != nil {
 		return err
 	}
-	return writeSourcePatchResult(path, joinConfigLines(patched), preImage, mode, exists)
+	return writePatchResult(path, joinConfigLines(patched), preImage, mode, exists)
 }
 
 // PatchSourceConfigFile writes the [source] table of the TOML file at path
@@ -62,26 +47,11 @@ func PatchSourceConfigFile(path string, cfg SourceConfig) error {
 	if err != nil {
 		return err
 	}
-	lines := splitConfigLines(preImage)
-	patched, err := patchSourceLines(lines, cfg)
+	patched, err := patchTableKeys(splitConfigLines(preImage), "source", sourceConfigLines(cfg))
 	if err != nil {
 		return err
 	}
-	return writeSourcePatchResult(path, joinConfigLines(patched), preImage, mode, exists)
-}
-
-func writeSourcePatchResult(path string, joined, preImage []byte, mode os.FileMode, exists bool) error {
-	if !exists {
-		dir := filepath.Dir(path)
-		if err := os.MkdirAll(dir, 0o750); err != nil {
-			return fmt.Errorf("create config dir %q: %w", dir, err)
-		}
-		if err := os.WriteFile(path, joined, 0o600); err != nil {
-			return fmt.Errorf("write config %q: %w", path, err)
-		}
-		return nil
-	}
-	return writeConfigFileAtomic(path, joined, preImage, mode)
+	return writePatchResult(path, joinConfigLines(patched), preImage, mode, exists)
 }
 
 // sourceConfigLines renders the [source] keys in a stable order.
@@ -115,94 +85,4 @@ func sourceConfigLines(cfg SourceConfig) [][2]string {
 		{"discovery_groups", formatTOMLStringArray(cfg.DiscoveryGroups)},
 		{"advertise_groups", formatTOMLStringArray(cfg.AdvertiseGroups)},
 	}
-}
-
-func patchSourceLines(lines []configLine, cfg SourceConfig) ([]configLine, error) {
-	return patchSourceKeys(lines, sourceConfigLines(cfg))
-}
-
-func patchSourceKeys(lines []configLine, desired [][2]string) ([]configLine, error) {
-	eol := preferredLineEnding(lines)
-	wanted := make(map[string]string, len(desired))
-	for _, kv := range desired {
-		wanted[kv[0]] = kv[1]
-	}
-
-	sectionStart := -1
-	for i, ln := range lines {
-		trimmed := strings.TrimSpace(ln.text)
-		if !strings.HasPrefix(trimmed, "[source]") {
-			continue
-		}
-		rest := strings.TrimSpace(strings.TrimPrefix(trimmed, "[source]"))
-		if rest == "" || strings.HasPrefix(rest, "#") {
-			sectionStart = i
-			break
-		}
-	}
-
-	if sectionStart < 0 {
-		// Append a fresh table at the end, preserving trailing-newline style.
-		texts := []string{"[source]"}
-		for _, kv := range desired {
-			texts = append(texts, kv[0]+" = "+kv[1])
-		}
-		if len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1].text) != "" {
-			texts = append([]string{""}, texts...)
-		}
-		return appendLinesAtEnd(lines, texts, eol), nil
-	}
-
-	sectionEnd := len(lines)
-	for i := sectionStart + 1; i < len(lines); i++ {
-		trimmed := strings.TrimSpace(lines[i].text)
-		if strings.HasPrefix(trimmed, "[") {
-			sectionEnd = i
-			break
-		}
-	}
-
-	replaced := make(map[string]struct{}, len(wanted))
-	for i := sectionStart + 1; i < sectionEnd; i++ {
-		trimmed := strings.TrimSpace(lines[i].text)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		eq := strings.IndexByte(trimmed, '=')
-		if eq < 0 {
-			continue
-		}
-		key := strings.TrimSpace(trimmed[:eq])
-		value, ok := wanted[key]
-		if !ok {
-			continue
-		}
-		lines[i].text = key + " = " + value
-		replaced[key] = struct{}{}
-	}
-
-	missing := make([]string, 0, len(desired))
-	for _, kv := range desired {
-		if _, ok := replaced[kv[0]]; ok {
-			continue
-		}
-		missing = append(missing, kv[0]+" = "+kv[1])
-	}
-	if len(missing) > 0 {
-		insertAt := sectionEnd
-		// Insert after the last non-blank content line inside the section so
-		// trailing comments/blank separators stay attached to the next table.
-		for i := sectionEnd - 1; i > sectionStart; i-- {
-			if strings.TrimSpace(lines[i].text) != "" {
-				insertAt = i + 1
-				break
-			}
-		}
-		inserted := make([]configLine, 0, len(missing))
-		for _, text := range missing {
-			inserted = append(inserted, configLine{text: text, eol: eol})
-		}
-		lines = append(lines[:insertAt], append(inserted, lines[insertAt:]...)...)
-	}
-	return lines, nil
 }

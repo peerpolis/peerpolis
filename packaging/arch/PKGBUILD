@@ -2,7 +2,7 @@
 # Arch Linux / AUR package template for the PeerPolis core repository.
 pkgname=peerpolis
 # pkgver is validated against the repository-root VERSION by `make version-check`.
-pkgver=0.30.0
+pkgver=0.31.0
 pkgrel=1
 pkgdesc="PeerPolis pure-Go P2P collective storage, streaming daemon, CLI, relay, and TUI"
 arch=('x86_64' 'aarch64')

@@ -259,7 +259,7 @@ const (
 	DefaultArchiveMaxConcurrentDownloads   = 4
 	DefaultArchiveMaxFileBytes             = 8 * 1024 * 1024 * 1024
 	DefaultArchiveMaxAlbumBytes            = 40 * 1024 * 1024 * 1024
-	DefaultArchiveAutoCacheMaxTotalBytes   = 100 * 1024 * 1024 * 1024
+	DefaultArchiveAutoCacheMaxTotalBytes   = DefaultLibraryAutoPromoteMaxTotalBytes
 	DefaultArchiveAutoCacheMaxAlbumBytes   = 10 * 1024 * 1024 * 1024
 	DefaultArchiveAutoCachePromptOverBytes = 2 * 1024 * 1024 * 1024
 	DefaultArchiveCacheMaxBytes            = 20 * 1024 * 1024 * 1024
@@ -334,7 +334,7 @@ func (c ArchiveConfig) Validate() error {
 	if c.MaxAlbumBytes > 1<<40 {
 		return fmt.Errorf("archive.max_album_bytes %d: maximum 1 TiB", c.MaxAlbumBytes)
 	}
-	if c.AutoCacheMaxAlbumBytes > c.AutoCacheMaxTotalBytes {
+	if c.AutoCacheEnabled && c.AutoCacheMaxAlbumBytes > c.AutoCacheMaxTotalBytes {
 		return fmt.Errorf("archive.auto_cache_max_album_bytes must not exceed auto_cache_max_total_bytes")
 	}
 	if c.HTTPPolicy.Mode != "denylist" && c.HTTPPolicy.Mode != "allowlist" {
@@ -356,6 +356,40 @@ type Config struct {
 	Source    SourceConfig    `toml:"source"`
 	Archive   ArchiveConfig   `toml:"archive"`
 	Library   LibraryConfig   `toml:"library"`
+}
+
+// Normalize fills defaults across all config sections and enforces the
+// library-owned auto_cache budget authority onto [archive].
+func (c *Config) Normalize() {
+	if c.Storage.PerGroupPoolCaps == nil {
+		c.Storage.PerGroupPoolCaps = map[string]uint64{}
+	}
+	c.Network.Normalize()
+	c.Source.Normalize()
+	c.Library.Normalize()
+	c.Archive.Normalize()
+	c.Archive.AutoCacheMaxTotalBytes = c.Library.AutoPromoteMaxTotalBytes
+}
+
+// Validate checks all config sections and cross-section invariants.
+func (c Config) Validate() error {
+	if err := c.Network.Validate(); err != nil {
+		return err
+	}
+	if err := c.Source.Validate(); err != nil {
+		return err
+	}
+	if err := c.Archive.Validate(); err != nil {
+		return err
+	}
+	if err := c.Library.Validate(); err != nil {
+		return err
+	}
+	if c.Archive.AutoCacheEnabled && c.Archive.AutoCacheMaxAlbumBytes > c.Library.AutoPromoteMaxTotalBytes {
+		return fmt.Errorf("archive.auto_cache_max_album_bytes %d: must be <= library.auto_promote_max_total_bytes %d",
+			c.Archive.AutoCacheMaxAlbumBytes, c.Library.AutoPromoteMaxTotalBytes)
+	}
+	return nil
 }
 
 // Verified-fill auto-promotion defaults (Milestone 19.1). Conservative bounds; zero
@@ -882,31 +916,25 @@ func Load(path string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			cfg.Normalize()
 			return cfg, nil
 		}
 		return Config{}, fmt.Errorf("read config %q: %w", path, err)
 	}
 
-	if _, err := toml.Decode(string(data), &cfg); err != nil {
+	md, err := toml.Decode(string(data), &cfg)
+	if err != nil {
 		return Config{}, fmt.Errorf("decode config %q: %w", path, err)
 	}
-	if cfg.Storage.PerGroupPoolCaps == nil {
-		cfg.Storage.PerGroupPoolCaps = map[string]uint64{}
+	// Adopt a legacy [archive].auto_cache_max_total_bytes only when
+	// [library].auto_promote_max_total_bytes is absent from TOML.
+	if !md.IsDefined("library", "auto_promote_max_total_bytes") &&
+		md.IsDefined("archive", "auto_cache_max_total_bytes") &&
+		cfg.Archive.AutoCacheMaxTotalBytes > 0 {
+		cfg.Library.AutoPromoteMaxTotalBytes = cfg.Archive.AutoCacheMaxTotalBytes
 	}
-	cfg.Network.Normalize()
-	if err := cfg.Network.Validate(); err != nil {
-		return Config{}, fmt.Errorf("decode config %q: %w", path, err)
-	}
-	cfg.Source.Normalize()
-	if err := cfg.Source.Validate(); err != nil {
-		return Config{}, fmt.Errorf("decode config %q: %w", path, err)
-	}
-	cfg.Archive.Normalize()
-	if err := cfg.Archive.Validate(); err != nil {
-		return Config{}, fmt.Errorf("decode config %q: %w", path, err)
-	}
-	cfg.Library.Normalize()
-	if err := cfg.Library.Validate(); err != nil {
+	cfg.Normalize()
+	if err := cfg.Validate(); err != nil {
 		return Config{}, fmt.Errorf("decode config %q: %w", path, err)
 	}
 	return cfg, nil
@@ -1242,6 +1270,14 @@ type storageTableSpan struct {
 // comment) is accepted; array-of-tables and dotted headers start or terminate
 // the span like any other header.
 func findStorageTableSpan(lines []configLine, states []tomlMultilineState) (storageTableSpan, bool) {
+	return findTableSpan(lines, states, "storage")
+}
+
+// findTableSpan locates a top-level [tableName] table. Only a header whose
+// trimmed content is exactly "[<tableName>]" (optionally followed by a comment)
+// is accepted; array-of-tables and dotted headers start or terminate the span
+// like any other header.
+func findTableSpan(lines []configLine, states []tomlMultilineState, tableName string) (storageTableSpan, bool) {
 	span := storageTableSpan{header: -1, end: len(lines)}
 	for i := range lines {
 		if states[i] != tomlMultilineNone {
@@ -1252,7 +1288,7 @@ func findStorageTableSpan(lines []configLine, states []tomlMultilineState) (stor
 			continue
 		}
 		if span.header < 0 {
-			if !isArray && name == "storage" {
+			if !isArray && name == tableName {
 				span.header = i
 				span.end = len(lines)
 			}
