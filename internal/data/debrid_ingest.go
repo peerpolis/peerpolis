@@ -1205,12 +1205,11 @@ func (e *SwarmEngine) debridPromotionCandidate(s *debridStream) (FillPromotionCa
 	}, true
 }
 
-// promoteDebridOnTeardown is the final synchronous promotion attempt before the
-// stream-cache directory is reclaimed. It permits the cross-device copy fallback
-// because the transfer is already quiescent.
-func (e *SwarmEngine) promoteDebridOnTeardown(ctx context.Context, s *debridStream) {
+// prepareDebridTeardownPromotion waits for any in-flight promotion claim and
+// snapshots the promotion candidate while swarm.torrent is still attached.
+func (e *SwarmEngine) prepareDebridTeardownPromotion(ctx context.Context, s *debridStream) (FillPromotionCandidate, bool) {
 	if e == nil || s == nil || !e.PromotionEnabled() {
-		return
+		return FillPromotionCandidate{}, false
 	}
 	s.mu.Lock()
 	promoted := s.promotedContentID != ""
@@ -1220,17 +1219,21 @@ func (e *SwarmEngine) promoteDebridOnTeardown(ctx context.Context, s *debridStre
 	cacheDir := s.cacheDir
 	s.mu.Unlock()
 	if promoted || !verified || failed || cacheDir == "" {
-		return
+		return FillPromotionCandidate{}, false
 	}
 	if outcome, ok := e.promotionOutcome(s.transferID); ok && outcome.promoted() {
-		return
+		return FillPromotionCandidate{}, false
 	}
 	if enqueued && !e.waitPromotionClaim(ctx, cacheDir, 5*time.Second) {
 		e.logger.Warn("debrid teardown promotion still in progress; retaining staged bytes",
 			"transfer_id", s.transferID, "info_hash", s.infoHash)
 	}
-	cand, ok := e.debridPromotionCandidate(s)
-	if !ok {
+	return e.debridPromotionCandidate(s)
+}
+
+// runDebridTeardownPromotion runs the quiescent deferred promotion for a captured candidate.
+func (e *SwarmEngine) runDebridTeardownPromotion(s *debridStream, cand FillPromotionCandidate) {
+	if e == nil || s == nil {
 		return
 	}
 	promoteCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -1251,6 +1254,17 @@ func (e *SwarmEngine) promoteDebridOnTeardown(ctx context.Context, s *debridStre
 		e.logger.Warn("debrid fill promotion skipped on teardown",
 			"transfer_id", s.transferID, "reason", res.Reason, "status", res.Status)
 	}
+}
+
+// promoteDebridOnTeardown is the final synchronous promotion attempt before the
+// stream-cache directory is reclaimed. It permits the cross-device copy fallback
+// because the transfer is already quiescent.
+func (e *SwarmEngine) promoteDebridOnTeardown(ctx context.Context, s *debridStream) {
+	cand, ok := e.prepareDebridTeardownPromotion(ctx, s)
+	if !ok {
+		return
+	}
+	e.runDebridTeardownPromotion(s, cand)
 }
 
 func (s *debridStream) fail(err error) {
@@ -2686,6 +2700,10 @@ func (e *SwarmEngine) dropDebridStream(ctx context.Context, transferID string, m
 	delete(e.debridInflight, streamRequestKey(stream))
 	e.mu.Unlock()
 
+	var (
+		pendingDebridCand FillPromotionCandidate
+		hasPendingDebrid  bool
+	)
 	if stream != nil {
 		res.streamFound = true
 		stream.close()
@@ -2710,7 +2728,11 @@ func (e *SwarmEngine) dropDebridStream(ctx context.Context, transferID string, m
 		if stream.cache != nil {
 			_ = stream.cache.CloseFile()
 		}
-		e.promoteDebridOnTeardown(ctx, stream)
+		if swarm != nil && drop {
+			pendingDebridCand, hasPendingDebrid = e.prepareDebridTeardownPromotion(ctx, stream)
+		} else {
+			e.promoteDebridOnTeardown(ctx, stream)
+		}
 		e.unregisterTransferBinding(transferID)
 		if e.transfers != nil {
 			switch mode {
@@ -2734,6 +2756,9 @@ func (e *SwarmEngine) dropDebridStream(ctx context.Context, transferID string, m
 		}
 		if storage != nil {
 			_ = storage.Close()
+		}
+		if hasPendingDebrid {
+			e.runDebridTeardownPromotion(stream, pendingDebridCand)
 		}
 		if cacheDir != "" && (mode == teardownComplete || dropCache) {
 			if e.validateStreamCacheDir(cacheDir, "debrid") != nil {

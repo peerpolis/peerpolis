@@ -691,9 +691,16 @@ func (e *SwarmEngine) teardownExternalSwarm(ctx context.Context, es *externalSwa
 		warnings  []string
 		errs      []error
 	)
-	// Milestone 19.1: promote verified files while the torrent/storage paths are still
-	// valid. The transfer is quiescent here, so the cross-device copy fallback is allowed.
-	e.promoteCompletedExternalFiles(ctx, es)
+	// Milestone 19.1 / 19.2: capture completed candidates while es.torrent is attached,
+	// release all torrent/reader/storage OS handles (required on Windows to avoid
+	// sharing violations), then promote with allowCopy before deleting stream_cache.
+	var pendingPromo []externalPromotionTask
+	if e.PromotionEnabled() {
+		if es.streamCacheDir != "" {
+			e.waitPromotionClaim(ctx, es.streamCacheDir, 2*time.Second)
+		}
+		pendingPromo = e.externalCompletedCandidates(es)
+	}
 	if es.torrent != nil {
 		es.torrent.Drop()
 	}
@@ -729,6 +736,7 @@ func (e *SwarmEngine) teardownExternalSwarm(ctx context.Context, es *externalSwa
 			errs = append(errs, err)
 		}
 	}
+	e.promoteExternalCandidatesDeferred(ctx, es, pendingPromo)
 	if dropCache && es.streamCacheDir != "" {
 		if verr := e.validateStreamCacheDir(es.streamCacheDir, "external"); verr != nil {
 			warnings = append(warnings, "stream cache outside managed cache root; not removed")

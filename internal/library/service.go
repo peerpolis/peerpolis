@@ -474,16 +474,35 @@ func caseInsensitivePathTaken(abs string) (bool, error) {
 	return false, nil
 }
 
-// moveIntoPlace performs the atomic promotion rename, falling back to copy+rename only
-// when the staging and canonical paths unexpectedly cross filesystems.
+// moveIntoPlace performs the atomic promotion rename, falling back to copy+rename
+// when staging and canonical paths cross filesystems or hit platform lock errors.
 func (s *Service) moveIntoPlace(src, dest string) error {
 	if err := os.Rename(src, dest); err == nil {
 		return syncPath(dest)
 	}
+	srcInfo, serr := os.Stat(src)
 	if err := copyFileAtomic(src, dest); err != nil {
 		return fmt.Errorf("library promote: move %q -> %q: %w", src, dest, err)
 	}
-	_ = os.Remove(src)
+	destInfo, derr := os.Stat(dest)
+	if derr != nil || (serr == nil && destInfo.Size() != srcInfo.Size()) {
+		_ = os.Remove(dest)
+		return fmt.Errorf("library promote: move %q -> %q: copied destination verification failed", src, dest)
+	}
+	// Retry source deletion briefly for transient Windows AV/indexer handle locks;
+	// never roll back dest once committed because staging Sweep reclaims leftover src.
+	var remErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		remErr = os.Remove(src)
+		if remErr == nil || errors.Is(remErr, os.ErrNotExist) {
+			return nil
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if s != nil && s.logger != nil {
+		s.logger.Warn("library promote: source removal deferred after atomic copy",
+			"src", src, "dest", dest, "err", remErr)
+	}
 	return nil
 }
 
@@ -661,6 +680,34 @@ func (s *Service) Sweep(ctx context.Context, dryRun bool) (SweepReport, error) {
 			}
 		}
 	}
+	// Clean orphaned .peerpolis-promote-*.tmp files older than StagingTTL across the
+	// library root (both canonical album directories and _staging).
+	if werr := filepath.WalkDir(s.root, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasPrefix(name, ".peerpolis-promote-") || !strings.HasSuffix(name, ".tmp") {
+			return nil
+		}
+		info, ierr := d.Info()
+		if ierr != nil || !info.Mode().IsRegular() || info.ModTime().After(cutoff) {
+			return nil
+		}
+		if s.opts.ActivePath != nil && (s.opts.ActivePath(p) || s.opts.ActivePath(filepath.Dir(p))) {
+			return nil
+		}
+		rep.StagingDeleted++
+		rep.StagingBytes += uint64(info.Size())
+		if !dryRun {
+			if rerr := os.Remove(p); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+				return fmt.Errorf("library sweep: remove orphan temp %q: %w", p, rerr)
+			}
+		}
+		return nil
+	}); werr != nil {
+		return rep, werr
+	}
 	return rep, nil
 }
 
@@ -729,11 +776,16 @@ func copyFileAtomic(src, dest string) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, dest); err != nil {
-		return err
+	var renameErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		renameErr = os.Rename(tmpPath, dest)
+		if renameErr == nil {
+			cleanup = false
+			return syncPath(dest)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	cleanup = false
-	return nil
+	return renameErr
 }
 
 // derivePinID makes pin creation idempotent for the same content/kind/scope.

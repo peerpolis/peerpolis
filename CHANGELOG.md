@@ -18,6 +18,29 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 
 
+## [0.33.0] - 2026-12-07
+
+### Milestone
+
+Milestone 19.2 — Fill Promotion on Real Platforms & Cross-Filesystem Caches
+([SPEC.md §8 M19.2](SPEC.md#milestone-192-core-repo-fill-promotion-on-real-platforms--cross-filesystem-caches)).
+
+### Added
+
+- Real pure-Go (`CGO_ENABLED=0`) Windows volume primitives in `internal/library/device_windows.go` via `golang.org/x/sys/windows`: `freeBytes` (`GetDiskFreeSpaceExW`) and `sameDevice` (`GetFileInformationByHandle` `VolumeSerialNumber` with ancestor traversal).
+- `windows-test` CI job (`runs-on: windows-latest`, `CGO_ENABLED=0`) in `.github/workflows/ci.yml` running `go test -count=1 ./internal/library ./internal/data ./internal/storage`.
+- Cross-filesystem (`EXDEV`) external/Debrid teardown and `SwarmEngine.Close()` shutdown-flush tests (`internal/data/m19_2_crossfs_test.go`), crash-residue `Sweep` / atomic-copy tests (`internal/library/platform_test.go`), and Windows build-tagged tests (`internal/library/platform_windows_test.go`, `internal/data/m19_2_windows_test.go`).
+
+### Changed
+
+- Hardened `library.Service.moveIntoPlace`, `copyFileAtomic`, and `Sweep` (`internal/library/service.go`) to verify copied destination size before removing source, retry transient Windows handle locks cleanly without rolling back a committed destination, and sweep aged `.peerpolis-promote-*.tmp` residue across canonical and `_staging/` directories.
+- Reordered `teardownExternalSwarm` (`internal/data/transfer_close.go`) and `dropDebridStream` (`internal/data/debrid_ingest.go`) to capture promotion candidates while torrent metadata is attached, release all torrent/reader/storage OS handles first, run `PromoteVerifiedFillDeferred`, and then reclaim `stream_cache`.
+- Updated `SwarmEngine.Close()` (`internal/data/swarm_engine.go`) to flush captured unpromoted verified external/Debrid fills with `allowCopy=true` after closing all torrent and storage handles.
+
+### Verification
+
+- `internal/library` and `internal/data` M19.2 tests pass with `-race`; `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...` and `go test -c` on `internal/library`, `internal/data`, and `internal/storage` succeed; `.github/workflows/ci.yml` YAML validates; `make proto-check`, `make version-check`, and `make verify` pass.
+
 ## [0.32.0] - 2026-12-07
 
 ### Milestone

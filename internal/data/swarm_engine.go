@@ -1617,6 +1617,42 @@ func (e *SwarmEngine) Close() error {
 	}
 	e.debridWG.Wait()
 
+	// Milestone 19.2: capture any unpromoted verified external/Debrid fills before
+	// closing torrents and storage handles, then flush deferred cross-FS copies once
+	// all open OS handles are released.
+	type extShutdownPromo struct {
+		es    *externalSwarm
+		tasks []externalPromotionTask
+	}
+	type debridShutdownPromo struct {
+		stream *debridStream
+		cand   FillPromotionCandidate
+	}
+	var extPromos []extShutdownPromo
+	var debridPromos []debridShutdownPromo
+	if e.PromotionEnabled() {
+		for _, es := range extActive {
+			if tasks := e.externalCompletedCandidates(es); len(tasks) > 0 {
+				extPromos = append(extPromos, extShutdownPromo{es: es, tasks: tasks})
+			}
+		}
+		for _, swarm := range debridSwarms {
+			swarm.mu.Lock()
+			streams := make([]*debridStream, 0, len(swarm.streams))
+			for _, st := range swarm.streams {
+				if st != nil {
+					streams = append(streams, st)
+				}
+			}
+			swarm.mu.Unlock()
+			for _, st := range streams {
+				if cand, ok := e.prepareDebridTeardownPromotion(context.Background(), st); ok {
+					debridPromos = append(debridPromos, debridShutdownPromo{stream: st, cand: cand})
+				}
+			}
+		}
+	}
+
 	for _, as := range active {
 		as.torrent.Drop()
 	}
@@ -1670,6 +1706,22 @@ func (e *SwarmEngine) Close() error {
 				errs = append(errs, err)
 			}
 		}
+	}
+	if len(extPromos) > 0 || len(debridPromos) > 0 {
+		flushCtx, flushCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		for _, item := range extPromos {
+			if flushCtx.Err() != nil {
+				break
+			}
+			e.promoteExternalCandidatesDeferred(flushCtx, item.es, item.tasks)
+		}
+		for _, item := range debridPromos {
+			if flushCtx.Err() != nil {
+				break
+			}
+			e.runDebridTeardownPromotion(item.stream, item.cand)
+		}
+		flushCancel()
 	}
 	if err := e.auth.Close(); err != nil {
 		errs = append(errs, err)

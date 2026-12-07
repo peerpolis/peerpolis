@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/anacrolix/torrent/metainfo"
@@ -489,11 +490,16 @@ func (s *fillPromotionService) promote(ctx context.Context, cand FillPromotionCa
 		}
 	}()
 
-	linked := s.linkFile(staging, stagePath) == nil
+	linkErr := s.linkFile(staging, stagePath)
+	linked := linkErr == nil
 	if !linked {
 		if !allowCopy {
-			// Cross-device or platform rename/hardlink limitation: the caller retries
-			// once at quiescent teardown with allowCopy.
+			// Cross-device (EXDEV) or platform rename/hardlink limitation: the caller
+			// retries once at quiescent teardown with allowCopy.
+			if errors.Is(linkErr, syscall.EXDEV) && s.logger != nil {
+				s.logger.Debug("fill promotion deferred across filesystems",
+					"transfer_id", cand.TransferID, "staging", staging, "stage_path", stagePath)
+			}
 			s.metrics.RecordDeferred()
 			return FillPromotionResult{Status: "deferred", Reason: "link_failed"}
 		}
@@ -1073,38 +1079,69 @@ func (e *SwarmEngine) enqueueCompletedExternalFiles(es *externalSwarm) {
 	}
 }
 
-// promoteCompletedExternalFiles synchronously promotes every completed, not-yet-promoted
-// external file. Called from quiescent teardown paths, so the copy fallback is allowed.
-func (e *SwarmEngine) promoteCompletedExternalFiles(ctx context.Context, es *externalSwarm) {
+type externalPromotionTask struct {
+	fileIndex int
+	candidate FillPromotionCandidate
+}
+
+// externalCompletedCandidates snapshots completed, unpromoted external files while
+// es.torrent is still attached so teardown can close torrent/storage handles before
+// running deferred copy promotion.
+func (e *SwarmEngine) externalCompletedCandidates(es *externalSwarm) []externalPromotionTask {
 	if !e.PromotionEnabled() || es == nil {
-		return
+		return nil
 	}
-	for _, idx := range e.externalCompletedFileIndexes(es) {
+	idxs := e.externalCompletedFileIndexes(es)
+	if len(idxs) == 0 {
+		return nil
+	}
+	tasks := make([]externalPromotionTask, 0, len(idxs))
+	for _, idx := range idxs {
 		cand, ok := e.externalPromotionCandidate(es, idx)
 		if !ok {
 			continue
 		}
+		tasks = append(tasks, externalPromotionTask{fileIndex: idx, candidate: cand})
+	}
+	return tasks
+}
+
+// promoteExternalCandidatesDeferred synchronously promotes pre-captured external
+// candidates using the quiescent copy fallback.
+func (e *SwarmEngine) promoteExternalCandidatesDeferred(ctx context.Context, es *externalSwarm, tasks []externalPromotionTask) {
+	if !e.PromotionEnabled() || len(tasks) == 0 {
+		return
+	}
+	for _, task := range tasks {
 		promoteCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-		res := e.PromoteVerifiedFillDeferred(promoteCtx, cand)
+		res := e.PromoteVerifiedFillDeferred(promoteCtx, task.candidate)
 		cancel()
 		if !res.promoted() {
 			if res.Status == "failed" || res.Status == "deferred" {
 				e.logger.Debug("external fill promotion skipped",
-					"info_hash", es.canonicalHash, "file_index", idx,
+					"info_hash", task.candidate.ReleaseKey, "file_index", task.fileIndex,
 					"status", res.Status, "reason", res.Reason)
 			}
 			continue
 		}
-		e.mu.Lock()
-		if es.promotedFiles == nil {
-			es.promotedFiles = make(map[int]string)
+		if es != nil {
+			e.mu.Lock()
+			if es.promotedFiles == nil {
+				es.promotedFiles = make(map[int]string)
+			}
+			es.promotedFiles[task.fileIndex] = res.ContentID
+			e.mu.Unlock()
 		}
-		es.promotedFiles[idx] = res.ContentID
-		e.mu.Unlock()
 		e.logger.Info("external fill promoted to library",
-			"info_hash", es.canonicalHash, "file_index", idx,
-			"status", res.Status, "content_id", res.ContentID, "bytes", cand.SizeBytes)
+			"info_hash", task.candidate.ReleaseKey, "file_index", task.fileIndex,
+			"status", res.Status, "content_id", res.ContentID, "bytes", task.candidate.SizeBytes)
 	}
+}
+
+// promoteCompletedExternalFiles synchronously promotes every completed, not-yet-promoted
+// external file. Called from quiescent teardown paths, so the copy fallback is allowed.
+func (e *SwarmEngine) promoteCompletedExternalFiles(ctx context.Context, es *externalSwarm) {
+	e.promoteExternalCandidatesDeferred(ctx, es, e.externalCompletedCandidates(es))
 }
 
 // LibraryFillLookup reports whether the target file of a source fill is already

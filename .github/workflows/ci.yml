@@ -141,3 +141,21 @@ jobs:
 
       - name: Run all chaos scenarios
         run: ./testbed/run-chaos.sh --scenario all
+
+  windows-test:
+    name: Windows platform tests
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run pure-Go platform & promotion tests (CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: "0"
+        run: go test -count=1 ./internal/library ./internal/data ./internal/storage
