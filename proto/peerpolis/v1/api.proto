@@ -1163,6 +1163,44 @@ message RunPortReachabilityTestResponse {
   PortReachabilityTestResult result = 1;
 }
 
+message ReasonCount {
+  string reason = 1;
+  uint64 count = 2;
+}
+
+message LibraryPromotionTelemetry {
+  // Effective running [library] auto-promotion policy (mirrors GetLibraryConfig).
+  bool auto_promote = 1;
+  repeated string auto_promote_origins = 2;
+  uint64 auto_promote_max_file_bytes = 3;
+  uint64 auto_promote_max_album_bytes = 4;
+  uint64 auto_promote_max_total_bytes = 5;
+  uint64 auto_promote_min_free_bytes = 6;
+  uint64 auto_promote_min_free_percent = 7;
+  string auto_promote_pin_kind = 8;
+
+  // Runtime fill-promotion & dedupe counters since daemon start.
+  uint64 promoted_items_total = 9;
+  uint64 promoted_bytes_total = 10;
+  uint64 duplicate_items_total = 11;        // Ingest returned status="duplicate"
+  uint64 preflight_dedupe_hits_total = 12;  // Pre-transfer ResolveByPiecesRoot hits
+  uint64 preflight_dedupe_bytes_total = 13; // Known bytes avoided via pre-flight dedupe
+  uint64 skipped_items_total = 14;
+  uint64 deferred_items_total = 15;
+  uint64 failed_items_total = 16;
+  uint64 evictions_total = 17;
+  uint64 evicted_bytes_total = 18;
+  repeated ReasonCount skips_by_reason = 19;    // Sorted ascending by reason
+  repeated ReasonCount failures_by_reason = 20; // Sorted ascending by reason
+
+  // Persisted library totals (from library.Service.Stats).
+  uint64 library_items = 21;
+  uint64 library_bytes = 22;
+  uint64 library_dedupe_hits = 23;
+  uint64 library_duplicates_prevented_bytes = 24;
+  uint64 library_auto_cache_pins = 25;
+}
+
 message GetDiagnosticsResponse {
   NATReachability nat_reachability = 1;
   repeated string active_relay_addrs = 2;
@@ -1194,6 +1232,7 @@ message GetDiagnosticsResponse {
   uint32 trackers_limit = 28;
   PortReachabilityTestResult last_reachability_test = 29;
   bool reachability_test_supported = 30;
+  LibraryPromotionTelemetry library_promotion = 31;
 }
 
 message RunStorageGCRequest {

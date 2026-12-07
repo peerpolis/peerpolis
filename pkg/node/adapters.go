@@ -440,6 +440,40 @@ func (a *storageTelemetryAdapter) GetStorageHygieneState(ctx context.Context) (s
 	return a.repo.GetStorageHygieneState(ctx)
 }
 
+type libraryTelemetryAdapter struct {
+	node *Node
+}
+
+func (a *libraryTelemetryAdapter) LibraryTelemetry(ctx context.Context) (diag.LibraryTelemetrySnapshot, error) {
+	if a == nil || a.node == nil {
+		return diag.LibraryTelemetrySnapshot{}, nil
+	}
+	pol := a.node.currentLibraryPolicy()
+	snap := diag.LibraryTelemetrySnapshot{
+		AutoPromote:               pol.AutoPromote,
+		AutoPromoteOrigins:        append([]string(nil), pol.AutoPromoteOrigins...),
+		AutoPromoteMaxFileBytes:   pol.AutoPromoteMaxFileBytes,
+		AutoPromoteMaxAlbumBytes:  pol.AutoPromoteMaxAlbumBytes,
+		AutoPromoteMaxTotalBytes:  pol.AutoPromoteMaxTotalBytes,
+		AutoPromoteMinFreeBytes:   pol.AutoPromoteMinFreeBytes,
+		AutoPromoteMinFreePercent: pol.AutoPromoteMinFreePercent,
+		AutoPromotePinKind:        pol.AutoPromotePinKind,
+	}
+	if a.node.swarmEngine != nil {
+		snap.Counters = a.node.swarmEngine.PromotionMetricsSnapshot()
+	}
+	if a.node.library != nil {
+		if stats, err := a.node.library.Stats(ctx); err == nil {
+			snap.LibraryItems = stats.Items
+			snap.LibraryBytes = stats.Bytes
+			snap.LibraryDedupeHits = stats.DedupeHits
+			snap.LibraryDuplicatesPreventedBytes = stats.DuplicatesPreventedBytes
+			snap.LibraryAutoCachePins = stats.PinsAutoCache
+		}
+	}
+	return snap, nil
+}
+
 // Milestone 9 adapter bridging internal/session.GroupDirectory to storage.Repository.
 type sessionGroupDirectoryAdapter struct {
 	repo *storage.Repository

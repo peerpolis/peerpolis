@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peerpolis/peerpolis/internal/library"
 	ppnet "github.com/peerpolis/peerpolis/internal/network"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 )
@@ -458,6 +459,8 @@ func RenderNodeMetrics(snap *DiagnosticsSnapshot) string {
 	b.WriteString("# TYPE peerpolis_headless_seedbox gauge\n")
 	fmt.Fprintf(&b, "peerpolis_headless_seedbox %d\n", seedboxVal)
 
+	renderLibraryPromotionMetrics(&b, snap.LibraryPromotion)
+
 	return b.String()
 }
 
@@ -543,4 +546,109 @@ func renderReachabilityProbeMetrics(b *strings.Builder, snap *DiagnosticsSnapsho
 	for _, result := range []string{"served", "rejected", "rate_limited"} {
 		fmt.Fprintf(b, "peerpolis_port_reachability_prober_requests_total{result=%q} %d\n", result, snap.ReachabilityMetrics.ProberRequestTotals[result])
 	}
+}
+
+// renderLibraryPromotionMetrics renders Milestone 19.4 library and fill-promotion
+// telemetry using strictly bounded, sorted labels (no item/hash/path dimensions).
+func renderLibraryPromotionMetrics(b *strings.Builder, lt *LibraryTelemetrySnapshot) {
+	if lt == nil {
+		return
+	}
+	autoPromoteVal := 0
+	if lt.AutoPromote {
+		autoPromoteVal = 1
+	}
+	b.WriteString("# HELP peerpolis_library_auto_promote Whether verified-fill auto-promotion is enabled (1 = enabled).\n")
+	b.WriteString("# TYPE peerpolis_library_auto_promote gauge\n")
+	fmt.Fprintf(b, "peerpolis_library_auto_promote %d\n", autoPromoteVal)
+
+	b.WriteString("# HELP peerpolis_library_auto_cache_budget_bytes Configured unified auto_cache total budget in bytes.\n")
+	b.WriteString("# TYPE peerpolis_library_auto_cache_budget_bytes gauge\n")
+	fmt.Fprintf(b, "peerpolis_library_auto_cache_budget_bytes %d\n", lt.AutoPromoteMaxTotalBytes)
+
+	b.WriteString("# HELP peerpolis_library_items Total indexed items in the unified content library.\n")
+	b.WriteString("# TYPE peerpolis_library_items gauge\n")
+	fmt.Fprintf(b, "peerpolis_library_items %d\n", lt.LibraryItems)
+
+	b.WriteString("# HELP peerpolis_library_bytes Total logical content bytes in the unified content library.\n")
+	b.WriteString("# TYPE peerpolis_library_bytes gauge\n")
+	fmt.Fprintf(b, "peerpolis_library_bytes %d\n", lt.LibraryBytes)
+
+	b.WriteString("# HELP peerpolis_library_auto_cache_pins Active auto_cache pins in the unified content library.\n")
+	b.WriteString("# TYPE peerpolis_library_auto_cache_pins gauge\n")
+	fmt.Fprintf(b, "peerpolis_library_auto_cache_pins %d\n", lt.LibraryAutoCachePins)
+
+	b.WriteString("# HELP peerpolis_library_dedupe_hits_total Cumulative persisted library deduplication hits.\n")
+	b.WriteString("# TYPE peerpolis_library_dedupe_hits_total counter\n")
+	fmt.Fprintf(b, "peerpolis_library_dedupe_hits_total %d\n", lt.LibraryDedupeHits)
+
+	b.WriteString("# HELP peerpolis_library_duplicates_prevented_bytes_total Cumulative duplicate bytes avoided in the unified library.\n")
+	b.WriteString("# TYPE peerpolis_library_duplicates_prevented_bytes_total counter\n")
+	fmt.Fprintf(b, "peerpolis_library_duplicates_prevented_bytes_total %d\n", lt.LibraryDuplicatesPreventedBytes)
+
+	b.WriteString("# HELP peerpolis_library_fill_promotions_total Verified-fill promotion outcomes grouped by status.\n")
+	b.WriteString("# TYPE peerpolis_library_fill_promotions_total counter\n")
+	statuses := []struct {
+		name  string
+		count uint64
+	}{
+		{"imported", lt.Counters.PromotedItemsTotal},
+		{"duplicate", lt.Counters.DuplicateItemsTotal},
+		{"skipped", lt.Counters.SkippedItemsTotal},
+		{"deferred", lt.Counters.DeferredItemsTotal},
+		{"failed", lt.Counters.FailedItemsTotal},
+	}
+	for _, st := range statuses {
+		fmt.Fprintf(b, "peerpolis_library_fill_promotions_total{status=%q} %d\n", st.name, st.count)
+	}
+
+	b.WriteString("# HELP peerpolis_library_fill_promoted_bytes_total Cumulative bytes promoted into the library from verified fills.\n")
+	b.WriteString("# TYPE peerpolis_library_fill_promoted_bytes_total counter\n")
+	fmt.Fprintf(b, "peerpolis_library_fill_promoted_bytes_total %d\n", lt.Counters.PromotedBytesTotal)
+
+	b.WriteString("# HELP peerpolis_library_fill_promotion_skips_total Skipped fill promotions grouped by bounded reason.\n")
+	b.WriteString("# TYPE peerpolis_library_fill_promotion_skips_total counter\n")
+	for _, rc := range normalizeBoundedReasonCounts(lt.Counters.SkipsByReason, library.NormalizeSkipReason) {
+		fmt.Fprintf(b, "peerpolis_library_fill_promotion_skips_total{reason=%q} %d\n", rc.Reason, rc.Count)
+	}
+
+	b.WriteString("# HELP peerpolis_library_fill_promotion_failures_total Failed fill promotions grouped by bounded reason.\n")
+	b.WriteString("# TYPE peerpolis_library_fill_promotion_failures_total counter\n")
+	for _, rc := range normalizeBoundedReasonCounts(lt.Counters.FailuresByReason, library.NormalizeFailureReason) {
+		fmt.Fprintf(b, "peerpolis_library_fill_promotion_failures_total{reason=%q} %d\n", rc.Reason, rc.Count)
+	}
+
+	b.WriteString("# HELP peerpolis_library_preflight_dedupe_hits_total Pre-flight library dedupe hits before provider or swarm work.\n")
+	b.WriteString("# TYPE peerpolis_library_preflight_dedupe_hits_total counter\n")
+	fmt.Fprintf(b, "peerpolis_library_preflight_dedupe_hits_total %d\n", lt.Counters.PreflightDedupeHitsTotal)
+
+	b.WriteString("# HELP peerpolis_library_preflight_dedupe_bytes_total Bytes avoided via pre-flight library dedupe.\n")
+	b.WriteString("# TYPE peerpolis_library_preflight_dedupe_bytes_total counter\n")
+	fmt.Fprintf(b, "peerpolis_library_preflight_dedupe_bytes_total %d\n", lt.Counters.PreflightDedupeBytesTotal)
+
+	b.WriteString("# HELP peerpolis_library_auto_cache_evictions_total Auto-cache pins evicted to respect the unified library budget.\n")
+	b.WriteString("# TYPE peerpolis_library_auto_cache_evictions_total counter\n")
+	fmt.Fprintf(b, "peerpolis_library_auto_cache_evictions_total %d\n", lt.Counters.EvictionsTotal)
+
+	b.WriteString("# HELP peerpolis_library_auto_cache_evicted_bytes_total Bytes reclaimed by auto_cache pin evictions.\n")
+	b.WriteString("# TYPE peerpolis_library_auto_cache_evicted_bytes_total counter\n")
+	fmt.Fprintf(b, "peerpolis_library_auto_cache_evicted_bytes_total %d\n", lt.Counters.EvictedBytesTotal)
+}
+
+func normalizeBoundedReasonCounts(in []library.ReasonCount, normalize func(string) string) []library.ReasonCount {
+	if len(in) == 0 {
+		return nil
+	}
+	merged := make(map[string]uint64, len(in))
+	for _, rc := range in {
+		merged[normalize(rc.Reason)] += rc.Count
+	}
+	out := make([]library.ReasonCount, 0, len(merged))
+	for reason, count := range merged {
+		out = append(out, library.ReasonCount{Reason: reason, Count: count})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Reason < out[j].Reason
+	})
+	return out
 }

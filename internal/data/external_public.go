@@ -368,6 +368,7 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 			hashes = append(hashes, parsed.v2Hash.HexString())
 		}
 		e.recordLibraryHit(hashes, fileIndex, hit)
+		e.recordPreflightDedupe(hit.SizeBytes)
 		e.logger.Info("fill served from library",
 			"event", "library_dedupe_hit", "plane", "external",
 			"info_hash", parsed.requestedHash, "file_index", fileIndex,

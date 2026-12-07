@@ -18,6 +18,28 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 
 
+## [0.32.0] - 2026-12-07
+
+### Milestone
+
+Milestone 19.4 — Promotion Counters & Diagnostics
+([SPEC.md §8 M19.4](SPEC.md#milestone-194-core-repo-promotion-counters--diagnostics)).
+
+### Added
+
+- Thread-safe, bounded-label `library.PromotionMetrics` recorder (`internal/library/promotion_metrics.go`) tracking promoted items/bytes, ingest duplicates, pre-flight dedupe hits/bytes, skips and failures by bounded vocabulary (normalizing unknown reasons to `"other"`), deferred promotions, and `auto_cache` evictions/bytes.
+- `proto/peerpolis/v1/api.proto`: `ReasonCount` and `LibraryPromotionTelemetry` messages and `GetDiagnosticsResponse.library_promotion` (field 31).
+- `diag.LibraryTelemetryProvider` and `diag.LibraryTelemetrySnapshot` in `internal/diag/diagnostics.go`, plus bounded-label Prometheus 0.0.4 exposition (`peerpolis_library_*`) in `internal/diag/metrics.go`.
+- `libraryTelemetryAdapter` wired into `diag.Collector` in `pkg/node/`, plus `library_promotion`, `library_promotion_skip`, and `library_promotion_failure` output in `peerpolis-cli diag` (and `--json`).
+
+### Changed
+
+- Instrumented `internal/data/` (`fill_promotion.go`, `external_public.go`, `debrid_ingest.go`, `swarm_engine.go`) to record every promotion outcome, `auto_cache` eviction, and pre-flight / owner-fill `ResolveByPiecesRoot` dedupe hit, distinguishing `policy_disabled` from `origin_filtered`.
+
+### Verification
+
+- Counter/normalization/concurrency tests (`internal/library/promotion_metrics_test.go`), full outcome/eviction/dedupe counter tests (`internal/data/fill_promotion_test.go`), diagnostics sorting and Prometheus label-cardinality tests (`internal/diag/m19_4_metrics_test.go`), end-to-end `Node` `/metrics` and `GetDiagnostics` tests (`pkg/node/milestone19_4_test.go`), and CLI text/JSON tests (`cmd/peerpolis-cli/milestone19_4_test.go`); `make proto-check`, `make version-check`, and `make verify` pass.
+
 ## [0.31.0] - 2026-12-07
 
 ### Milestone

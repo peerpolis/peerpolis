@@ -25,6 +25,7 @@ import (
 	"github.com/peerpolis/peerpolis/internal/contract"
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
 	"github.com/peerpolis/peerpolis/internal/indexer"
+	"github.com/peerpolis/peerpolis/internal/library"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"golang.org/x/time/rate"
 )
@@ -233,10 +234,12 @@ type SwarmEngine struct {
 	debridWG                sync.WaitGroup
 	sourceRetention         map[string]time.Time
 
-	// Milestone 19.1: verified-fill auto-promotion and the short-lived map that serves
-	// a loopback reader directly from canonical library content when a fill was deduped.
+	// Milestone 19.1 / 19.4: verified-fill auto-promotion, bounded promotion counters,
+	// and the short-lived map that serves a loopback reader directly from canonical library
+	// content when a fill was deduped.
 	fillPromotion           *fillPromotionService
 	fillPromotionActivePath func(absPath string) bool
+	promotionMetrics        *library.PromotionMetrics
 	libraryHits             map[string]libraryHit // key: lowercase info_hash hex + "|" + file_index
 }
 
@@ -460,11 +463,13 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		rootCancel:              rootCancel,
 		sourceRetention:         make(map[string]time.Time),
 		fillPromotionActivePath: cfg.FillPromotionActivePath,
+		promotionMetrics:        library.NewPromotionMetrics(),
 		libraryHits:             make(map[string]libraryHit),
 	}
 	if cfg.FillPromotion != nil && cfg.FillPromotion.Enabled && cfg.FillPromotionSink != nil {
 		engine.fillPromotion = newFillPromotionService(rootCtx, *cfg.FillPromotion, cfg.FillPromotionSink, logger, clock)
 		engine.fillPromotion.activePath = cfg.FillPromotionActivePath
+		engine.fillPromotion.metrics = engine.promotionMetrics
 		engine.fillPromotion.start()
 	}
 	return engine, nil

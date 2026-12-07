@@ -162,6 +162,7 @@ type fillPromotionService struct {
 	// activePath reports whether a canonical path is currently being served; used to
 	// skip evicting auto-cache pins under an open reader.
 	activePath func(absPath string) bool
+	metrics    *library.PromotionMetrics
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -227,6 +228,7 @@ func newFillPromotionService(
 		pending:    make(map[string]struct{}),
 		outcomes:   make(map[string]FillPromotionResult),
 		activePath: nil,
+		metrics:    library.NewPromotionMetrics(),
 	}
 }
 
@@ -379,17 +381,26 @@ func (s *fillPromotionService) claimed(dir string) bool {
 // possible; it is only used from quiescent teardown paths.
 func (s *fillPromotionService) promote(ctx context.Context, cand FillPromotionCandidate, allowCopy bool) FillPromotionResult {
 	fail := func(reason string) FillPromotionResult {
+		if s != nil {
+			s.metrics.RecordFailure(reason)
+		}
 		return FillPromotionResult{Status: "failed", Reason: reason}
 	}
 	skip := func(reason string) FillPromotionResult {
+		if s != nil {
+			s.metrics.RecordSkip(reason)
+		}
 		return FillPromotionResult{Status: "skipped", Reason: reason}
 	}
 	if s == nil || s.sink == nil {
 		return skip("promotion_not_configured")
 	}
 	policy := s.currentPolicy()
-	if !policy.Enabled || !policy.allowsOrigin(cand.Origin) {
+	if !policy.Enabled {
 		return skip("policy_disabled")
+	}
+	if !policy.allowsOrigin(cand.Origin) {
+		return skip("origin_filtered")
 	}
 	staging := filepath.Clean(strings.TrimSpace(cand.StagingPath))
 	if staging == "" || staging == "." {
@@ -483,6 +494,7 @@ func (s *fillPromotionService) promote(ctx context.Context, cand FillPromotionCa
 		if !allowCopy {
 			// Cross-device or platform rename/hardlink limitation: the caller retries
 			// once at quiescent teardown with allowCopy.
+			s.metrics.RecordDeferred()
 			return FillPromotionResult{Status: "deferred", Reason: "link_failed"}
 		}
 		if cerr := copyFileToStage(staging, stagePath); cerr != nil {
@@ -527,6 +539,11 @@ func (s *fillPromotionService) promote(ctx context.Context, cand FillPromotionCa
 	entry := report.Results[0]
 	switch entry.Status {
 	case "imported", "duplicate":
+		if entry.Status == "imported" {
+			s.metrics.RecordPromoted(size)
+		} else {
+			s.metrics.RecordDuplicate()
+		}
 		res := FillPromotionResult{
 			Status:    entry.Status,
 			ContentID: entry.ContentID,
@@ -544,6 +561,7 @@ func (s *fillPromotionService) promote(ctx context.Context, cand FillPromotionCa
 				"plane", string(cand.Origin), "transfer_id", cand.TransferID,
 				"reason", entry.Error)
 		}
+		s.metrics.RecordFailure("library_rejected")
 		return FillPromotionResult{Status: "failed", Reason: "library_rejected", Detail: entry.Error}
 	}
 }
@@ -597,7 +615,9 @@ func (s *fillPromotionService) enforceCaps(ctx context.Context, policy FillPromo
 		if uerr != nil || n == 0 {
 			continue
 		}
-		total -= uint64(pin.Item.SizeBytes)
+		evictedBytes := uint64(pin.Item.SizeBytes)
+		total -= evictedBytes
+		s.metrics.RecordEviction(evictedBytes)
 		if _, derr := s.sink.DeleteContentIfUnreferenced(ctx, pin.ContentID); derr == nil {
 			s.logger.Info("evicted auto_cache item to make room for promoted fill",
 				"content_id", pin.ContentID, "bytes", pin.Item.SizeBytes)
@@ -830,6 +850,40 @@ func (e *SwarmEngine) libraryHitForFile(ctx context.Context, parsed *parsedExter
 	}, true
 }
 
+func (e *SwarmEngine) ensurePromotionMetrics() *library.PromotionMetrics {
+	if e == nil {
+		return nil
+	}
+	e.mu.RLock()
+	m := e.promotionMetrics
+	e.mu.RUnlock()
+	if m != nil {
+		return m
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.promotionMetrics == nil {
+		e.promotionMetrics = library.NewPromotionMetrics()
+	}
+	return e.promotionMetrics
+}
+
+// PromotionMetricsSnapshot returns a deterministic snapshot of runtime
+// verified-fill promotion, pre-flight dedupe, and auto_cache eviction counters.
+func (e *SwarmEngine) PromotionMetricsSnapshot() library.PromotionCountersSnapshot {
+	if e == nil {
+		return library.PromotionCountersSnapshot{}
+	}
+	return e.ensurePromotionMetrics().Snapshot()
+}
+
+func (e *SwarmEngine) recordPreflightDedupe(bytes uint64) {
+	if e == nil {
+		return
+	}
+	e.ensurePromotionMetrics().RecordPreflightDedupe(bytes)
+}
+
 func (e *SwarmEngine) promotionService() *fillPromotionService {
 	if e == nil {
 		return nil
@@ -852,6 +906,9 @@ func (e *SwarmEngine) PromotionEnabled() bool {
 func (e *SwarmEngine) PromoteVerifiedFill(ctx context.Context, cand FillPromotionCandidate) FillPromotionResult {
 	fp := e.promotionService()
 	if fp == nil {
+		if e != nil {
+			e.ensurePromotionMetrics().RecordSkip("promotion_not_configured")
+		}
 		return FillPromotionResult{Status: "skipped", Reason: "promotion_not_configured"}
 	}
 	return fp.promote(ctx, cand, false)
@@ -863,6 +920,9 @@ func (e *SwarmEngine) PromoteVerifiedFill(ctx context.Context, cand FillPromotio
 func (e *SwarmEngine) PromoteVerifiedFillDeferred(ctx context.Context, cand FillPromotionCandidate) FillPromotionResult {
 	fp := e.promotionService()
 	if fp == nil {
+		if e != nil {
+			e.ensurePromotionMetrics().RecordSkip("promotion_not_configured")
+		}
 		return FillPromotionResult{Status: "skipped", Reason: "promotion_not_configured"}
 	}
 	return fp.promote(ctx, cand, true)
@@ -1098,6 +1158,9 @@ func (e *SwarmEngine) LibraryFillLookup(
 	if serr != nil || !st.Mode().IsRegular() || st.Size() != fi.Length {
 		return "", false
 	}
+	if st.Size() > 0 {
+		e.recordPreflightDedupe(uint64(st.Size()))
+	}
 	return contentID, true
 }
 
@@ -1171,6 +1234,10 @@ func (e *SwarmEngine) EnableFillPromotion(policy FillPromotionPolicy, sink FillP
 	}
 	fp := newFillPromotionService(e.rootCtx, policy, sink, e.logger, e.clock)
 	fp.activePath = e.fillPromotionActivePath
+	if e.promotionMetrics == nil {
+		e.promotionMetrics = library.NewPromotionMetrics()
+	}
+	fp.metrics = e.promotionMetrics
 	e.fillPromotion = fp
 	e.fillPromotion.start()
 	return nil
@@ -1189,6 +1256,9 @@ func (e *SwarmEngine) UpdateFillPromotionPolicy(policy FillPromotionPolicy, sink
 		e.mu.Unlock()
 		return errors.New("update fill promotion policy: engine is closed")
 	}
+	if e.promotionMetrics == nil {
+		e.promotionMetrics = library.NewPromotionMetrics()
+	}
 	fp := e.fillPromotion
 	if fp == nil {
 		if !policy.Enabled {
@@ -1204,6 +1274,7 @@ func (e *SwarmEngine) UpdateFillPromotionPolicy(policy FillPromotionPolicy, sink
 		}
 		fp = newFillPromotionService(e.rootCtx, policy, sink, e.logger, e.clock)
 		fp.activePath = e.fillPromotionActivePath
+		fp.metrics = e.promotionMetrics
 		e.fillPromotion = fp
 		fp.start()
 		e.mu.Unlock()

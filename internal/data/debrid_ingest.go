@@ -212,6 +212,7 @@ func (e *SwarmEngine) OpenDebridPublicStream(ctx context.Context, req DebridStre
 			hashes = append(hashes, parsed.v2Hash.HexString())
 		}
 		e.recordLibraryHit(hashes, req.FileIndex, hit)
+		e.recordPreflightDedupe(hit.SizeBytes)
 		filePath := strings.TrimSpace(hit.FilePath)
 		if filePath == "" {
 			filePath = strings.TrimSpace(req.FilePath)

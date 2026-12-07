@@ -5,6 +5,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/peerpolis/peerpolis/internal/library"
 	ppnet "github.com/peerpolis/peerpolis/internal/network"
 	"github.com/peerpolis/peerpolis/internal/storage"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
@@ -141,6 +142,31 @@ type StorageTelemetryProvider interface {
 	GetStorageHygieneState(ctx context.Context) (storage.StorageHygieneState, error)
 }
 
+// LibraryTelemetrySnapshot combines the effective [library] auto-promotion
+// policy, runtime fill-promotion/dedupe counters, and persisted library stats.
+type LibraryTelemetrySnapshot struct {
+	AutoPromote                     bool
+	AutoPromoteOrigins              []string
+	AutoPromoteMaxFileBytes         uint64
+	AutoPromoteMaxAlbumBytes        uint64
+	AutoPromoteMaxTotalBytes        uint64
+	AutoPromoteMinFreeBytes         uint64
+	AutoPromoteMinFreePercent       uint64
+	AutoPromotePinKind              string
+	Counters                        library.PromotionCountersSnapshot
+	LibraryItems                    uint64
+	LibraryBytes                    uint64
+	LibraryDedupeHits               uint64
+	LibraryDuplicatesPreventedBytes uint64
+	LibraryAutoCachePins            uint64
+}
+
+// LibraryTelemetryProvider supplies effective policy, runtime counters, and
+// persisted library statistics for GetDiagnostics and Prometheus /metrics.
+type LibraryTelemetryProvider interface {
+	LibraryTelemetry(ctx context.Context) (LibraryTelemetrySnapshot, error)
+}
+
 // CollectorConfig wires read-only subsystem telemetry providers into Collector.
 type CollectorConfig struct {
 	Network         NetworkTelemetryProvider
@@ -151,6 +177,7 @@ type CollectorConfig struct {
 	Reachability    ReachabilityTelemetryProvider
 	Bandwidth       BandwidthTelemetryProvider
 	Storage         StorageTelemetryProvider
+	Library         LibraryTelemetryProvider
 	HeadlessSeedbox bool
 	MetricsAddrFunc func() string
 }
@@ -190,6 +217,7 @@ type DiagnosticsSnapshot struct {
 	TrackersTotal             uint32
 	ConnectionsLimit          uint32
 	TrackersLimit             uint32
+	LibraryPromotion          *LibraryTelemetrySnapshot
 }
 
 // Collector aggregates live telemetry across network, search, data, bandwidth, and storage subsystems.
@@ -202,6 +230,7 @@ type Collector struct {
 	reachability    ReachabilityTelemetryProvider
 	bandwidth       BandwidthTelemetryProvider
 	storage         StorageTelemetryProvider
+	library         LibraryTelemetryProvider
 	headlessSeedbox bool
 	metricsAddrFunc func() string
 }
@@ -217,6 +246,7 @@ func NewCollector(cfg CollectorConfig) *Collector {
 		reachability:    cfg.Reachability,
 		bandwidth:       cfg.Bandwidth,
 		storage:         cfg.Storage,
+		library:         cfg.Library,
 		headlessSeedbox: cfg.HeadlessSeedbox,
 		metricsAddrFunc: cfg.MetricsAddrFunc,
 	}
@@ -333,10 +363,31 @@ func (c *Collector) SnapshotPage(ctx context.Context, opts PageOptions) (*Diagno
 		snap.ReachabilityTestSupported = c.reachability.Supported()
 	}
 
+	if c.library != nil {
+		if lt, err := c.library.LibraryTelemetry(ctx); err == nil {
+			lt.AutoPromoteOrigins = append([]string(nil), lt.AutoPromoteOrigins...)
+			sort.Strings(lt.AutoPromoteOrigins)
+			lt.Counters.SkipsByReason = sortReasonCountSlice(lt.Counters.SkipsByReason)
+			lt.Counters.FailuresByReason = sortReasonCountSlice(lt.Counters.FailuresByReason)
+			snap.LibraryPromotion = &lt
+		}
+	}
+
 	snap.ConnectionsLimit = effective.ConnectionsLimit
 	snap.TrackersLimit = effective.TrackersLimit
 
 	return snap, nil
+}
+
+func sortReasonCountSlice(in []library.ReasonCount) []library.ReasonCount {
+	if len(in) == 0 {
+		return nil
+	}
+	out := append([]library.ReasonCount(nil), in...)
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Reason < out[j].Reason
+	})
+	return out
 }
 
 // ToProto converts a DiagnosticsSnapshot into a GetDiagnosticsResponse protobuf.
@@ -416,6 +467,50 @@ func (s *DiagnosticsSnapshot) ToProto() *pbv1.GetDiagnosticsResponse {
 		TrackersTotal:             s.TrackersTotal,
 		ConnectionsLimit:          s.ConnectionsLimit,
 		TrackersLimit:             s.TrackersLimit,
+		LibraryPromotion:          libraryPromotionToProto(s.LibraryPromotion),
+	}
+}
+
+func libraryPromotionToProto(lt *LibraryTelemetrySnapshot) *pbv1.LibraryPromotionTelemetry {
+	if lt == nil {
+		return nil
+	}
+	origins := append([]string(nil), lt.AutoPromoteOrigins...)
+	sort.Strings(origins)
+	skips := make([]*pbv1.ReasonCount, 0, len(lt.Counters.SkipsByReason))
+	for _, rc := range sortReasonCountSlice(lt.Counters.SkipsByReason) {
+		skips = append(skips, &pbv1.ReasonCount{Reason: rc.Reason, Count: rc.Count})
+	}
+	failures := make([]*pbv1.ReasonCount, 0, len(lt.Counters.FailuresByReason))
+	for _, rc := range sortReasonCountSlice(lt.Counters.FailuresByReason) {
+		failures = append(failures, &pbv1.ReasonCount{Reason: rc.Reason, Count: rc.Count})
+	}
+	return &pbv1.LibraryPromotionTelemetry{
+		AutoPromote:                     lt.AutoPromote,
+		AutoPromoteOrigins:              origins,
+		AutoPromoteMaxFileBytes:         lt.AutoPromoteMaxFileBytes,
+		AutoPromoteMaxAlbumBytes:        lt.AutoPromoteMaxAlbumBytes,
+		AutoPromoteMaxTotalBytes:        lt.AutoPromoteMaxTotalBytes,
+		AutoPromoteMinFreeBytes:         lt.AutoPromoteMinFreeBytes,
+		AutoPromoteMinFreePercent:       lt.AutoPromoteMinFreePercent,
+		AutoPromotePinKind:              lt.AutoPromotePinKind,
+		PromotedItemsTotal:              lt.Counters.PromotedItemsTotal,
+		PromotedBytesTotal:              lt.Counters.PromotedBytesTotal,
+		DuplicateItemsTotal:             lt.Counters.DuplicateItemsTotal,
+		PreflightDedupeHitsTotal:        lt.Counters.PreflightDedupeHitsTotal,
+		PreflightDedupeBytesTotal:       lt.Counters.PreflightDedupeBytesTotal,
+		SkippedItemsTotal:               lt.Counters.SkippedItemsTotal,
+		DeferredItemsTotal:              lt.Counters.DeferredItemsTotal,
+		FailedItemsTotal:                lt.Counters.FailedItemsTotal,
+		EvictionsTotal:                  lt.Counters.EvictionsTotal,
+		EvictedBytesTotal:               lt.Counters.EvictedBytesTotal,
+		SkipsByReason:                   skips,
+		FailuresByReason:                failures,
+		LibraryItems:                    lt.LibraryItems,
+		LibraryBytes:                    lt.LibraryBytes,
+		LibraryDedupeHits:               lt.LibraryDedupeHits,
+		LibraryDuplicatesPreventedBytes: lt.LibraryDuplicatesPreventedBytes,
+		LibraryAutoCachePins:            lt.LibraryAutoCachePins,
 	}
 }
 

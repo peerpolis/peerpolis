@@ -702,3 +702,136 @@ func TestUpdateFillPromotionPolicyLiveToggleAndBudgetUnderRace(t *testing.T) {
 		t.Fatalf("disabled promote status/reason = %q/%q, want skipped/policy_disabled", res3.Status, res3.Reason)
 	}
 }
+
+func TestM194PromotionCountersRecordAllOutcomesAndPreflightDedupe(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	node := startM2TestNode(t, "m194-counters", false)
+	libSvc := newPromotionTestLibrary(t)
+
+	policy := testFillPromotionPolicy()
+	policy.Origins = []library.Origin{library.OriginDebrid}
+	policy.MaxFileBytes = 80
+	policy.MaxReleaseBytes = 100
+	policy.MaxTotalBytes = 120
+	policy.MinFreeBytes = 1
+	policy.MinFreePercent = 0
+	if err := node.swarm.UpdateFillPromotionPolicy(policy, libSvc); err != nil {
+		t.Fatalf("enable promotion: %v", err)
+	}
+
+	// 1. Imported fill (60 bytes).
+	p1 := bytes.Repeat([]byte{1}, 60)
+	c1 := promotionCandidate(promotionStagingFile(t, "t1.bin", p1), "rel-1", p1)
+	if r := node.swarm.PromoteVerifiedFill(ctx, c1); r.Status != "imported" {
+		t.Fatalf("c1 status = %+v", r)
+	}
+
+	// 2. Ingest-time duplicate (same payload, fresh staging file).
+	c1Dup := promotionCandidate(promotionStagingFile(t, "t1-dup.bin", p1), "rel-1-dup", p1)
+	c1Dup.TransferID = "test-fill-dup"
+	if r := node.swarm.PromoteVerifiedFill(ctx, c1Dup); r.Status != "duplicate" {
+		t.Fatalf("c1Dup status = %+v", r)
+	}
+
+	// 3. Second imported fill (60 bytes) + third imported fill (70 bytes) -> evicts first 60-byte pin under 120-byte total cap.
+	p2 := bytes.Repeat([]byte{2}, 60)
+	c2 := promotionCandidate(promotionStagingFile(t, "t2.bin", p2), "rel-2", p2)
+	if r := node.swarm.PromoteVerifiedFill(ctx, c2); r.Status != "imported" {
+		t.Fatalf("c2 status = %+v", r)
+	}
+	p3 := bytes.Repeat([]byte{3}, 70)
+	c3 := promotionCandidate(promotionStagingFile(t, "t3.bin", p3), "rel-3", p3)
+	if r := node.swarm.PromoteVerifiedFill(ctx, c3); r.Status != "imported" {
+		t.Fatalf("c3 status = %+v", r)
+	}
+
+	// 4. Skips: origin_filtered, file_cap, album_cap, auto_cache_budget, insufficient_disk, policy_disabled.
+	cOrigin := promotionCandidate(promotionStagingFile(t, "ext.bin", p1), "rel-ext", p1)
+	cOrigin.Origin = library.OriginExternal
+	if r := node.swarm.PromoteVerifiedFill(ctx, cOrigin); r.Status != "skipped" || r.Reason != "origin_filtered" {
+		t.Fatalf("origin skip = %+v", r)
+	}
+
+	pBig := bytes.Repeat([]byte{4}, 90)
+	cFileCap := promotionCandidate(promotionStagingFile(t, "big.bin", pBig), "rel-big", pBig)
+	if r := node.swarm.PromoteVerifiedFill(ctx, cFileCap); r.Status != "skipped" || r.Reason != "file_cap" {
+		t.Fatalf("file_cap skip = %+v", r)
+	}
+
+	pSmall := bytes.Repeat([]byte{5}, 50)
+	cAlbumCap := promotionCandidate(promotionStagingFile(t, "alb.bin", pSmall), "rel-3", pSmall)
+	if r := node.swarm.PromoteVerifiedFill(ctx, cAlbumCap); r.Status != "skipped" || r.Reason != "album_cap" {
+		t.Fatalf("album_cap skip = %+v", r)
+	}
+
+	// Protect all pins as active, then try promoting 60 bytes when 70+60=130 > 120.
+	fp := node.swarm.promotionService()
+	fp.activePath = func(string) bool { return true }
+	pActive := bytes.Repeat([]byte{6}, 60)
+	cBudget := promotionCandidate(promotionStagingFile(t, "bud.bin", pActive), "rel-bud", pActive)
+	if r := node.swarm.PromoteVerifiedFill(ctx, cBudget); r.Status != "skipped" || r.Reason != "auto_cache_budget" {
+		t.Fatalf("auto_cache_budget skip = %+v", r)
+	}
+	fp.activePath = nil
+
+	// Disk guard skip.
+	fp.freeBytes = func(string) uint64 { return 10 }
+	pDisk := bytes.Repeat([]byte{7}, 20)
+	cDisk := promotionCandidate(promotionStagingFile(t, "disk.bin", pDisk), "rel-disk", pDisk)
+	if r := node.swarm.PromoteVerifiedFill(ctx, cDisk); r.Status != "skipped" || r.Reason != "insufficient_disk" {
+		t.Fatalf("insufficient_disk skip = %+v", r)
+	}
+	fp.freeBytes = library.FreeBytes
+
+	// Deferred (link_failed).
+	fp.linkFile = func(_, _ string) error { return os.ErrPermission }
+	pDef := bytes.Repeat([]byte{8}, 20)
+	cDef := promotionCandidate(promotionStagingFile(t, "def.bin", pDef), "rel-def", pDef)
+	if r := node.swarm.PromoteVerifiedFill(ctx, cDef); r.Status != "deferred" || r.Reason != "link_failed" {
+		t.Fatalf("deferred = %+v", r)
+	}
+	fp.linkFile = os.Link
+
+	// Failures: size_mismatch and staging_missing.
+	cBadSize := promotionCandidate(promotionStagingFile(t, "bad.bin", pDisk), "rel-bad", pDisk)
+	cBadSize.SizeBytes = 999
+	if r := node.swarm.PromoteVerifiedFill(ctx, cBadSize); r.Status != "failed" || r.Reason != "size_mismatch" {
+		t.Fatalf("size_mismatch = %+v", r)
+	}
+	cMissing := promotionCandidate(filepath.Join(t.TempDir(), "missing.bin"), "rel-miss", pDisk)
+	if r := node.swarm.PromoteVerifiedFill(ctx, cMissing); r.Status != "failed" || r.Reason != "staging_missing" {
+		t.Fatalf("staging_missing = %+v", r)
+	}
+
+	// Policy disabled skip.
+	disabled := policy
+	disabled.Enabled = false
+	if err := node.swarm.UpdateFillPromotionPolicy(disabled, libSvc); err != nil {
+		t.Fatalf("disable policy: %v", err)
+	}
+	if r := node.swarm.PromoteVerifiedFill(ctx, cDisk); r.Status != "skipped" || r.Reason != "policy_disabled" {
+		t.Fatalf("policy_disabled = %+v", r)
+	}
+
+	// Pre-flight dedupe counter.
+	node.swarm.recordPreflightDedupe(1234)
+
+	snap := node.swarm.PromotionMetricsSnapshot()
+	if snap.PromotedItemsTotal != 3 || snap.PromotedBytesTotal != 60+60+70 {
+		t.Fatalf("promoted = %d/%d, want 3/190", snap.PromotedItemsTotal, snap.PromotedBytesTotal)
+	}
+	if snap.DuplicateItemsTotal != 1 {
+		t.Fatalf("duplicate = %d, want 1", snap.DuplicateItemsTotal)
+	}
+	if snap.PreflightDedupeHitsTotal != 1 || snap.PreflightDedupeBytesTotal != 1234 {
+		t.Fatalf("preflight = %d/%d, want 1/1234", snap.PreflightDedupeHitsTotal, snap.PreflightDedupeBytesTotal)
+	}
+	if snap.SkippedItemsTotal != 6 || snap.DeferredItemsTotal != 1 || snap.FailedItemsTotal != 2 {
+		t.Fatalf("skipped/deferred/failed = %d/%d/%d, want 6/1/2",
+			snap.SkippedItemsTotal, snap.DeferredItemsTotal, snap.FailedItemsTotal)
+	}
+	if snap.EvictionsTotal != 3 || snap.EvictedBytesTotal != 180 {
+		t.Fatalf("evictions = %d/%d, want 3/180", snap.EvictionsTotal, snap.EvictedBytesTotal)
+	}
+}

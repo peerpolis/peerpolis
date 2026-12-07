@@ -1880,6 +1880,28 @@ func runDiagCommand(ctx context.Context, client pbv1.DaemonServiceClient, args [
 		resp.GetLastAuditAt(), resp.GetLastAuditCorruptedChunks(), resp.GetLastAuditRepairedChunks()); err != nil {
 		return err
 	}
+	if lp := resp.GetLibraryPromotion(); lp != nil {
+		if _, err := fmt.Fprintf(out,
+			"library_promotion auto_promote=%t max_total_bytes=%d promoted_items=%d promoted_bytes=%d duplicate_items=%d preflight_dedupe_hits=%d preflight_dedupe_bytes=%d skipped=%d deferred=%d failed=%d evictions=%d evicted_bytes=%d library_items=%d library_bytes=%d library_dedupe_hits=%d\n",
+			lp.GetAutoPromote(), lp.GetAutoPromoteMaxTotalBytes(),
+			lp.GetPromotedItemsTotal(), lp.GetPromotedBytesTotal(), lp.GetDuplicateItemsTotal(),
+			lp.GetPreflightDedupeHitsTotal(), lp.GetPreflightDedupeBytesTotal(),
+			lp.GetSkippedItemsTotal(), lp.GetDeferredItemsTotal(), lp.GetFailedItemsTotal(),
+			lp.GetEvictionsTotal(), lp.GetEvictedBytesTotal(),
+			lp.GetLibraryItems(), lp.GetLibraryBytes(), lp.GetLibraryDedupeHits()); err != nil {
+			return err
+		}
+		for _, rc := range lp.GetSkipsByReason() {
+			if _, err := fmt.Fprintf(out, "library_promotion_skip reason=%s count=%d\n", rc.GetReason(), rc.GetCount()); err != nil {
+				return err
+			}
+		}
+		for _, rc := range lp.GetFailuresByReason() {
+			if _, err := fmt.Fprintf(out, "library_promotion_failure reason=%s count=%d\n", rc.GetReason(), rc.GetCount()); err != nil {
+				return err
+			}
+		}
+	}
 	if pol := resp.GetBandwidthPolicy(); pol != nil {
 		if _, err := fmt.Fprintf(out, "bandwidth window=%s effective_upload_bps=%d effective_download_bps=%d global_upload_bps=%d global_download_bps=%d schedules=%d\n",
 			pol.GetActiveWindowLabel(), pol.GetEffectiveUploadBps(), pol.GetEffectiveDownloadBps(),

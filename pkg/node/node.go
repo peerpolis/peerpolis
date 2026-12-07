@@ -636,6 +636,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		Reachability:    reachSvc,
 		Bandwidth:       bandwidthGov,
 		Storage:         &storageTelemetryAdapter{gc: storageGC, repo: n.repo},
+		Library:         &libraryTelemetryAdapter{node: n},
 		HeadlessSeedbox: headlessSeedbox,
 		MetricsAddrFunc: n.MetricsAddr,
 	})
@@ -1278,6 +1279,14 @@ func fillPromotionPolicyValue(cfg config.LibraryConfig) data.FillPromotionPolicy
 		MinFreePercent:  cfg.AutoPromoteMinFreePercent,
 		PinKind:         library.PinKind(cfg.AutoPromotePinKind),
 	}
+}
+
+func (n *Node) currentLibraryPolicy() config.LibraryConfig {
+	n.libraryMu.RLock()
+	defer n.libraryMu.RUnlock()
+	pol := n.libraryPolicy
+	pol.AutoPromoteOrigins = append([]string(nil), pol.AutoPromoteOrigins...)
+	return pol
 }
 
 func (n *Node) effectiveAutoCacheMaxTotalBytes() uint64 {
