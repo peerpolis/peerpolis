@@ -428,6 +428,16 @@ func (s *Service) matchInboundLibp2pConnWithin(probePID peer.ID, ep ppnet.Reacha
 }
 
 func (s *Service) matchInboundLibp2pConn(probePID peer.ID, ep ppnet.ReachabilityEndpoint, windowStart time.Time) bool {
+	// Accept-time evidence first: the connection may already be gone by the time
+	// this runs (the prober releases its ephemeral host after reporting).
+	s.connMu.Lock()
+	for _, ev := range s.connEvents {
+		if ev.peer == probePID && ev.localPort == ep.InternalPort && !ev.opened.Before(windowStart) {
+			s.connMu.Unlock()
+			return true
+		}
+	}
+	s.connMu.Unlock()
 	for _, conn := range s.host.Raw().Network().Conns() {
 		if conn == nil || conn.Stat().Limited {
 			continue

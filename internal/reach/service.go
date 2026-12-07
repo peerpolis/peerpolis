@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/protocol"
 
@@ -116,6 +117,20 @@ type Service struct {
 
 	metricsMu sync.Mutex
 	metrics   ppnet.ReachabilityMetrics
+
+	connMu     sync.Mutex
+	connEvents []inboundConnEvent
+	connNotify *network.NotifyBundle
+}
+
+// inboundConnEvent records one observed inbound libp2p connection. Corroboration
+// must rely on this accept-time evidence instead of polling live connections: a
+// prober may close its ephemeral host as soon as it reports, and under load the
+// connection could disappear before a later poll sees it.
+type inboundConnEvent struct {
+	peer      peer.ID
+	localPort uint16
+	opened    time.Time
 }
 
 // New constructs the service. It performs no network I/O; Start must be called
@@ -149,6 +164,7 @@ func New(cfg Config) (*Service, error) {
 		DurationBucketCounts: make([]uint64, len(ppnet.ReachabilityDurationBucketBounds)+1),
 	}
 	s.prober = newProber(s)
+	s.observeInboundConns()
 	return s, nil
 }
 
@@ -174,7 +190,40 @@ func (s *Service) Close() error {
 	if s.prober != nil {
 		s.prober.close()
 	}
+	if s.connNotify != nil && s.host != nil && s.host.Raw() != nil {
+		s.host.Raw().Network().StopNotify(s.connNotify)
+	}
 	return nil
+}
+
+// observeInboundConns registers a notifiee that records every inbound connection
+// at accept time, bounded to the most recent entries.
+func (s *Service) observeInboundConns() {
+	if s == nil || s.host == nil || s.host.Raw() == nil {
+		return
+	}
+	s.connNotify = &network.NotifyBundle{
+		ConnectedF: func(_ network.Network, conn network.Conn) {
+			if conn == nil || conn.Stat().Direction != network.DirInbound {
+				return
+			}
+			port, ok := portFromMultiaddr(conn.LocalMultiaddr())
+			if !ok {
+				return
+			}
+			s.connMu.Lock()
+			s.connEvents = append(s.connEvents, inboundConnEvent{
+				peer:      conn.RemotePeer(),
+				localPort: port,
+				opened:    conn.Stat().Opened,
+			})
+			if len(s.connEvents) > 128 {
+				s.connEvents = append([]inboundConnEvent(nil), s.connEvents[len(s.connEvents)-128:]...)
+			}
+			s.connMu.Unlock()
+		},
+	}
+	s.host.Raw().Network().Notify(s.connNotify)
 }
 
 // ProtocolID returns the registered stream protocol (test/telemetry helper).
