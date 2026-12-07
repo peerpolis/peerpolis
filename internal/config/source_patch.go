@@ -20,6 +20,39 @@ func formatTOMLStringArray(values []string) string {
 	return "[" + strings.Join(quoted, ", ") + "]"
 }
 
+// SourceDiscoverySettings is the subset of [source] that belongs to signed
+// discovery. It exists so a discovery-preference save can patch ONLY its own
+// keys and never revert a pending policy/limits change written by
+// SetDebridSourceConfig (Core M18.4.1).
+type SourceDiscoverySettings struct {
+	DiscoverGlobal  bool
+	AdvertiseGlobal bool
+	DiscoveryGroups []string
+	AdvertiseGroups []string
+}
+
+// PatchSourceDiscoveryConfigFile patches only the four discovery keys of the
+// [source] table, preserving every other key, comment, blank line and table. It
+// is used by SetDebridSourceDiscoveryConfig so an unrelated pending
+// SetDebridSourceConfig change survives a later discovery save.
+func PatchSourceDiscoveryConfigFile(path string, settings SourceDiscoverySettings) error {
+	desired := [][2]string{
+		{"discover_global", strconv.FormatBool(settings.DiscoverGlobal)},
+		{"advertise_global", strconv.FormatBool(settings.AdvertiseGlobal)},
+		{"discovery_groups", formatTOMLStringArray(settings.DiscoveryGroups)},
+		{"advertise_groups", formatTOMLStringArray(settings.AdvertiseGroups)},
+	}
+	preImage, mode, exists, err := readConfigFileForPatch(path)
+	if err != nil {
+		return err
+	}
+	patched, err := patchSourceKeys(splitConfigLines(preImage), desired)
+	if err != nil {
+		return err
+	}
+	return writeSourcePatchResult(path, joinConfigLines(patched), preImage, mode, exists)
+}
+
 // PatchSourceConfigFile writes the [source] table of the TOML file at path
 // without re-encoding the rest of the document: comments, blank lines, key
 // order and other tables are preserved verbatim. The caller must normalize and
@@ -34,7 +67,10 @@ func PatchSourceConfigFile(path string, cfg SourceConfig) error {
 	if err != nil {
 		return err
 	}
-	joined := joinConfigLines(patched)
+	return writeSourcePatchResult(path, joinConfigLines(patched), preImage, mode, exists)
+}
+
+func writeSourcePatchResult(path string, joined, preImage []byte, mode os.FileMode, exists bool) error {
 	if !exists {
 		dir := filepath.Dir(path)
 		if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -82,8 +118,11 @@ func sourceConfigLines(cfg SourceConfig) [][2]string {
 }
 
 func patchSourceLines(lines []configLine, cfg SourceConfig) ([]configLine, error) {
+	return patchSourceKeys(lines, sourceConfigLines(cfg))
+}
+
+func patchSourceKeys(lines []configLine, desired [][2]string) ([]configLine, error) {
 	eol := preferredLineEnding(lines)
-	desired := sourceConfigLines(cfg)
 	wanted := make(map[string]string, len(desired))
 	for _, kv := range desired {
 		wanted[kv[0]] = kv[1]

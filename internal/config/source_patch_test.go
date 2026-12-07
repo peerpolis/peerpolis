@@ -100,3 +100,38 @@ func TestPatchSourceConfigFileAppendsMissingTable(t *testing.T) {
 		t.Fatalf("unexpected trailing newline/content:\n%s", text)
 	}
 }
+
+func TestPatchSourceDiscoveryConfigFilePreservesPendingConfigKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	// Simulate a pending config.set: policy/limits already written to disk but
+	// not yet applied to the running daemon.
+	pending := SourceConfig{
+		Enabled: true, Policy: "allowlist", Allowlist: []string{"user-a"},
+		MaxFileBytes: 1 << 30, MaxConcurrentFills: 3, QueueSize: 9,
+		RequestsPerMinute: 4, MaxRequestsPerDay: 50, DailyBudgetBytes: 2 << 30,
+		DailyMaxFills: 11, RetentionSeconds: 7200, MaxCacheBytes: 1 << 30,
+		FillTimeoutSeconds: 900, VerificationGraceSeconds: 240,
+		HistoryRetentionSeconds: 86400, HistoryMaxEntries: 500,
+	}
+	pending.Normalize()
+	if err := PatchSourceConfigFile(path, pending); err != nil {
+		t.Fatalf("seed pending config: %v", err)
+	}
+	settings := SourceDiscoverySettings{DiscoverGlobal: true, DiscoveryGroups: []string{"g1"}}
+	if err := PatchSourceDiscoveryConfigFile(path, settings); err != nil {
+		t.Fatalf("patch discovery: %v", err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if !loaded.Source.Enabled || loaded.Source.Policy != "allowlist" ||
+		loaded.Source.MaxConcurrentFills != 3 || loaded.Source.QueueSize != 9 ||
+		len(loaded.Source.Allowlist) != 1 || loaded.Source.Allowlist[0] != "user-a" {
+		t.Fatalf("pending config keys were reverted: %+v", loaded.Source)
+	}
+	if !loaded.Source.DiscoverGlobal || len(loaded.Source.DiscoveryGroups) != 1 ||
+		loaded.Source.DiscoveryGroups[0] != "g1" || loaded.Source.AdvertiseGlobal {
+		t.Fatalf("discovery keys not patched: %+v", loaded.Source)
+	}
+}

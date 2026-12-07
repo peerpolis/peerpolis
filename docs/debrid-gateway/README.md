@@ -160,6 +160,12 @@ secret can derive/subscribe/publish, so membership is the access control and no
 group ID appears on the public topic. Public-tier groups (no secret) and groups
 that are not joined are skipped.
 
+**Discovery saves are key-scoped (M18.4.1):** `SetDebridSourceDiscoveryConfig`
+patches only `discover_global`, `advertise_global`, `discovery_groups` and
+`advertise_groups`. It never re-renders the table, so a pending
+`SetDebridSourceConfig` policy/limits change waiting for a daemon restart is
+preserved.
+
 ## Verification and retention
 
 * Owner: the existing ingest verifies pieces before marking/seeding. Only a

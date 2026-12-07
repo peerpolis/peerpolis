@@ -49,13 +49,16 @@ func (s *GRPCServer) SetDebridSourceDiscoveryConfig(ctx context.Context, req *pb
 		append([]string(nil), req.GetDiscoveryGroups()...), append([]string(nil), req.GetAdvertiseGroups()...))
 	warnings := discoveryWarnings(applied.DiscoverGlobal, applied.AdvertiseGlobal)
 	if path := strings.TrimSpace(s.debridSourceConfigPath); path != "" {
-		cfg := sourceConfigFromService(s.debridSource.PublicConfig())
-		cfg.DiscoverGlobal = applied.DiscoverGlobal
-		cfg.AdvertiseGlobal = applied.AdvertiseGlobal
-		cfg.DiscoveryGroups = append([]string(nil), applied.DiscoveryGroups...)
-		cfg.AdvertiseGroups = append([]string(nil), applied.AdvertiseGroups...)
-		cfg.Normalize()
-		if err := config.PatchSourceConfigFile(path, cfg); err != nil {
+		// Core M18.4.1: patch only the discovery keys. Re-rendering the whole
+		// [source] table from the RUNNING config would revert a pending
+		// SetDebridSourceConfig change that is waiting for a daemon restart.
+		settings := config.SourceDiscoverySettings{
+			DiscoverGlobal:  applied.DiscoverGlobal,
+			AdvertiseGlobal: applied.AdvertiseGlobal,
+			DiscoveryGroups: append([]string(nil), applied.DiscoveryGroups...),
+			AdvertiseGroups: append([]string(nil), applied.AdvertiseGroups...),
+		}
+		if err := config.PatchSourceDiscoveryConfigFile(path, settings); err != nil {
 			warnings = append(warnings, "the discovery preference is active for this process but could not be persisted: restart will revert it")
 		}
 	} else {
