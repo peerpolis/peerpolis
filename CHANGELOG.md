@@ -9,7 +9,7 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ### Changed
 
-- Artifact builds are deferred to milestone readiness and landing: `make verify` runs the full verification loop and writes a tree-keyed marker, `scripts/milestone.sh finish` refuses to land without it, and the `post-merge` landing build refreshes `bin/*`. The per-commit `post-commit` hook is removed because a rebase replays it once per commit (and `git commit --amend` fires it too); `PEERPOLIS_SKIP_VERIFY_GATE=1` and `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` remain emergency-only escape hatches.
+- Artifact builds are deferred to milestone readiness and landing: `make verify` runs diff-aware verification via `scripts/verify-smart.sh` (computing direct + reverse-dependent Go packages against `main`, keeping Go test caching active locally, and falling back to full uncached runs via `make verify-full` or `VERIFY_FULL=1`), `scripts/milestone.sh finish` refuses to land without `.verify-state`, and `post-merge` refreshes `bin/*` in a single `go build -o bin/ ./cmd/...` pass (skipping rebuilds on docs/tests/scripts-only landings when binaries already exist). The per-commit `post-commit` hook is removed because a rebase replays it once per commit (and `git commit --amend` fires it too); `PEERPOLIS_SKIP_VERIFY_GATE=1` and `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` remain emergency-only escape hatches.
 
 ### Fixed
 

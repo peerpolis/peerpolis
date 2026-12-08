@@ -4,8 +4,9 @@ PROTO_FILES := $(PROTO_DIR)/peerpolis/v1/core.proto $(PROTO_DIR)/peerpolis/v1/ap
 
 COMMANDS := peerpolisd peerpolis-cli peerpolis-relay peerpolis-tui
 PLATFORMS := linux/amd64 linux/arm64 windows/amd64 darwin/arm64
+TEST_COUNT ?=
 
-.PHONY: proto proto-check version version-check version-check-test version-surfaces build bin test test-race fmt vet check clean cross-check chaos-test chaos-docker release-build verify hooks-install milestone-start milestone-status milestone-finish milestone-abort workflow-test
+.PHONY: proto proto-check version version-check version-check-test version-surfaces build bin test test-cold test-race test-race-cold fmt vet check clean cross-check chaos-test chaos-docker release-build verify verify-full hooks-install milestone-start milestone-status milestone-finish milestone-abort workflow-test
 
 proto:
 	@mkdir -p pkg/protocol/v1
@@ -55,11 +56,18 @@ milestone-abort:
 
 workflow-test:
 	./scripts/milestone-workflow-test.sh
+	./scripts/verify-smart-test.sh
 
 test:
+	CGO_ENABLED=0 go test $(TEST_COUNT) ./...
+
+test-cold:
 	CGO_ENABLED=0 go test -count=1 ./...
 
 test-race:
+	go test -race $(TEST_COUNT) ./pkg/... ./internal/... ./cmd/... ./testbed/...
+
+test-race-cold:
 	go test -race -count=1 ./pkg/... ./internal/... ./cmd/... ./testbed/...
 
 fmt:
@@ -70,7 +78,12 @@ vet:
 
 check: proto version-check build test test-race vet
 
-verify: check bin
+verify:
+	./scripts/verify-smart.sh
+	./scripts/verify-state.sh write bin
+
+verify-full:
+	VERIFY_FULL=1 TEST_COUNT=-count=1 $(MAKE) check bin
 	./scripts/verify-state.sh write bin
 
 cross-check:

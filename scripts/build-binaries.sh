@@ -43,7 +43,9 @@ else
 fi
 LDFLAGS="-X github.com/peerpolis/peerpolis/internal/version.Commit=${COMMIT} -X github.com/peerpolis/peerpolis/internal/version.BuildDate=${BUILD_DATE}"
 
+echo "==> go build -trimpath -buildvcs=false -ldflags \"${LDFLAGS}\" -o ${BIN_DIR}/ ./cmd/..."
+PKGS=()
 for cmd in "${COMMANDS[@]}"; do
-  echo "==> go build -trimpath -buildvcs=false -ldflags \"${LDFLAGS}\" -o ${BIN_DIR}/${cmd} ./cmd/${cmd}"
-  go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o "${BIN_DIR}/${cmd}" "./cmd/${cmd}"
+  PKGS+=("./cmd/${cmd}")
 done
+go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o "${BIN_DIR}/" "${PKGS[@]}"

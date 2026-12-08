@@ -30,7 +30,38 @@ mkdir -p "${BIN_DIR}"
 status=0
 {
   echo "landing build at $(git rev-parse --short HEAD) ($(git show -s --format=%s HEAD))"
-  ./scripts/build-binaries.sh
+  skip_build=0
+  all_bins=1
+  for cmd in peerpolisd peerpolis-cli peerpolis-relay peerpolis-tui; do
+    if [[ ! -x "${BIN_DIR}/${cmd}" ]]; then
+      all_bins=0
+      break
+    fi
+  done
+  if [[ "${all_bins}" -eq 1 ]] && git rev-parse -q --verify ORIG_HEAD >/dev/null 2>&1; then
+    changed="$(git diff --name-only ORIG_HEAD HEAD 2>/dev/null || true)"
+    if [[ -n "${changed}" ]]; then
+      needs_bin=0
+      while IFS= read -r path; do
+        [[ -n "${path}" ]] || continue
+        case "${path}" in
+          *.md|docs/*|*_test.go|testbed/*|.github/*|scripts/*|packaging/*) ;;
+          *)
+            needs_bin=1
+            break
+            ;;
+        esac
+      done <<< "${changed}"
+      if [[ "${needs_bin}" -eq 0 ]]; then
+        skip_build=1
+      fi
+    fi
+  fi
+  if [[ "${skip_build}" -eq 1 ]]; then
+    echo "landing build: skipped binary rebuild (docs/tests/scripts-only diff; existing ${BIN_DIR}/* kept)"
+  else
+    ./scripts/build-binaries.sh
+  fi
   echo "landing build OK"
 } 2>&1 | tee "${LOG}" || status=${PIPESTATUS[0]}
 
