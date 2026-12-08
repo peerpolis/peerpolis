@@ -13,7 +13,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -766,44 +765,11 @@ func (s *Service) ensureAutoCacheCapacity(ctx context.Context, addBytes uint64) 
 	if !cfg.AutoCacheEnabled || limit == 0 {
 		return nil
 	}
-	pins, _, err := s.library.ListPins(ctx, library.PinAutoCache, "", 10000)
-	if err != nil {
-		return fmt.Errorf("archive auto-cache: list pins: %w", err)
-	}
-	sort.Slice(pins, func(i, j int) bool { return pins[i].CreatedAt < pins[j].CreatedAt })
-	var used uint64
-	for i := range pins {
-		if pins[i].Item != nil && pins[i].Item.SizeBytes > 0 {
-			used += uint64(pins[i].Item.SizeBytes)
-		}
-	}
-	if used+addBytes <= limit {
-		return nil
-	}
-	for i := range pins {
-		if used+addBytes <= limit {
-			break
-		}
-		pin := &pins[i]
-		if pin.Item == nil || pin.Item.SizeBytes <= 0 {
-			continue
-		}
-		if s.activePath != nil {
-			if abs, aerr := s.library.AbsPath(pin.Item); aerr == nil && s.activePath(abs) {
-				continue
-			}
-		}
-		n, uerr := s.library.Unpin(ctx, []string{pin.PinID})
-		if uerr != nil || n == 0 {
-			continue
-		}
-		used -= uint64(pin.Item.SizeBytes)
-		_, _ = s.library.DeleteContentIfUnreferenced(ctx, pin.ContentID)
-	}
-	if used+addBytes > limit {
+	err := s.library.EnsureAutoCacheCapacity(ctx, limit, addBytes, s.activePath)
+	if errors.Is(err, library.ErrAutoCacheBudgetExceeded) {
 		return fmt.Errorf("%w: auto_cache_max_total_bytes %d would be exceeded", ErrAutoCacheFull, limit)
 	}
-	return nil
+	return err
 }
 
 func (s *Service) seedIfEligible(ctx context.Context, job *Job, item Item) {

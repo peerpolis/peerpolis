@@ -43,6 +43,7 @@ type Paths struct {
 	StreamCacheDir  string
 	ArchiveCacheDir string
 	LibraryDir      string
+	ToolsDir        string
 	ConfigPath      string
 	GRPCSocketPath  string
 }
@@ -143,6 +144,7 @@ func ResolvePathsWithOverrides(baseDir string, ov StoragePathOverrides) (Paths, 
 		StreamCacheDir:  streamCacheDir,
 		ArchiveCacheDir: archiveCacheDir,
 		LibraryDir:      libraryDir,
+		ToolsDir:        filepath.Join(absDataDir, "tools"),
 		ConfigPath:      filepath.Join(absDataDir, "config.toml"),
 		GRPCSocketPath:  socketPath,
 	}, nil
@@ -356,6 +358,7 @@ type Config struct {
 	Source    SourceConfig    `toml:"source"`
 	Archive   ArchiveConfig   `toml:"archive"`
 	Library   LibraryConfig   `toml:"library"`
+	YouTube   YouTubeConfig   `toml:"youtube"`
 }
 
 // Normalize fills defaults across all config sections and enforces the
@@ -369,6 +372,7 @@ func (c *Config) Normalize() {
 	c.Library.Normalize()
 	c.Archive.Normalize()
 	c.Archive.AutoCacheMaxTotalBytes = c.Library.AutoPromoteMaxTotalBytes
+	c.YouTube.Normalize()
 }
 
 // Validate checks all config sections and cross-section invariants.
@@ -385,9 +389,16 @@ func (c Config) Validate() error {
 	if err := c.Library.Validate(); err != nil {
 		return err
 	}
+	if err := c.YouTube.Validate(); err != nil {
+		return err
+	}
 	if c.Archive.AutoCacheEnabled && c.Archive.AutoCacheMaxAlbumBytes > c.Library.AutoPromoteMaxTotalBytes {
 		return fmt.Errorf("archive.auto_cache_max_album_bytes %d: must be <= library.auto_promote_max_total_bytes %d",
 			c.Archive.AutoCacheMaxAlbumBytes, c.Library.AutoPromoteMaxTotalBytes)
+	}
+	if c.YouTube.Enabled && c.YouTube.AutoCacheEnabled && c.YouTube.AutoCacheMaxAlbumBytes > c.Library.AutoPromoteMaxTotalBytes {
+		return fmt.Errorf("youtube.auto_cache_max_album_bytes %d: must be <= library.auto_promote_max_total_bytes %d",
+			c.YouTube.AutoCacheMaxAlbumBytes, c.Library.AutoPromoteMaxTotalBytes)
 	}
 	return nil
 }
@@ -882,6 +893,7 @@ func DefaultConfig() Config {
 			FillTimeoutSeconds: DefaultSourceFillTimeoutSeconds,
 		},
 		Library: DefaultLibraryConfig(),
+		YouTube: DefaultYouTubeConfig(),
 		Archive: ArchiveConfig{
 			Enabled:                  false,
 			DefaultTransport:         DefaultArchiveDefaultTransport,

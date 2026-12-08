@@ -32,6 +32,7 @@ import (
 	"github.com/peerpolis/peerpolis/internal/source"
 	"github.com/peerpolis/peerpolis/internal/storage"
 	"github.com/peerpolis/peerpolis/internal/version"
+	"github.com/peerpolis/peerpolis/internal/youtubesource"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"golang.org/x/sync/errgroup"
 )
@@ -74,9 +75,12 @@ type Node struct {
 	debridSource     *source.Service
 	library          *library.Service
 	archive          *archive.Service
+	youtube          *youtubesource.Service
 
 	archiveMu     sync.RWMutex
 	archiveCfg    config.ArchiveConfig
+	youtubeMu     sync.RWMutex
+	youtubeCfg    config.YouTubeConfig
 	libraryMu     sync.RWMutex
 	libraryPolicy config.LibraryConfig
 
@@ -309,6 +313,22 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 			WithConfigApplier(n.setArchiveConfig).
 			WithAutoCacheBudget(n.effectiveAutoCacheMaxTotalBytes).
 			WithActivePath(func(absPath string) bool { return nodeActiveStoragePath(n, absPath) })
+	}
+
+	n.youtubeMu.Lock()
+	n.youtubeCfg = fileCfg.YouTube
+	n.youtubeMu.Unlock()
+	if ytHTTP, yerr := youtubeHTTPClient(fileCfg.YouTube); yerr != nil {
+		return nil, fmt.Errorf("init youtube HTTP client: %w", yerr)
+	} else {
+		ytStore := youtubesource.NewStore(n.db)
+		n.youtube = youtubesource.NewService(ctx, n.youtubeConfig, ytHTTP, ytStore, n.library, paths, logger).
+			WithConfigApplier(n.setYouTubeConfig).
+			WithAutoCacheBudget(n.effectiveAutoCacheMaxTotalBytes).
+			WithActivePath(func(absPath string) bool { return nodeActiveStoragePath(n, absPath) })
+		if rerr := n.youtube.RecoverInterrupted(ctx); rerr != nil {
+			logger.Warn("youtube interrupted job recovery failed", "err", rerr)
+		}
 	}
 
 	initialBWPolicy := loadInitialBandwidthPolicy(ctx, n.repo, fileCfg.Bandwidth)
@@ -637,6 +657,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		Bandwidth:       bandwidthGov,
 		Storage:         &storageTelemetryAdapter{gc: storageGC, repo: n.repo},
 		Library:         &libraryTelemetryAdapter{node: n},
+		YouTube:         &youtubeTelemetryAdapter{node: n},
 		HeadlessSeedbox: headlessSeedbox,
 		MetricsAddrFunc: n.MetricsAddr,
 	})
@@ -775,6 +796,10 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		n.archive.SetStreamBaseURL(httpStreamSrv.BaseURL())
 		httpStreamSrv.AttachArchiveStream(n.archive)
 	}
+	if n.youtube != nil {
+		n.youtube.SetStreamBaseURL(httpStreamSrv.BaseURL())
+		httpStreamSrv.AttachYouTubeStream(n.youtube)
+	}
 
 	enableStremio := cfg.EnableStremioBridge || fileCfg.Stremio.Enabled
 	stremioToken := strings.TrimSpace(cfg.StremioToken)
@@ -834,6 +859,9 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	grpcSrv.SetLibraryPolicyApplier(n.applyLibraryPolicy)
 	if n.archive != nil {
 		grpcSrv.AttachArchive(n.archive, paths.ConfigPath)
+	}
+	if n.youtube != nil {
+		grpcSrv.AttachYouTube(n.youtube, paths.ConfigPath)
 	}
 	grpcSrv.SetProtectedPaths(protectedSharePaths(paths))
 	storageCfgSvc, err := storage.NewStorageConfigService(storage.StorageConfigServiceConfig{
@@ -1074,6 +1102,10 @@ func (n *Node) closeResources(ctx context.Context) error {
 	if n.archive != nil {
 		n.archive.Close()
 		n.archive = nil
+	}
+	if n.youtube != nil {
+		n.youtube.Close()
+		n.youtube = nil
 	}
 	if n.grpcSrv != nil {
 		n.grpcSrv.Stop()
@@ -1523,6 +1555,45 @@ func archiveHTTPClient(cfg config.ArchiveConfig) (*httpsource.Client, error) {
 			Mode: cfg.HTTPPolicy.Mode, Allowlist: append([]string(nil), cfg.HTTPPolicy.Allowlist...),
 			Denylist:     append([]string(nil), cfg.HTTPPolicy.Denylist...),
 			AllowPrivate: cfg.HTTPPolicy.AllowPrivate, AllowLoopbackHTTP: cfg.HTTPPolicy.AllowLoopback,
+		},
+	})
+}
+
+func (n *Node) youtubeConfig() config.YouTubeConfig {
+	n.youtubeMu.RLock()
+	defer n.youtubeMu.RUnlock()
+	return n.youtubeCfg
+}
+
+func (n *Node) setYouTubeConfig(cfg config.YouTubeConfig) {
+	n.youtubeMu.Lock()
+	n.youtubeCfg = cfg
+	n.youtubeMu.Unlock()
+}
+
+func youtubeHTTPClient(cfg config.YouTubeConfig) (*httpsource.Client, error) {
+	ua := strings.TrimSpace(cfg.UserAgent)
+	if ua == "" {
+		release := strings.TrimSuffix(version.Version, "+dev")
+		ua = "PeerPolis/" + release + " (+https://github.com/peerpolis/peerpolis)"
+	}
+	maxBytes := cfg.MaxFileBytes
+	if maxBytes == 0 {
+		maxBytes = config.DefaultYouTubeMaxFileBytes
+	}
+	return httpsource.New(httpsource.Config{
+		UserAgent: ua,
+		Timeout:   60 * time.Second,
+		MaxBytes:  maxBytes,
+		Policy: httpsource.Policy{
+			Mode: "allowlist",
+			Allowlist: []string{
+				"*.googlevideo.com",
+				"*.youtube.com",
+				"*.ytimg.com",
+				"googlevideo.com",
+				"youtube.com",
+			},
 		},
 	})
 }

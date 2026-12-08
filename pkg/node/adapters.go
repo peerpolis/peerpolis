@@ -474,6 +474,32 @@ func (a *libraryTelemetryAdapter) LibraryTelemetry(ctx context.Context) (diag.Li
 	return snap, nil
 }
 
+type youtubeTelemetryAdapter struct {
+	node *Node
+}
+
+func (a *youtubeTelemetryAdapter) YouTubeTelemetry(ctx context.Context) (diag.YouTubeTelemetrySnapshot, error) {
+	if a == nil || a.node == nil || a.node.youtube == nil {
+		return diag.YouTubeTelemetrySnapshot{}, nil
+	}
+	t := a.node.youtube.Telemetry(ctx)
+	return diag.YouTubeTelemetrySnapshot{
+		Enabled:              t.Enabled,
+		CapabilityState:      t.CapabilityState,
+		YtDlpVersion:         t.YtDlpVersion,
+		FFmpegAvailable:      t.FFmpegAvailable,
+		ActiveJobs:           t.ActiveJobs,
+		QueuedJobs:           t.QueuedJobs,
+		SearchesTotal:        t.SearchesTotal,
+		SearchFailuresTotal:  t.SearchFailuresTotal,
+		DownloadsReadyTotal:  t.DownloadsReadyTotal,
+		DownloadsErrorTotal:  t.DownloadsErrorTotal,
+		BytesDownloaded:      t.BytesDownloaded,
+		RateLimitedTotal:     t.RateLimitedTotal,
+		StreamRefreshesTotal: t.StreamRefreshesTotal,
+	}, nil
+}
+
 // Milestone 9 adapter bridging internal/session.GroupDirectory to storage.Repository.
 type sessionGroupDirectoryAdapter struct {
 	repo *storage.Repository

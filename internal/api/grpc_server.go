@@ -30,6 +30,7 @@ import (
 	"github.com/peerpolis/peerpolis/internal/source"
 	"github.com/peerpolis/peerpolis/internal/storage"
 	"github.com/peerpolis/peerpolis/internal/version"
+	"github.com/peerpolis/peerpolis/internal/youtubesource"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -71,6 +72,8 @@ type GRPCServer struct {
 	library                     *library.Service
 	archive                     *archive.Service
 	archiveConfigPath           string
+	youtube                     *youtubesource.Service
+	youtubeConfigPath           string
 	libraryConfigPath           string
 	libraryMu                   sync.RWMutex
 	libraryPolicy               config.LibraryConfig
@@ -174,6 +177,12 @@ func (s *GRPCServer) SetLibraryPolicyApplier(fn func(config.LibraryConfig) error
 func (s *GRPCServer) AttachArchive(svc *archive.Service, configPath string) {
 	s.archive = svc
 	s.archiveConfigPath = strings.TrimSpace(configPath)
+}
+
+// AttachYouTube wires the Milestone 20.3 YouTube Music source engine into the RPC surface.
+func (s *GRPCServer) AttachYouTube(svc *youtubesource.Service, configPath string) {
+	s.youtube = svc
+	s.youtubeConfigPath = strings.TrimSpace(configPath)
 }
 
 // AttachSessionManager wires the Milestone 9 ephemeral Listening Party Manager into the gRPC server.

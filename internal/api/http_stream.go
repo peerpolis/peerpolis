@@ -43,6 +43,11 @@ type ArchiveStreamOpener interface {
 	OpenStreamReader(ctx context.Context, token string) (io.ReadSeekCloser, int64, string, error)
 }
 
+// YouTubeStreamOpener abstracts the YouTube Music loopback stream proxy (M20.3).
+type YouTubeStreamOpener interface {
+	OpenStreamReader(ctx context.Context, token string) (io.ReadSeekCloser, int64, string, error)
+}
+
 // HTTPStreamConfig configures the local HTTP/1.1 Range media streaming proxy.
 type HTTPStreamConfig struct {
 	ListenAddr         string
@@ -60,6 +65,7 @@ type HTTPStreamServer struct {
 	opener           StreamOpener
 	externalOpener   ExternalStreamOpener
 	archiveOpener    ArchiveStreamOpener
+	youtubeOpener    YouTubeStreamOpener
 	stremioBridge    *StremioBridge
 	allowNonLoopback bool
 	server           *http.Server
@@ -157,6 +163,7 @@ func NewHTTPStreamServer(opener StreamOpener, cfg HTTPStreamConfig) (*HTTPStream
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/stream/archive/", s.handleArchiveStream)
+	mux.HandleFunc("/stream/youtube/", s.handleYouTubeStream)
 	mux.HandleFunc("/stream/external/", s.handleExternalStream)
 	mux.HandleFunc("/stream/", s.handleStream)
 	mux.HandleFunc("/stremio/", s.handleStremio)
@@ -171,6 +178,11 @@ func NewHTTPStreamServer(opener StreamOpener, cfg HTTPStreamConfig) (*HTTPStream
 // AttachArchiveStream wires the archive HTTP loopback proxy into this server.
 func (s *HTTPStreamServer) AttachArchiveStream(opener ArchiveStreamOpener) {
 	s.archiveOpener = opener
+}
+
+// AttachYouTubeStream wires the M20.3 YouTube Music HTTP loopback proxy into this server.
+func (s *HTTPStreamServer) AttachYouTubeStream(opener YouTubeStreamOpener) {
+	s.youtubeOpener = opener
 }
 
 // AttachStremioBridge mounts an opt-in StremioBridge onto this loopback HTTPStreamServer.
@@ -530,16 +542,30 @@ func (a *StreamCatalogAdapter) ResolveStreamFile(ctx context.Context, groupID st
 // RFC 9110 Range support. Tokens are random and short-lived; the upstream URL is
 // never exposed to the client.
 func (s *HTTPStreamServer) handleArchiveStream(w http.ResponseWriter, r *http.Request) {
-	if s.archiveOpener == nil {
+	serveLoopbackTokenStream(w, r, "/stream/archive/", "archive.bin", s.archiveOpener)
+}
+
+// handleYouTubeStream serves a YouTube Music audio stream or canonical library
+// file through a loopback token with RFC 9110 Range support.
+func (s *HTTPStreamServer) handleYouTubeStream(w http.ResponseWriter, r *http.Request) {
+	serveLoopbackTokenStream(w, r, "/stream/youtube/", "youtube.m4a", s.youtubeOpener)
+}
+
+type tokenStreamOpener interface {
+	OpenStreamReader(ctx context.Context, token string) (io.ReadSeekCloser, int64, string, error)
+}
+
+func serveLoopbackTokenStream(w http.ResponseWriter, r *http.Request, prefix, fallbackName string, opener tokenStreamOpener) {
+	if opener == nil {
 		http.NotFound(w, r)
 		return
 	}
-	token := strings.TrimPrefix(r.URL.Path, "/stream/archive/")
+	token := strings.TrimPrefix(r.URL.Path, prefix)
 	if token == "" || strings.Contains(token, "/") || len(token) != 32 {
 		http.NotFound(w, r)
 		return
 	}
-	reader, size, mime, err := s.archiveOpener.OpenStreamReader(r.Context(), token)
+	reader, size, mime, err := opener.OpenStreamReader(r.Context(), token)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -549,12 +575,13 @@ func (s *HTTPStreamServer) handleArchiveStream(w http.ResponseWriter, r *http.Re
 		w.Header().Set("Content-Type", mime)
 	}
 	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if size <= 0 {
-		http.Error(w, "archive stream unavailable", http.StatusBadGateway)
+		http.Error(w, "stream unavailable", http.StatusBadGateway)
 		return
 	}
-	http.ServeContent(w, r, "archive.bin", time.Time{}, &sizeReadSeeker{reader: reader, size: size})
+	http.ServeContent(w, r, fallbackName, time.Time{}, &sizeReadSeeker{reader: reader, size: size})
 }
 
 // sizeReadSeeker adapts a reader to http.ServeContent and reports the known size.

@@ -19,6 +19,30 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 
 
+## [0.35.0] - 2026-12-08
+
+### Milestone
+
+Milestone 20.3 — YouTube Music Source Engine
+([SPEC.md §8 M20.3](SPEC.md#milestone-203-core-repo-youtube-music-source-engine)).
+
+### Added
+
+- Core M20.3 YouTube Music source engine (`internal/youtubesource/`) wrapping `github.com/lrstanley/go-ytdlp` (`v1.6.1`, MIT, `CGO_ENABLED=0`) with typed fluent builder invocations only (never `RunRaw`/`BuildCommandRaw`).
+- Binary lifecycle management (`internal/youtubesource/binary.go`): discovery precedence (`[youtube].binary_path` → `<data_dir>/tools/yt-dlp[.exe]` → `PATH`), bounded `--version` capability probing (`ready`, `missing`, `outdated`, `invalid_binary`, `disabled`), optional `ffmpeg` detection with graceful native `m4a`/`opus` fallback, and explicit checksum-verified installation (`InstallYouTubeBinary`).
+- Two-stage search & album extraction (`internal/youtubesource/search.go`, `match.go`): sanitized `ytsearchN:` and playlist extraction, Stage-2 parallel shortlist hydration, `- Topic` and noise-tag normalization, duration/live/availability filtering, and zero upstream CDN URL exposure.
+- Durable YouTube job ledger (`internal/storage/migrations/012_youtube_source.sql`, `internal/youtubesource/store.go`, `download.go`): `youtube_items`, `youtube_jobs`, and `youtube_job_files` with active-job deduplication (`idx_youtube_jobs_active`), bounded concurrency/rate-limiting/retries, process-group cancellation, restart-interrupted recovery, container magic-byte verification, BEP 52 `pieces_root` hashing (`indexer.ComputeFilePiecesRoot`), and `library.Service.IngestStaged` ingestion under `OriginYouTubeMusic = "youtube_music"`.
+- Shared unified `auto_cache` budget enforcement (`internal/library/auto_cache.go`) reused by both `internal/archive` and `internal/youtubesource`.
+- Loopback Range streaming (`internal/youtubesource/stream.go`, `/stream/youtube/<token>` in `internal/api/http_stream.go`) with library-first fast path and transparent 403/expiry single-flight URL refresh over allowlisted `httpsource.Client`.
+- 14 additive `DaemonService` RPCs (`ProbeYouTube`, `InstallYouTubeBinary`, `SearchYouTube`, `GetYouTubeAlbum`, `OpenYouTubeStream`, `StartYouTubeDownload`, `GetYouTubeJob`, `ListYouTubeJobs`, `CancelYouTubeJob`, `RetryYouTubeJob`, `RemoveYouTubeDownload`, `WatchYouTubeJobs`, `GetYouTubeConfig`, `SetYouTubeConfig`), `[youtube]` TOML configuration & comment-preserving patcher (`internal/config/youtube.go`, `youtube_patch.go`), privacy-safe `GetDiagnosticsResponse.youtube` and Prometheus `peerpolis_youtube_*` metrics (`internal/diag/`), and `peerpolis-cli youtube` subcommands (`cmd/peerpolis-cli/youtube.go`).
+- Hermetic fake `yt-dlp` test suites across `internal/config/`, `internal/youtubesource/`, `internal/api/`, `pkg/node/`, and `cmd/peerpolis-cli/` (zero live network).
+
+### Verification
+
+- `make proto-check`, `make version-check`, `CGO_ENABLED=0 go build ./...`, `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...`, `CGO_ENABLED=0 go test -count=1 ./...`, `go test -race -count=1 ./internal/... ./cmd/... ./pkg/...`, `gofmt -s -w .`, `go vet ./...`, and `make verify` pass.
+
+
+
 ## [0.34.0] - 2026-12-07
 
 ### Milestone

@@ -50,6 +50,8 @@ const (
 	// OriginArchiveOrg marks content ingested from an archive.org item (external
 	// HTTP, ZIP or archive torrent transport).
 	OriginArchiveOrg Origin = "archive_org"
+	// OriginYouTubeMusic marks content ingested from the YouTube Music source engine.
+	OriginYouTubeMusic Origin = "youtube_music"
 )
 
 // State is the observed availability of one library item.

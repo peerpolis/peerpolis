@@ -198,6 +198,9 @@ func run(args []string, out io.Writer) error {
 	case "archive":
 		return runArchiveCommand(ctx, client, rest[1:], asJSON, out)
 
+	case "youtube":
+		return runYouTubeCommand(ctx, client, rest[1:], asJSON, out)
+
 	case "source":
 		return runSourceCommand(ctx, client, rest[1:], asJSON, out)
 

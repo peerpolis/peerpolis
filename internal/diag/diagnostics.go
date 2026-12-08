@@ -167,6 +167,28 @@ type LibraryTelemetryProvider interface {
 	LibraryTelemetry(ctx context.Context) (LibraryTelemetrySnapshot, error)
 }
 
+// YouTubeTelemetrySnapshot holds privacy-safe Core M20.3 YouTube telemetry.
+type YouTubeTelemetrySnapshot struct {
+	Enabled              bool
+	CapabilityState      string
+	YtDlpVersion         string
+	FFmpegAvailable      bool
+	ActiveJobs           uint64
+	QueuedJobs           uint64
+	SearchesTotal        uint64
+	SearchFailuresTotal  uint64
+	DownloadsReadyTotal  uint64
+	DownloadsErrorTotal  uint64
+	BytesDownloaded      uint64
+	RateLimitedTotal     uint64
+	StreamRefreshesTotal uint64
+}
+
+// YouTubeTelemetryProvider supplies bounded Core M20.3 telemetry.
+type YouTubeTelemetryProvider interface {
+	YouTubeTelemetry(ctx context.Context) (YouTubeTelemetrySnapshot, error)
+}
+
 // CollectorConfig wires read-only subsystem telemetry providers into Collector.
 type CollectorConfig struct {
 	Network         NetworkTelemetryProvider
@@ -178,6 +200,7 @@ type CollectorConfig struct {
 	Bandwidth       BandwidthTelemetryProvider
 	Storage         StorageTelemetryProvider
 	Library         LibraryTelemetryProvider
+	YouTube         YouTubeTelemetryProvider
 	HeadlessSeedbox bool
 	MetricsAddrFunc func() string
 }
@@ -218,6 +241,7 @@ type DiagnosticsSnapshot struct {
 	ConnectionsLimit          uint32
 	TrackersLimit             uint32
 	LibraryPromotion          *LibraryTelemetrySnapshot
+	YouTube                   *YouTubeTelemetrySnapshot
 }
 
 // Collector aggregates live telemetry across network, search, data, bandwidth, and storage subsystems.
@@ -231,6 +255,7 @@ type Collector struct {
 	bandwidth       BandwidthTelemetryProvider
 	storage         StorageTelemetryProvider
 	library         LibraryTelemetryProvider
+	youtube         YouTubeTelemetryProvider
 	headlessSeedbox bool
 	metricsAddrFunc func() string
 }
@@ -247,6 +272,7 @@ func NewCollector(cfg CollectorConfig) *Collector {
 		bandwidth:       cfg.Bandwidth,
 		storage:         cfg.Storage,
 		library:         cfg.Library,
+		youtube:         cfg.YouTube,
 		headlessSeedbox: cfg.HeadlessSeedbox,
 		metricsAddrFunc: cfg.MetricsAddrFunc,
 	}
@@ -372,6 +398,11 @@ func (c *Collector) SnapshotPage(ctx context.Context, opts PageOptions) (*Diagno
 			snap.LibraryPromotion = &lt
 		}
 	}
+	if c.youtube != nil {
+		if yt, err := c.youtube.YouTubeTelemetry(ctx); err == nil {
+			snap.YouTube = &yt
+		}
+	}
 
 	snap.ConnectionsLimit = effective.ConnectionsLimit
 	snap.TrackersLimit = effective.TrackersLimit
@@ -468,6 +499,28 @@ func (s *DiagnosticsSnapshot) ToProto() *pbv1.GetDiagnosticsResponse {
 		ConnectionsLimit:          s.ConnectionsLimit,
 		TrackersLimit:             s.TrackersLimit,
 		LibraryPromotion:          libraryPromotionToProto(s.LibraryPromotion),
+		Youtube:                   youtubeTelemetryToProto(s.YouTube),
+	}
+}
+
+func youtubeTelemetryToProto(yt *YouTubeTelemetrySnapshot) *pbv1.YouTubeTelemetry {
+	if yt == nil {
+		return nil
+	}
+	return &pbv1.YouTubeTelemetry{
+		Enabled:              yt.Enabled,
+		CapabilityState:      yt.CapabilityState,
+		YtDlpVersion:         yt.YtDlpVersion,
+		FfmpegAvailable:      yt.FFmpegAvailable,
+		ActiveJobs:           yt.ActiveJobs,
+		QueuedJobs:           yt.QueuedJobs,
+		SearchesTotal:        yt.SearchesTotal,
+		SearchFailuresTotal:  yt.SearchFailuresTotal,
+		DownloadsReadyTotal:  yt.DownloadsReadyTotal,
+		DownloadsErrorTotal:  yt.DownloadsErrorTotal,
+		BytesDownloaded:      yt.BytesDownloaded,
+		RateLimitedTotal:     yt.RateLimitedTotal,
+		StreamRefreshesTotal: yt.StreamRefreshesTotal,
 	}
 }
 

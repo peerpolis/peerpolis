@@ -442,6 +442,38 @@ func choosePieceLength(requested uint32, totalSize int64) (uint32, error) {
 	}
 }
 
+// ComputeFilePiecesRoot computes the 32-byte BEP 52 Merkle root for a regular
+// non-empty file using PeerPolis's canonical piece-length selection.
+func ComputeFilePiecesRoot(ctx context.Context, filePath string) ([]byte, error) {
+	info, err := os.Stat(filePath)
+	if err != nil {
+		return nil, fmt.Errorf("pieces_root stat %q: %w", filePath, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("pieces_root %q: not a regular file", filePath)
+	}
+	if info.Size() == 0 {
+		return nil, nil
+	}
+	pieceLen, err := choosePieceLength(0, info.Size())
+	if err != nil {
+		return nil, err
+	}
+	sf := scannedFile{
+		absPath: filePath,
+		size:    info.Size(),
+	}
+	if err := hashFileBEP52(ctx, &sf, int64(pieceLen)); err != nil {
+		return nil, err
+	}
+	if !sf.hasRoot {
+		return nil, nil
+	}
+	root := make([]byte, sha256.Size)
+	copy(root, sf.piecesRoot[:])
+	return root, nil
+}
+
 // hashFileBEP52 computes the BEP 52 SHA-256 Merkle root and piece layer hashes for a single file.
 func hashFileBEP52(ctx context.Context, sf *scannedFile, pieceLength int64) error {
 	if sf.size == 0 {

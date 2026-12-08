@@ -460,6 +460,7 @@ func RenderNodeMetrics(snap *DiagnosticsSnapshot) string {
 	fmt.Fprintf(&b, "peerpolis_headless_seedbox %d\n", seedboxVal)
 
 	renderLibraryPromotionMetrics(&b, snap.LibraryPromotion)
+	renderYouTubeMetrics(&b, snap.YouTube)
 
 	return b.String()
 }
@@ -633,6 +634,55 @@ func renderLibraryPromotionMetrics(b *strings.Builder, lt *LibraryTelemetrySnaps
 	b.WriteString("# HELP peerpolis_library_auto_cache_evicted_bytes_total Bytes reclaimed by auto_cache pin evictions.\n")
 	b.WriteString("# TYPE peerpolis_library_auto_cache_evicted_bytes_total counter\n")
 	fmt.Fprintf(b, "peerpolis_library_auto_cache_evicted_bytes_total %d\n", lt.Counters.EvictedBytesTotal)
+}
+
+// renderYouTubeMetrics renders Milestone 20.3 YouTube Music telemetry using
+// strictly bounded labels (zero queries, URLs, or track titles).
+func renderYouTubeMetrics(b *strings.Builder, yt *YouTubeTelemetrySnapshot) {
+	if yt == nil {
+		return
+	}
+	enabled := 0
+	if yt.Enabled {
+		enabled = 1
+	}
+	b.WriteString("# HELP peerpolis_youtube_enabled Whether the YouTube Music source engine is enabled (1 = enabled).\n")
+	b.WriteString("# TYPE peerpolis_youtube_enabled gauge\n")
+	fmt.Fprintf(b, "peerpolis_youtube_enabled %d\n", enabled)
+
+	b.WriteString("# HELP peerpolis_youtube_active_jobs Currently running YouTube Music download jobs.\n")
+	b.WriteString("# TYPE peerpolis_youtube_active_jobs gauge\n")
+	fmt.Fprintf(b, "peerpolis_youtube_active_jobs %d\n", yt.ActiveJobs)
+
+	b.WriteString("# HELP peerpolis_youtube_queued_jobs Queued YouTube Music download jobs.\n")
+	b.WriteString("# TYPE peerpolis_youtube_queued_jobs gauge\n")
+	fmt.Fprintf(b, "peerpolis_youtube_queued_jobs %d\n", yt.QueuedJobs)
+
+	b.WriteString("# HELP peerpolis_youtube_searches_total Total YouTube Music searches by outcome.\n")
+	b.WriteString("# TYPE peerpolis_youtube_searches_total counter\n")
+	succeededSearches := uint64(0)
+	if yt.SearchesTotal >= yt.SearchFailuresTotal {
+		succeededSearches = yt.SearchesTotal - yt.SearchFailuresTotal
+	}
+	fmt.Fprintf(b, "peerpolis_youtube_searches_total{outcome=\"ok\"} %d\n", succeededSearches)
+	fmt.Fprintf(b, "peerpolis_youtube_searches_total{outcome=\"error\"} %d\n", yt.SearchFailuresTotal)
+
+	b.WriteString("# HELP peerpolis_youtube_downloads_total Total YouTube Music download jobs by outcome.\n")
+	b.WriteString("# TYPE peerpolis_youtube_downloads_total counter\n")
+	fmt.Fprintf(b, "peerpolis_youtube_downloads_total{outcome=\"ready\"} %d\n", yt.DownloadsReadyTotal)
+	fmt.Fprintf(b, "peerpolis_youtube_downloads_total{outcome=\"error\"} %d\n", yt.DownloadsErrorTotal)
+
+	b.WriteString("# HELP peerpolis_youtube_bytes_downloaded_total Cumulative bytes downloaded by the YouTube Music source engine.\n")
+	b.WriteString("# TYPE peerpolis_youtube_bytes_downloaded_total counter\n")
+	fmt.Fprintf(b, "peerpolis_youtube_bytes_downloaded_total %d\n", yt.BytesDownloaded)
+
+	b.WriteString("# HELP peerpolis_youtube_rate_limited_total Total YouTube Music upstream rate-limit occurrences.\n")
+	b.WriteString("# TYPE peerpolis_youtube_rate_limited_total counter\n")
+	fmt.Fprintf(b, "peerpolis_youtube_rate_limited_total %d\n", yt.RateLimitedTotal)
+
+	b.WriteString("# HELP peerpolis_youtube_stream_refreshes_total Total transparent stream URL refreshes performed.\n")
+	b.WriteString("# TYPE peerpolis_youtube_stream_refreshes_total counter\n")
+	fmt.Fprintf(b, "peerpolis_youtube_stream_refreshes_total %d\n", yt.StreamRefreshesTotal)
 }
 
 func normalizeBoundedReasonCounts(in []library.ReasonCount, normalize func(string) string) []library.ReasonCount {

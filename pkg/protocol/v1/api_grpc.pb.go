@@ -125,6 +125,20 @@ const (
 	DaemonService_WatchArchiveJobs_FullMethodName               = "/peerpolis.v1.DaemonService/WatchArchiveJobs"
 	DaemonService_GetArchiveConfig_FullMethodName               = "/peerpolis.v1.DaemonService/GetArchiveConfig"
 	DaemonService_SetArchiveConfig_FullMethodName               = "/peerpolis.v1.DaemonService/SetArchiveConfig"
+	DaemonService_ProbeYouTube_FullMethodName                   = "/peerpolis.v1.DaemonService/ProbeYouTube"
+	DaemonService_InstallYouTubeBinary_FullMethodName           = "/peerpolis.v1.DaemonService/InstallYouTubeBinary"
+	DaemonService_SearchYouTube_FullMethodName                  = "/peerpolis.v1.DaemonService/SearchYouTube"
+	DaemonService_GetYouTubeAlbum_FullMethodName                = "/peerpolis.v1.DaemonService/GetYouTubeAlbum"
+	DaemonService_OpenYouTubeStream_FullMethodName              = "/peerpolis.v1.DaemonService/OpenYouTubeStream"
+	DaemonService_StartYouTubeDownload_FullMethodName           = "/peerpolis.v1.DaemonService/StartYouTubeDownload"
+	DaemonService_GetYouTubeJob_FullMethodName                  = "/peerpolis.v1.DaemonService/GetYouTubeJob"
+	DaemonService_ListYouTubeJobs_FullMethodName                = "/peerpolis.v1.DaemonService/ListYouTubeJobs"
+	DaemonService_CancelYouTubeJob_FullMethodName               = "/peerpolis.v1.DaemonService/CancelYouTubeJob"
+	DaemonService_RetryYouTubeJob_FullMethodName                = "/peerpolis.v1.DaemonService/RetryYouTubeJob"
+	DaemonService_RemoveYouTubeDownload_FullMethodName          = "/peerpolis.v1.DaemonService/RemoveYouTubeDownload"
+	DaemonService_WatchYouTubeJobs_FullMethodName               = "/peerpolis.v1.DaemonService/WatchYouTubeJobs"
+	DaemonService_GetYouTubeConfig_FullMethodName               = "/peerpolis.v1.DaemonService/GetYouTubeConfig"
+	DaemonService_SetYouTubeConfig_FullMethodName               = "/peerpolis.v1.DaemonService/SetYouTubeConfig"
 )
 
 // DaemonServiceClient is the client API for DaemonService service.
@@ -262,6 +276,21 @@ type DaemonServiceClient interface {
 	WatchArchiveJobs(ctx context.Context, in *WatchArchiveJobsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ArchiveJobEvent], error)
 	GetArchiveConfig(ctx context.Context, in *GetArchiveConfigRequest, opts ...grpc.CallOption) (*GetArchiveConfigResponse, error)
 	SetArchiveConfig(ctx context.Context, in *SetArchiveConfigRequest, opts ...grpc.CallOption) (*SetArchiveConfigResponse, error)
+	// Milestone 20.3: YouTube Music source engine.
+	ProbeYouTube(ctx context.Context, in *ProbeYouTubeRequest, opts ...grpc.CallOption) (*ProbeYouTubeResponse, error)
+	InstallYouTubeBinary(ctx context.Context, in *InstallYouTubeBinaryRequest, opts ...grpc.CallOption) (*InstallYouTubeBinaryResponse, error)
+	SearchYouTube(ctx context.Context, in *SearchYouTubeRequest, opts ...grpc.CallOption) (*SearchYouTubeResponse, error)
+	GetYouTubeAlbum(ctx context.Context, in *GetYouTubeAlbumRequest, opts ...grpc.CallOption) (*GetYouTubeAlbumResponse, error)
+	OpenYouTubeStream(ctx context.Context, in *OpenYouTubeStreamRequest, opts ...grpc.CallOption) (*OpenYouTubeStreamResponse, error)
+	StartYouTubeDownload(ctx context.Context, in *StartYouTubeDownloadRequest, opts ...grpc.CallOption) (*StartYouTubeDownloadResponse, error)
+	GetYouTubeJob(ctx context.Context, in *GetYouTubeJobRequest, opts ...grpc.CallOption) (*GetYouTubeJobResponse, error)
+	ListYouTubeJobs(ctx context.Context, in *ListYouTubeJobsRequest, opts ...grpc.CallOption) (*ListYouTubeJobsResponse, error)
+	CancelYouTubeJob(ctx context.Context, in *CancelYouTubeJobRequest, opts ...grpc.CallOption) (*CancelYouTubeJobResponse, error)
+	RetryYouTubeJob(ctx context.Context, in *RetryYouTubeJobRequest, opts ...grpc.CallOption) (*RetryYouTubeJobResponse, error)
+	RemoveYouTubeDownload(ctx context.Context, in *RemoveYouTubeDownloadRequest, opts ...grpc.CallOption) (*RemoveYouTubeDownloadResponse, error)
+	WatchYouTubeJobs(ctx context.Context, in *WatchYouTubeJobsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[YouTubeJobEvent], error)
+	GetYouTubeConfig(ctx context.Context, in *GetYouTubeConfigRequest, opts ...grpc.CallOption) (*GetYouTubeConfigResponse, error)
+	SetYouTubeConfig(ctx context.Context, in *SetYouTubeConfigRequest, opts ...grpc.CallOption) (*SetYouTubeConfigResponse, error)
 }
 
 type daemonServiceClient struct {
@@ -1377,6 +1406,155 @@ func (c *daemonServiceClient) SetArchiveConfig(ctx context.Context, in *SetArchi
 	return out, nil
 }
 
+func (c *daemonServiceClient) ProbeYouTube(ctx context.Context, in *ProbeYouTubeRequest, opts ...grpc.CallOption) (*ProbeYouTubeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ProbeYouTubeResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ProbeYouTube_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) InstallYouTubeBinary(ctx context.Context, in *InstallYouTubeBinaryRequest, opts ...grpc.CallOption) (*InstallYouTubeBinaryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(InstallYouTubeBinaryResponse)
+	err := c.cc.Invoke(ctx, DaemonService_InstallYouTubeBinary_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) SearchYouTube(ctx context.Context, in *SearchYouTubeRequest, opts ...grpc.CallOption) (*SearchYouTubeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SearchYouTubeResponse)
+	err := c.cc.Invoke(ctx, DaemonService_SearchYouTube_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetYouTubeAlbum(ctx context.Context, in *GetYouTubeAlbumRequest, opts ...grpc.CallOption) (*GetYouTubeAlbumResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetYouTubeAlbumResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetYouTubeAlbum_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) OpenYouTubeStream(ctx context.Context, in *OpenYouTubeStreamRequest, opts ...grpc.CallOption) (*OpenYouTubeStreamResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OpenYouTubeStreamResponse)
+	err := c.cc.Invoke(ctx, DaemonService_OpenYouTubeStream_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) StartYouTubeDownload(ctx context.Context, in *StartYouTubeDownloadRequest, opts ...grpc.CallOption) (*StartYouTubeDownloadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StartYouTubeDownloadResponse)
+	err := c.cc.Invoke(ctx, DaemonService_StartYouTubeDownload_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetYouTubeJob(ctx context.Context, in *GetYouTubeJobRequest, opts ...grpc.CallOption) (*GetYouTubeJobResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetYouTubeJobResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetYouTubeJob_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ListYouTubeJobs(ctx context.Context, in *ListYouTubeJobsRequest, opts ...grpc.CallOption) (*ListYouTubeJobsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListYouTubeJobsResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ListYouTubeJobs_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) CancelYouTubeJob(ctx context.Context, in *CancelYouTubeJobRequest, opts ...grpc.CallOption) (*CancelYouTubeJobResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelYouTubeJobResponse)
+	err := c.cc.Invoke(ctx, DaemonService_CancelYouTubeJob_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) RetryYouTubeJob(ctx context.Context, in *RetryYouTubeJobRequest, opts ...grpc.CallOption) (*RetryYouTubeJobResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RetryYouTubeJobResponse)
+	err := c.cc.Invoke(ctx, DaemonService_RetryYouTubeJob_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) RemoveYouTubeDownload(ctx context.Context, in *RemoveYouTubeDownloadRequest, opts ...grpc.CallOption) (*RemoveYouTubeDownloadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveYouTubeDownloadResponse)
+	err := c.cc.Invoke(ctx, DaemonService_RemoveYouTubeDownload_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) WatchYouTubeJobs(ctx context.Context, in *WatchYouTubeJobsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[YouTubeJobEvent], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &DaemonService_ServiceDesc.Streams[5], DaemonService_WatchYouTubeJobs_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchYouTubeJobsRequest, YouTubeJobEvent]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaemonService_WatchYouTubeJobsClient = grpc.ServerStreamingClient[YouTubeJobEvent]
+
+func (c *daemonServiceClient) GetYouTubeConfig(ctx context.Context, in *GetYouTubeConfigRequest, opts ...grpc.CallOption) (*GetYouTubeConfigResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetYouTubeConfigResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetYouTubeConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) SetYouTubeConfig(ctx context.Context, in *SetYouTubeConfigRequest, opts ...grpc.CallOption) (*SetYouTubeConfigResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetYouTubeConfigResponse)
+	err := c.cc.Invoke(ctx, DaemonService_SetYouTubeConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DaemonServiceServer is the server API for DaemonService service.
 // All implementations must embed UnimplementedDaemonServiceServer
 // for forward compatibility.
@@ -1512,6 +1690,21 @@ type DaemonServiceServer interface {
 	WatchArchiveJobs(*WatchArchiveJobsRequest, grpc.ServerStreamingServer[ArchiveJobEvent]) error
 	GetArchiveConfig(context.Context, *GetArchiveConfigRequest) (*GetArchiveConfigResponse, error)
 	SetArchiveConfig(context.Context, *SetArchiveConfigRequest) (*SetArchiveConfigResponse, error)
+	// Milestone 20.3: YouTube Music source engine.
+	ProbeYouTube(context.Context, *ProbeYouTubeRequest) (*ProbeYouTubeResponse, error)
+	InstallYouTubeBinary(context.Context, *InstallYouTubeBinaryRequest) (*InstallYouTubeBinaryResponse, error)
+	SearchYouTube(context.Context, *SearchYouTubeRequest) (*SearchYouTubeResponse, error)
+	GetYouTubeAlbum(context.Context, *GetYouTubeAlbumRequest) (*GetYouTubeAlbumResponse, error)
+	OpenYouTubeStream(context.Context, *OpenYouTubeStreamRequest) (*OpenYouTubeStreamResponse, error)
+	StartYouTubeDownload(context.Context, *StartYouTubeDownloadRequest) (*StartYouTubeDownloadResponse, error)
+	GetYouTubeJob(context.Context, *GetYouTubeJobRequest) (*GetYouTubeJobResponse, error)
+	ListYouTubeJobs(context.Context, *ListYouTubeJobsRequest) (*ListYouTubeJobsResponse, error)
+	CancelYouTubeJob(context.Context, *CancelYouTubeJobRequest) (*CancelYouTubeJobResponse, error)
+	RetryYouTubeJob(context.Context, *RetryYouTubeJobRequest) (*RetryYouTubeJobResponse, error)
+	RemoveYouTubeDownload(context.Context, *RemoveYouTubeDownloadRequest) (*RemoveYouTubeDownloadResponse, error)
+	WatchYouTubeJobs(*WatchYouTubeJobsRequest, grpc.ServerStreamingServer[YouTubeJobEvent]) error
+	GetYouTubeConfig(context.Context, *GetYouTubeConfigRequest) (*GetYouTubeConfigResponse, error)
+	SetYouTubeConfig(context.Context, *SetYouTubeConfigRequest) (*SetYouTubeConfigResponse, error)
 	mustEmbedUnimplementedDaemonServiceServer()
 }
 
@@ -1839,6 +2032,48 @@ func (UnimplementedDaemonServiceServer) GetArchiveConfig(context.Context, *GetAr
 }
 func (UnimplementedDaemonServiceServer) SetArchiveConfig(context.Context, *SetArchiveConfigRequest) (*SetArchiveConfigResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetArchiveConfig not implemented")
+}
+func (UnimplementedDaemonServiceServer) ProbeYouTube(context.Context, *ProbeYouTubeRequest) (*ProbeYouTubeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ProbeYouTube not implemented")
+}
+func (UnimplementedDaemonServiceServer) InstallYouTubeBinary(context.Context, *InstallYouTubeBinaryRequest) (*InstallYouTubeBinaryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method InstallYouTubeBinary not implemented")
+}
+func (UnimplementedDaemonServiceServer) SearchYouTube(context.Context, *SearchYouTubeRequest) (*SearchYouTubeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SearchYouTube not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetYouTubeAlbum(context.Context, *GetYouTubeAlbumRequest) (*GetYouTubeAlbumResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetYouTubeAlbum not implemented")
+}
+func (UnimplementedDaemonServiceServer) OpenYouTubeStream(context.Context, *OpenYouTubeStreamRequest) (*OpenYouTubeStreamResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenYouTubeStream not implemented")
+}
+func (UnimplementedDaemonServiceServer) StartYouTubeDownload(context.Context, *StartYouTubeDownloadRequest) (*StartYouTubeDownloadResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StartYouTubeDownload not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetYouTubeJob(context.Context, *GetYouTubeJobRequest) (*GetYouTubeJobResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetYouTubeJob not implemented")
+}
+func (UnimplementedDaemonServiceServer) ListYouTubeJobs(context.Context, *ListYouTubeJobsRequest) (*ListYouTubeJobsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListYouTubeJobs not implemented")
+}
+func (UnimplementedDaemonServiceServer) CancelYouTubeJob(context.Context, *CancelYouTubeJobRequest) (*CancelYouTubeJobResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelYouTubeJob not implemented")
+}
+func (UnimplementedDaemonServiceServer) RetryYouTubeJob(context.Context, *RetryYouTubeJobRequest) (*RetryYouTubeJobResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RetryYouTubeJob not implemented")
+}
+func (UnimplementedDaemonServiceServer) RemoveYouTubeDownload(context.Context, *RemoveYouTubeDownloadRequest) (*RemoveYouTubeDownloadResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveYouTubeDownload not implemented")
+}
+func (UnimplementedDaemonServiceServer) WatchYouTubeJobs(*WatchYouTubeJobsRequest, grpc.ServerStreamingServer[YouTubeJobEvent]) error {
+	return status.Error(codes.Unimplemented, "method WatchYouTubeJobs not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetYouTubeConfig(context.Context, *GetYouTubeConfigRequest) (*GetYouTubeConfigResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetYouTubeConfig not implemented")
+}
+func (UnimplementedDaemonServiceServer) SetYouTubeConfig(context.Context, *SetYouTubeConfigRequest) (*SetYouTubeConfigResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetYouTubeConfig not implemented")
 }
 func (UnimplementedDaemonServiceServer) mustEmbedUnimplementedDaemonServiceServer() {}
 func (UnimplementedDaemonServiceServer) testEmbeddedByValue()                       {}
@@ -3734,6 +3969,251 @@ func _DaemonService_SetArchiveConfig_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_ProbeYouTube_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ProbeYouTubeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ProbeYouTube(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ProbeYouTube_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ProbeYouTube(ctx, req.(*ProbeYouTubeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_InstallYouTubeBinary_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(InstallYouTubeBinaryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).InstallYouTubeBinary(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_InstallYouTubeBinary_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).InstallYouTubeBinary(ctx, req.(*InstallYouTubeBinaryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_SearchYouTube_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SearchYouTubeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).SearchYouTube(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_SearchYouTube_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).SearchYouTube(ctx, req.(*SearchYouTubeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetYouTubeAlbum_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetYouTubeAlbumRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetYouTubeAlbum(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetYouTubeAlbum_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetYouTubeAlbum(ctx, req.(*GetYouTubeAlbumRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_OpenYouTubeStream_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OpenYouTubeStreamRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).OpenYouTubeStream(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_OpenYouTubeStream_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).OpenYouTubeStream(ctx, req.(*OpenYouTubeStreamRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_StartYouTubeDownload_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StartYouTubeDownloadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).StartYouTubeDownload(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_StartYouTubeDownload_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).StartYouTubeDownload(ctx, req.(*StartYouTubeDownloadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetYouTubeJob_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetYouTubeJobRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetYouTubeJob(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetYouTubeJob_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetYouTubeJob(ctx, req.(*GetYouTubeJobRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ListYouTubeJobs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListYouTubeJobsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ListYouTubeJobs(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ListYouTubeJobs_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ListYouTubeJobs(ctx, req.(*ListYouTubeJobsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_CancelYouTubeJob_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelYouTubeJobRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).CancelYouTubeJob(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_CancelYouTubeJob_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).CancelYouTubeJob(ctx, req.(*CancelYouTubeJobRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_RetryYouTubeJob_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RetryYouTubeJobRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).RetryYouTubeJob(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_RetryYouTubeJob_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).RetryYouTubeJob(ctx, req.(*RetryYouTubeJobRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_RemoveYouTubeDownload_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveYouTubeDownloadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).RemoveYouTubeDownload(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_RemoveYouTubeDownload_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).RemoveYouTubeDownload(ctx, req.(*RemoveYouTubeDownloadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_WatchYouTubeJobs_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchYouTubeJobsRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(DaemonServiceServer).WatchYouTubeJobs(m, &grpc.GenericServerStream[WatchYouTubeJobsRequest, YouTubeJobEvent]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaemonService_WatchYouTubeJobsServer = grpc.ServerStreamingServer[YouTubeJobEvent]
+
+func _DaemonService_GetYouTubeConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetYouTubeConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetYouTubeConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetYouTubeConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetYouTubeConfig(ctx, req.(*GetYouTubeConfigRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_SetYouTubeConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetYouTubeConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).SetYouTubeConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_SetYouTubeConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).SetYouTubeConfig(ctx, req.(*SetYouTubeConfigRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DaemonService_ServiceDesc is the grpc.ServiceDesc for DaemonService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -4145,6 +4625,58 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "SetArchiveConfig",
 			Handler:    _DaemonService_SetArchiveConfig_Handler,
 		},
+		{
+			MethodName: "ProbeYouTube",
+			Handler:    _DaemonService_ProbeYouTube_Handler,
+		},
+		{
+			MethodName: "InstallYouTubeBinary",
+			Handler:    _DaemonService_InstallYouTubeBinary_Handler,
+		},
+		{
+			MethodName: "SearchYouTube",
+			Handler:    _DaemonService_SearchYouTube_Handler,
+		},
+		{
+			MethodName: "GetYouTubeAlbum",
+			Handler:    _DaemonService_GetYouTubeAlbum_Handler,
+		},
+		{
+			MethodName: "OpenYouTubeStream",
+			Handler:    _DaemonService_OpenYouTubeStream_Handler,
+		},
+		{
+			MethodName: "StartYouTubeDownload",
+			Handler:    _DaemonService_StartYouTubeDownload_Handler,
+		},
+		{
+			MethodName: "GetYouTubeJob",
+			Handler:    _DaemonService_GetYouTubeJob_Handler,
+		},
+		{
+			MethodName: "ListYouTubeJobs",
+			Handler:    _DaemonService_ListYouTubeJobs_Handler,
+		},
+		{
+			MethodName: "CancelYouTubeJob",
+			Handler:    _DaemonService_CancelYouTubeJob_Handler,
+		},
+		{
+			MethodName: "RetryYouTubeJob",
+			Handler:    _DaemonService_RetryYouTubeJob_Handler,
+		},
+		{
+			MethodName: "RemoveYouTubeDownload",
+			Handler:    _DaemonService_RemoveYouTubeDownload_Handler,
+		},
+		{
+			MethodName: "GetYouTubeConfig",
+			Handler:    _DaemonService_GetYouTubeConfig_Handler,
+		},
+		{
+			MethodName: "SetYouTubeConfig",
+			Handler:    _DaemonService_SetYouTubeConfig_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
@@ -4170,6 +4702,11 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "WatchArchiveJobs",
 			Handler:       _DaemonService_WatchArchiveJobs_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "WatchYouTubeJobs",
+			Handler:       _DaemonService_WatchYouTubeJobs_Handler,
 			ServerStreams: true,
 		},
 	},

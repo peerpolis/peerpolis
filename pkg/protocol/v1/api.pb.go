@@ -1839,6 +1839,177 @@ func (ArchiveJobState) EnumDescriptor() ([]byte, []int) {
 	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{31}
 }
 
+type YouTubeCapabilityState int32
+
+const (
+	YouTubeCapabilityState_YOUTUBE_CAPABILITY_STATE_UNSPECIFIED    YouTubeCapabilityState = 0
+	YouTubeCapabilityState_YOUTUBE_CAPABILITY_STATE_READY          YouTubeCapabilityState = 1
+	YouTubeCapabilityState_YOUTUBE_CAPABILITY_STATE_MISSING        YouTubeCapabilityState = 2
+	YouTubeCapabilityState_YOUTUBE_CAPABILITY_STATE_OUTDATED       YouTubeCapabilityState = 3
+	YouTubeCapabilityState_YOUTUBE_CAPABILITY_STATE_INVALID_BINARY YouTubeCapabilityState = 4
+	YouTubeCapabilityState_YOUTUBE_CAPABILITY_STATE_DISABLED       YouTubeCapabilityState = 5
+)
+
+// Enum value maps for YouTubeCapabilityState.
+var (
+	YouTubeCapabilityState_name = map[int32]string{
+		0: "YOUTUBE_CAPABILITY_STATE_UNSPECIFIED",
+		1: "YOUTUBE_CAPABILITY_STATE_READY",
+		2: "YOUTUBE_CAPABILITY_STATE_MISSING",
+		3: "YOUTUBE_CAPABILITY_STATE_OUTDATED",
+		4: "YOUTUBE_CAPABILITY_STATE_INVALID_BINARY",
+		5: "YOUTUBE_CAPABILITY_STATE_DISABLED",
+	}
+	YouTubeCapabilityState_value = map[string]int32{
+		"YOUTUBE_CAPABILITY_STATE_UNSPECIFIED":    0,
+		"YOUTUBE_CAPABILITY_STATE_READY":          1,
+		"YOUTUBE_CAPABILITY_STATE_MISSING":        2,
+		"YOUTUBE_CAPABILITY_STATE_OUTDATED":       3,
+		"YOUTUBE_CAPABILITY_STATE_INVALID_BINARY": 4,
+		"YOUTUBE_CAPABILITY_STATE_DISABLED":       5,
+	}
+)
+
+func (x YouTubeCapabilityState) Enum() *YouTubeCapabilityState {
+	p := new(YouTubeCapabilityState)
+	*p = x
+	return p
+}
+
+func (x YouTubeCapabilityState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (YouTubeCapabilityState) Descriptor() protoreflect.EnumDescriptor {
+	return file_peerpolis_v1_api_proto_enumTypes[32].Descriptor()
+}
+
+func (YouTubeCapabilityState) Type() protoreflect.EnumType {
+	return &file_peerpolis_v1_api_proto_enumTypes[32]
+}
+
+func (x YouTubeCapabilityState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use YouTubeCapabilityState.Descriptor instead.
+func (YouTubeCapabilityState) EnumDescriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{32}
+}
+
+type YouTubeSearchKind int32
+
+const (
+	YouTubeSearchKind_YOUTUBE_SEARCH_KIND_UNSPECIFIED YouTubeSearchKind = 0
+	YouTubeSearchKind_YOUTUBE_SEARCH_KIND_TRACK       YouTubeSearchKind = 1
+	YouTubeSearchKind_YOUTUBE_SEARCH_KIND_ALBUM       YouTubeSearchKind = 2
+)
+
+// Enum value maps for YouTubeSearchKind.
+var (
+	YouTubeSearchKind_name = map[int32]string{
+		0: "YOUTUBE_SEARCH_KIND_UNSPECIFIED",
+		1: "YOUTUBE_SEARCH_KIND_TRACK",
+		2: "YOUTUBE_SEARCH_KIND_ALBUM",
+	}
+	YouTubeSearchKind_value = map[string]int32{
+		"YOUTUBE_SEARCH_KIND_UNSPECIFIED": 0,
+		"YOUTUBE_SEARCH_KIND_TRACK":       1,
+		"YOUTUBE_SEARCH_KIND_ALBUM":       2,
+	}
+)
+
+func (x YouTubeSearchKind) Enum() *YouTubeSearchKind {
+	p := new(YouTubeSearchKind)
+	*p = x
+	return p
+}
+
+func (x YouTubeSearchKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (YouTubeSearchKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_peerpolis_v1_api_proto_enumTypes[33].Descriptor()
+}
+
+func (YouTubeSearchKind) Type() protoreflect.EnumType {
+	return &file_peerpolis_v1_api_proto_enumTypes[33]
+}
+
+func (x YouTubeSearchKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use YouTubeSearchKind.Descriptor instead.
+func (YouTubeSearchKind) EnumDescriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{33}
+}
+
+type YouTubeJobState int32
+
+const (
+	YouTubeJobState_YOUTUBE_JOB_STATE_UNSPECIFIED YouTubeJobState = 0
+	YouTubeJobState_YOUTUBE_JOB_STATE_QUEUED      YouTubeJobState = 1
+	YouTubeJobState_YOUTUBE_JOB_STATE_RUNNING     YouTubeJobState = 2
+	YouTubeJobState_YOUTUBE_JOB_STATE_READY       YouTubeJobState = 3
+	YouTubeJobState_YOUTUBE_JOB_STATE_PARTIAL     YouTubeJobState = 4
+	YouTubeJobState_YOUTUBE_JOB_STATE_ERROR       YouTubeJobState = 5
+	YouTubeJobState_YOUTUBE_JOB_STATE_CANCELED    YouTubeJobState = 6
+	YouTubeJobState_YOUTUBE_JOB_STATE_INTERRUPTED YouTubeJobState = 7
+)
+
+// Enum value maps for YouTubeJobState.
+var (
+	YouTubeJobState_name = map[int32]string{
+		0: "YOUTUBE_JOB_STATE_UNSPECIFIED",
+		1: "YOUTUBE_JOB_STATE_QUEUED",
+		2: "YOUTUBE_JOB_STATE_RUNNING",
+		3: "YOUTUBE_JOB_STATE_READY",
+		4: "YOUTUBE_JOB_STATE_PARTIAL",
+		5: "YOUTUBE_JOB_STATE_ERROR",
+		6: "YOUTUBE_JOB_STATE_CANCELED",
+		7: "YOUTUBE_JOB_STATE_INTERRUPTED",
+	}
+	YouTubeJobState_value = map[string]int32{
+		"YOUTUBE_JOB_STATE_UNSPECIFIED": 0,
+		"YOUTUBE_JOB_STATE_QUEUED":      1,
+		"YOUTUBE_JOB_STATE_RUNNING":     2,
+		"YOUTUBE_JOB_STATE_READY":       3,
+		"YOUTUBE_JOB_STATE_PARTIAL":     4,
+		"YOUTUBE_JOB_STATE_ERROR":       5,
+		"YOUTUBE_JOB_STATE_CANCELED":    6,
+		"YOUTUBE_JOB_STATE_INTERRUPTED": 7,
+	}
+)
+
+func (x YouTubeJobState) Enum() *YouTubeJobState {
+	p := new(YouTubeJobState)
+	*p = x
+	return p
+}
+
+func (x YouTubeJobState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (YouTubeJobState) Descriptor() protoreflect.EnumDescriptor {
+	return file_peerpolis_v1_api_proto_enumTypes[34].Descriptor()
+}
+
+func (YouTubeJobState) Type() protoreflect.EnumType {
+	return &file_peerpolis_v1_api_proto_enumTypes[34]
+}
+
+func (x YouTubeJobState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use YouTubeJobState.Descriptor instead.
+func (YouTubeJobState) EnumDescriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{34}
+}
+
 type PingRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -10219,6 +10390,7 @@ type GetDiagnosticsResponse struct {
 	LastReachabilityTest      *PortReachabilityTestResult `protobuf:"bytes,29,opt,name=last_reachability_test,json=lastReachabilityTest,proto3" json:"last_reachability_test,omitempty"`
 	ReachabilityTestSupported bool                        `protobuf:"varint,30,opt,name=reachability_test_supported,json=reachabilityTestSupported,proto3" json:"reachability_test_supported,omitempty"`
 	LibraryPromotion          *LibraryPromotionTelemetry  `protobuf:"bytes,31,opt,name=library_promotion,json=libraryPromotion,proto3" json:"library_promotion,omitempty"`
+	Youtube                   *YouTubeTelemetry           `protobuf:"bytes,32,opt,name=youtube,proto3" json:"youtube,omitempty"`
 	unknownFields             protoimpl.UnknownFields
 	sizeCache                 protoimpl.SizeCache
 }
@@ -10466,6 +10638,13 @@ func (x *GetDiagnosticsResponse) GetReachabilityTestSupported() bool {
 func (x *GetDiagnosticsResponse) GetLibraryPromotion() *LibraryPromotionTelemetry {
 	if x != nil {
 		return x.LibraryPromotion
+	}
+	return nil
+}
+
+func (x *GetDiagnosticsResponse) GetYoutube() *YouTubeTelemetry {
+	if x != nil {
+		return x.Youtube
 	}
 	return nil
 }
@@ -21050,6 +21229,2698 @@ func (x *ArchiveJobEvent) GetTimestampMs() int64 {
 	return 0
 }
 
+type YouTubeTelemetry struct {
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	Enabled              bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	CapabilityState      string                 `protobuf:"bytes,2,opt,name=capability_state,json=capabilityState,proto3" json:"capability_state,omitempty"`
+	YtDlpVersion         string                 `protobuf:"bytes,3,opt,name=yt_dlp_version,json=ytDlpVersion,proto3" json:"yt_dlp_version,omitempty"`
+	FfmpegAvailable      bool                   `protobuf:"varint,4,opt,name=ffmpeg_available,json=ffmpegAvailable,proto3" json:"ffmpeg_available,omitempty"`
+	ActiveJobs           uint64                 `protobuf:"varint,5,opt,name=active_jobs,json=activeJobs,proto3" json:"active_jobs,omitempty"`
+	QueuedJobs           uint64                 `protobuf:"varint,6,opt,name=queued_jobs,json=queuedJobs,proto3" json:"queued_jobs,omitempty"`
+	SearchesTotal        uint64                 `protobuf:"varint,7,opt,name=searches_total,json=searchesTotal,proto3" json:"searches_total,omitempty"`
+	SearchFailuresTotal  uint64                 `protobuf:"varint,8,opt,name=search_failures_total,json=searchFailuresTotal,proto3" json:"search_failures_total,omitempty"`
+	DownloadsReadyTotal  uint64                 `protobuf:"varint,9,opt,name=downloads_ready_total,json=downloadsReadyTotal,proto3" json:"downloads_ready_total,omitempty"`
+	DownloadsErrorTotal  uint64                 `protobuf:"varint,10,opt,name=downloads_error_total,json=downloadsErrorTotal,proto3" json:"downloads_error_total,omitempty"`
+	BytesDownloaded      uint64                 `protobuf:"varint,11,opt,name=bytes_downloaded,json=bytesDownloaded,proto3" json:"bytes_downloaded,omitempty"`
+	RateLimitedTotal     uint64                 `protobuf:"varint,12,opt,name=rate_limited_total,json=rateLimitedTotal,proto3" json:"rate_limited_total,omitempty"`
+	StreamRefreshesTotal uint64                 `protobuf:"varint,13,opt,name=stream_refreshes_total,json=streamRefreshesTotal,proto3" json:"stream_refreshes_total,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *YouTubeTelemetry) Reset() {
+	*x = YouTubeTelemetry{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[259]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *YouTubeTelemetry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*YouTubeTelemetry) ProtoMessage() {}
+
+func (x *YouTubeTelemetry) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[259]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use YouTubeTelemetry.ProtoReflect.Descriptor instead.
+func (*YouTubeTelemetry) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{259}
+}
+
+func (x *YouTubeTelemetry) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *YouTubeTelemetry) GetCapabilityState() string {
+	if x != nil {
+		return x.CapabilityState
+	}
+	return ""
+}
+
+func (x *YouTubeTelemetry) GetYtDlpVersion() string {
+	if x != nil {
+		return x.YtDlpVersion
+	}
+	return ""
+}
+
+func (x *YouTubeTelemetry) GetFfmpegAvailable() bool {
+	if x != nil {
+		return x.FfmpegAvailable
+	}
+	return false
+}
+
+func (x *YouTubeTelemetry) GetActiveJobs() uint64 {
+	if x != nil {
+		return x.ActiveJobs
+	}
+	return 0
+}
+
+func (x *YouTubeTelemetry) GetQueuedJobs() uint64 {
+	if x != nil {
+		return x.QueuedJobs
+	}
+	return 0
+}
+
+func (x *YouTubeTelemetry) GetSearchesTotal() uint64 {
+	if x != nil {
+		return x.SearchesTotal
+	}
+	return 0
+}
+
+func (x *YouTubeTelemetry) GetSearchFailuresTotal() uint64 {
+	if x != nil {
+		return x.SearchFailuresTotal
+	}
+	return 0
+}
+
+func (x *YouTubeTelemetry) GetDownloadsReadyTotal() uint64 {
+	if x != nil {
+		return x.DownloadsReadyTotal
+	}
+	return 0
+}
+
+func (x *YouTubeTelemetry) GetDownloadsErrorTotal() uint64 {
+	if x != nil {
+		return x.DownloadsErrorTotal
+	}
+	return 0
+}
+
+func (x *YouTubeTelemetry) GetBytesDownloaded() uint64 {
+	if x != nil {
+		return x.BytesDownloaded
+	}
+	return 0
+}
+
+func (x *YouTubeTelemetry) GetRateLimitedTotal() uint64 {
+	if x != nil {
+		return x.RateLimitedTotal
+	}
+	return 0
+}
+
+func (x *YouTubeTelemetry) GetStreamRefreshesTotal() uint64 {
+	if x != nil {
+		return x.StreamRefreshesTotal
+	}
+	return 0
+}
+
+type ProbeYouTubeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProbeYouTubeRequest) Reset() {
+	*x = ProbeYouTubeRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[260]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProbeYouTubeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProbeYouTubeRequest) ProtoMessage() {}
+
+func (x *ProbeYouTubeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[260]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProbeYouTubeRequest.ProtoReflect.Descriptor instead.
+func (*ProbeYouTubeRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{260}
+}
+
+type ProbeYouTubeResponse struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Enabled             bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	State               YouTubeCapabilityState `protobuf:"varint,2,opt,name=state,proto3,enum=peerpolis.v1.YouTubeCapabilityState" json:"state,omitempty"`
+	YtDlpVersion        string                 `protobuf:"bytes,3,opt,name=yt_dlp_version,json=ytDlpVersion,proto3" json:"yt_dlp_version,omitempty"`
+	YtDlpSource         string                 `protobuf:"bytes,4,opt,name=yt_dlp_source,json=ytDlpSource,proto3" json:"yt_dlp_source,omitempty"` // config|managed|path|""
+	FfmpegAvailable     bool                   `protobuf:"varint,5,opt,name=ffmpeg_available,json=ffmpegAvailable,proto3" json:"ffmpeg_available,omitempty"`
+	FfmpegVersion       string                 `protobuf:"bytes,6,opt,name=ffmpeg_version,json=ffmpegVersion,proto3" json:"ffmpeg_version,omitempty"`
+	MinSupportedVersion string                 `protobuf:"bytes,7,opt,name=min_supported_version,json=minSupportedVersion,proto3" json:"min_supported_version,omitempty"`
+	UpgradeRecommended  bool                   `protobuf:"varint,8,opt,name=upgrade_recommended,json=upgradeRecommended,proto3" json:"upgrade_recommended,omitempty"`
+	Message             string                 `protobuf:"bytes,9,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *ProbeYouTubeResponse) Reset() {
+	*x = ProbeYouTubeResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[261]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProbeYouTubeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProbeYouTubeResponse) ProtoMessage() {}
+
+func (x *ProbeYouTubeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[261]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProbeYouTubeResponse.ProtoReflect.Descriptor instead.
+func (*ProbeYouTubeResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{261}
+}
+
+func (x *ProbeYouTubeResponse) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *ProbeYouTubeResponse) GetState() YouTubeCapabilityState {
+	if x != nil {
+		return x.State
+	}
+	return YouTubeCapabilityState_YOUTUBE_CAPABILITY_STATE_UNSPECIFIED
+}
+
+func (x *ProbeYouTubeResponse) GetYtDlpVersion() string {
+	if x != nil {
+		return x.YtDlpVersion
+	}
+	return ""
+}
+
+func (x *ProbeYouTubeResponse) GetYtDlpSource() string {
+	if x != nil {
+		return x.YtDlpSource
+	}
+	return ""
+}
+
+func (x *ProbeYouTubeResponse) GetFfmpegAvailable() bool {
+	if x != nil {
+		return x.FfmpegAvailable
+	}
+	return false
+}
+
+func (x *ProbeYouTubeResponse) GetFfmpegVersion() string {
+	if x != nil {
+		return x.FfmpegVersion
+	}
+	return ""
+}
+
+func (x *ProbeYouTubeResponse) GetMinSupportedVersion() string {
+	if x != nil {
+		return x.MinSupportedVersion
+	}
+	return ""
+}
+
+func (x *ProbeYouTubeResponse) GetUpgradeRecommended() bool {
+	if x != nil {
+		return x.UpgradeRecommended
+	}
+	return false
+}
+
+func (x *ProbeYouTubeResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+type InstallYouTubeBinaryRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Upgrade       bool                   `protobuf:"varint,1,opt,name=upgrade,proto3" json:"upgrade,omitempty"`
+	IncludeFfmpeg bool                   `protobuf:"varint,2,opt,name=include_ffmpeg,json=includeFfmpeg,proto3" json:"include_ffmpeg,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InstallYouTubeBinaryRequest) Reset() {
+	*x = InstallYouTubeBinaryRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[262]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstallYouTubeBinaryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstallYouTubeBinaryRequest) ProtoMessage() {}
+
+func (x *InstallYouTubeBinaryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[262]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstallYouTubeBinaryRequest.ProtoReflect.Descriptor instead.
+func (*InstallYouTubeBinaryRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{262}
+}
+
+func (x *InstallYouTubeBinaryRequest) GetUpgrade() bool {
+	if x != nil {
+		return x.Upgrade
+	}
+	return false
+}
+
+func (x *InstallYouTubeBinaryRequest) GetIncludeFfmpeg() bool {
+	if x != nil {
+		return x.IncludeFfmpeg
+	}
+	return false
+}
+
+type InstallYouTubeBinaryResponse struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	State           YouTubeCapabilityState `protobuf:"varint,1,opt,name=state,proto3,enum=peerpolis.v1.YouTubeCapabilityState" json:"state,omitempty"`
+	YtDlpVersion    string                 `protobuf:"bytes,2,opt,name=yt_dlp_version,json=ytDlpVersion,proto3" json:"yt_dlp_version,omitempty"`
+	BinaryPath      string                 `protobuf:"bytes,3,opt,name=binary_path,json=binaryPath,proto3" json:"binary_path,omitempty"`
+	FfmpegAvailable bool                   `protobuf:"varint,4,opt,name=ffmpeg_available,json=ffmpegAvailable,proto3" json:"ffmpeg_available,omitempty"`
+	Message         string                 `protobuf:"bytes,5,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *InstallYouTubeBinaryResponse) Reset() {
+	*x = InstallYouTubeBinaryResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[263]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstallYouTubeBinaryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstallYouTubeBinaryResponse) ProtoMessage() {}
+
+func (x *InstallYouTubeBinaryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[263]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstallYouTubeBinaryResponse.ProtoReflect.Descriptor instead.
+func (*InstallYouTubeBinaryResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{263}
+}
+
+func (x *InstallYouTubeBinaryResponse) GetState() YouTubeCapabilityState {
+	if x != nil {
+		return x.State
+	}
+	return YouTubeCapabilityState_YOUTUBE_CAPABILITY_STATE_UNSPECIFIED
+}
+
+func (x *InstallYouTubeBinaryResponse) GetYtDlpVersion() string {
+	if x != nil {
+		return x.YtDlpVersion
+	}
+	return ""
+}
+
+func (x *InstallYouTubeBinaryResponse) GetBinaryPath() string {
+	if x != nil {
+		return x.BinaryPath
+	}
+	return ""
+}
+
+func (x *InstallYouTubeBinaryResponse) GetFfmpegAvailable() bool {
+	if x != nil {
+		return x.FfmpegAvailable
+	}
+	return false
+}
+
+func (x *InstallYouTubeBinaryResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+type YouTubeCandidate struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	VideoId          string                 `protobuf:"bytes,1,opt,name=video_id,json=videoId,proto3" json:"video_id,omitempty"`
+	AlbumId          string                 `protobuf:"bytes,2,opt,name=album_id,json=albumId,proto3" json:"album_id,omitempty"`
+	Title            string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	Artist           string                 `protobuf:"bytes,4,opt,name=artist,proto3" json:"artist,omitempty"`
+	Album            string                 `protobuf:"bytes,5,opt,name=album,proto3" json:"album,omitempty"`
+	TrackNo          uint32                 `protobuf:"varint,6,opt,name=track_no,json=trackNo,proto3" json:"track_no,omitempty"`
+	DiscNo           uint32                 `protobuf:"varint,7,opt,name=disc_no,json=discNo,proto3" json:"disc_no,omitempty"`
+	Year             uint32                 `protobuf:"varint,8,opt,name=year,proto3" json:"year,omitempty"`
+	DurationMs       uint64                 `protobuf:"varint,9,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
+	ThumbnailUrl     string                 `protobuf:"bytes,10,opt,name=thumbnail_url,json=thumbnailUrl,proto3" json:"thumbnail_url,omitempty"`
+	IsOfficialMusic  bool                   `protobuf:"varint,11,opt,name=is_official_music,json=isOfficialMusic,proto3" json:"is_official_music,omitempty"`
+	MatchScore       float64                `protobuf:"fixed64,12,opt,name=match_score,json=matchScore,proto3" json:"match_score,omitempty"`
+	AvailableFormats []string               `protobuf:"bytes,13,rep,name=available_formats,json=availableFormats,proto3" json:"available_formats,omitempty"`
+	InLibrary        bool                   `protobuf:"varint,14,opt,name=in_library,json=inLibrary,proto3" json:"in_library,omitempty"`
+	LibraryContentId string                 `protobuf:"bytes,15,opt,name=library_content_id,json=libraryContentId,proto3" json:"library_content_id,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *YouTubeCandidate) Reset() {
+	*x = YouTubeCandidate{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[264]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *YouTubeCandidate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*YouTubeCandidate) ProtoMessage() {}
+
+func (x *YouTubeCandidate) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[264]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use YouTubeCandidate.ProtoReflect.Descriptor instead.
+func (*YouTubeCandidate) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{264}
+}
+
+func (x *YouTubeCandidate) GetVideoId() string {
+	if x != nil {
+		return x.VideoId
+	}
+	return ""
+}
+
+func (x *YouTubeCandidate) GetAlbumId() string {
+	if x != nil {
+		return x.AlbumId
+	}
+	return ""
+}
+
+func (x *YouTubeCandidate) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *YouTubeCandidate) GetArtist() string {
+	if x != nil {
+		return x.Artist
+	}
+	return ""
+}
+
+func (x *YouTubeCandidate) GetAlbum() string {
+	if x != nil {
+		return x.Album
+	}
+	return ""
+}
+
+func (x *YouTubeCandidate) GetTrackNo() uint32 {
+	if x != nil {
+		return x.TrackNo
+	}
+	return 0
+}
+
+func (x *YouTubeCandidate) GetDiscNo() uint32 {
+	if x != nil {
+		return x.DiscNo
+	}
+	return 0
+}
+
+func (x *YouTubeCandidate) GetYear() uint32 {
+	if x != nil {
+		return x.Year
+	}
+	return 0
+}
+
+func (x *YouTubeCandidate) GetDurationMs() uint64 {
+	if x != nil {
+		return x.DurationMs
+	}
+	return 0
+}
+
+func (x *YouTubeCandidate) GetThumbnailUrl() string {
+	if x != nil {
+		return x.ThumbnailUrl
+	}
+	return ""
+}
+
+func (x *YouTubeCandidate) GetIsOfficialMusic() bool {
+	if x != nil {
+		return x.IsOfficialMusic
+	}
+	return false
+}
+
+func (x *YouTubeCandidate) GetMatchScore() float64 {
+	if x != nil {
+		return x.MatchScore
+	}
+	return 0
+}
+
+func (x *YouTubeCandidate) GetAvailableFormats() []string {
+	if x != nil {
+		return x.AvailableFormats
+	}
+	return nil
+}
+
+func (x *YouTubeCandidate) GetInLibrary() bool {
+	if x != nil {
+		return x.InLibrary
+	}
+	return false
+}
+
+func (x *YouTubeCandidate) GetLibraryContentId() string {
+	if x != nil {
+		return x.LibraryContentId
+	}
+	return ""
+}
+
+type YouTubeAlbum struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AlbumId       string                 `protobuf:"bytes,1,opt,name=album_id,json=albumId,proto3" json:"album_id,omitempty"`
+	Title         string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	Artist        string                 `protobuf:"bytes,3,opt,name=artist,proto3" json:"artist,omitempty"`
+	Year          uint32                 `protobuf:"varint,4,opt,name=year,proto3" json:"year,omitempty"`
+	ThumbnailUrl  string                 `protobuf:"bytes,5,opt,name=thumbnail_url,json=thumbnailUrl,proto3" json:"thumbnail_url,omitempty"`
+	TrackCount    uint32                 `protobuf:"varint,6,opt,name=track_count,json=trackCount,proto3" json:"track_count,omitempty"`
+	Tracks        []*YouTubeCandidate    `protobuf:"bytes,7,rep,name=tracks,proto3" json:"tracks,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *YouTubeAlbum) Reset() {
+	*x = YouTubeAlbum{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[265]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *YouTubeAlbum) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*YouTubeAlbum) ProtoMessage() {}
+
+func (x *YouTubeAlbum) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[265]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use YouTubeAlbum.ProtoReflect.Descriptor instead.
+func (*YouTubeAlbum) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{265}
+}
+
+func (x *YouTubeAlbum) GetAlbumId() string {
+	if x != nil {
+		return x.AlbumId
+	}
+	return ""
+}
+
+func (x *YouTubeAlbum) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *YouTubeAlbum) GetArtist() string {
+	if x != nil {
+		return x.Artist
+	}
+	return ""
+}
+
+func (x *YouTubeAlbum) GetYear() uint32 {
+	if x != nil {
+		return x.Year
+	}
+	return 0
+}
+
+func (x *YouTubeAlbum) GetThumbnailUrl() string {
+	if x != nil {
+		return x.ThumbnailUrl
+	}
+	return ""
+}
+
+func (x *YouTubeAlbum) GetTrackCount() uint32 {
+	if x != nil {
+		return x.TrackCount
+	}
+	return 0
+}
+
+func (x *YouTubeAlbum) GetTracks() []*YouTubeCandidate {
+	if x != nil {
+		return x.Tracks
+	}
+	return nil
+}
+
+type YouTubeTrackHint struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	VideoId       string                 `protobuf:"bytes,1,opt,name=video_id,json=videoId,proto3" json:"video_id,omitempty"`
+	Title         string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	Artist        string                 `protobuf:"bytes,3,opt,name=artist,proto3" json:"artist,omitempty"`
+	AlbumArtist   string                 `protobuf:"bytes,4,opt,name=album_artist,json=albumArtist,proto3" json:"album_artist,omitempty"`
+	Album         string                 `protobuf:"bytes,5,opt,name=album,proto3" json:"album,omitempty"`
+	TrackNo       uint32                 `protobuf:"varint,6,opt,name=track_no,json=trackNo,proto3" json:"track_no,omitempty"`
+	DiscNo        uint32                 `protobuf:"varint,7,opt,name=disc_no,json=discNo,proto3" json:"disc_no,omitempty"`
+	Year          uint32                 `protobuf:"varint,8,opt,name=year,proto3" json:"year,omitempty"`
+	DurationMs    uint64                 `protobuf:"varint,9,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *YouTubeTrackHint) Reset() {
+	*x = YouTubeTrackHint{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[266]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *YouTubeTrackHint) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*YouTubeTrackHint) ProtoMessage() {}
+
+func (x *YouTubeTrackHint) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[266]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use YouTubeTrackHint.ProtoReflect.Descriptor instead.
+func (*YouTubeTrackHint) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{266}
+}
+
+func (x *YouTubeTrackHint) GetVideoId() string {
+	if x != nil {
+		return x.VideoId
+	}
+	return ""
+}
+
+func (x *YouTubeTrackHint) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *YouTubeTrackHint) GetArtist() string {
+	if x != nil {
+		return x.Artist
+	}
+	return ""
+}
+
+func (x *YouTubeTrackHint) GetAlbumArtist() string {
+	if x != nil {
+		return x.AlbumArtist
+	}
+	return ""
+}
+
+func (x *YouTubeTrackHint) GetAlbum() string {
+	if x != nil {
+		return x.Album
+	}
+	return ""
+}
+
+func (x *YouTubeTrackHint) GetTrackNo() uint32 {
+	if x != nil {
+		return x.TrackNo
+	}
+	return 0
+}
+
+func (x *YouTubeTrackHint) GetDiscNo() uint32 {
+	if x != nil {
+		return x.DiscNo
+	}
+	return 0
+}
+
+func (x *YouTubeTrackHint) GetYear() uint32 {
+	if x != nil {
+		return x.Year
+	}
+	return 0
+}
+
+func (x *YouTubeTrackHint) GetDurationMs() uint64 {
+	if x != nil {
+		return x.DurationMs
+	}
+	return 0
+}
+
+type SearchYouTubeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Query         string                 `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
+	Artist        string                 `protobuf:"bytes,2,opt,name=artist,proto3" json:"artist,omitempty"`
+	Album         string                 `protobuf:"bytes,3,opt,name=album,proto3" json:"album,omitempty"`
+	Title         string                 `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
+	DurationMs    uint64                 `protobuf:"varint,5,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
+	Kind          YouTubeSearchKind      `protobuf:"varint,6,opt,name=kind,proto3,enum=peerpolis.v1.YouTubeSearchKind" json:"kind,omitempty"`
+	Limit         uint32                 `protobuf:"varint,7,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchYouTubeRequest) Reset() {
+	*x = SearchYouTubeRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[267]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchYouTubeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchYouTubeRequest) ProtoMessage() {}
+
+func (x *SearchYouTubeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[267]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchYouTubeRequest.ProtoReflect.Descriptor instead.
+func (*SearchYouTubeRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{267}
+}
+
+func (x *SearchYouTubeRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *SearchYouTubeRequest) GetArtist() string {
+	if x != nil {
+		return x.Artist
+	}
+	return ""
+}
+
+func (x *SearchYouTubeRequest) GetAlbum() string {
+	if x != nil {
+		return x.Album
+	}
+	return ""
+}
+
+func (x *SearchYouTubeRequest) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *SearchYouTubeRequest) GetDurationMs() uint64 {
+	if x != nil {
+		return x.DurationMs
+	}
+	return 0
+}
+
+func (x *SearchYouTubeRequest) GetKind() YouTubeSearchKind {
+	if x != nil {
+		return x.Kind
+	}
+	return YouTubeSearchKind_YOUTUBE_SEARCH_KIND_UNSPECIFIED
+}
+
+func (x *SearchYouTubeRequest) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type SearchYouTubeResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Candidates    []*YouTubeCandidate    `protobuf:"bytes,1,rep,name=candidates,proto3" json:"candidates,omitempty"`
+	Warning       string                 `protobuf:"bytes,2,opt,name=warning,proto3" json:"warning,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchYouTubeResponse) Reset() {
+	*x = SearchYouTubeResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[268]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchYouTubeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchYouTubeResponse) ProtoMessage() {}
+
+func (x *SearchYouTubeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[268]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchYouTubeResponse.ProtoReflect.Descriptor instead.
+func (*SearchYouTubeResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{268}
+}
+
+func (x *SearchYouTubeResponse) GetCandidates() []*YouTubeCandidate {
+	if x != nil {
+		return x.Candidates
+	}
+	return nil
+}
+
+func (x *SearchYouTubeResponse) GetWarning() string {
+	if x != nil {
+		return x.Warning
+	}
+	return ""
+}
+
+type GetYouTubeAlbumRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AlbumId       string                 `protobuf:"bytes,1,opt,name=album_id,json=albumId,proto3" json:"album_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetYouTubeAlbumRequest) Reset() {
+	*x = GetYouTubeAlbumRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[269]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetYouTubeAlbumRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetYouTubeAlbumRequest) ProtoMessage() {}
+
+func (x *GetYouTubeAlbumRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[269]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetYouTubeAlbumRequest.ProtoReflect.Descriptor instead.
+func (*GetYouTubeAlbumRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{269}
+}
+
+func (x *GetYouTubeAlbumRequest) GetAlbumId() string {
+	if x != nil {
+		return x.AlbumId
+	}
+	return ""
+}
+
+type GetYouTubeAlbumResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Album         *YouTubeAlbum          `protobuf:"bytes,1,opt,name=album,proto3" json:"album,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetYouTubeAlbumResponse) Reset() {
+	*x = GetYouTubeAlbumResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[270]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetYouTubeAlbumResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetYouTubeAlbumResponse) ProtoMessage() {}
+
+func (x *GetYouTubeAlbumResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[270]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetYouTubeAlbumResponse.ProtoReflect.Descriptor instead.
+func (*GetYouTubeAlbumResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{270}
+}
+
+func (x *GetYouTubeAlbumResponse) GetAlbum() *YouTubeAlbum {
+	if x != nil {
+		return x.Album
+	}
+	return nil
+}
+
+type OpenYouTubeStreamRequest struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	VideoId          string                 `protobuf:"bytes,1,opt,name=video_id,json=videoId,proto3" json:"video_id,omitempty"`
+	PreferredFormat  string                 `protobuf:"bytes,2,opt,name=preferred_format,json=preferredFormat,proto3" json:"preferred_format,omitempty"`
+	MetadataHint     *YouTubeTrackHint      `protobuf:"bytes,3,opt,name=metadata_hint,json=metadataHint,proto3" json:"metadata_hint,omitempty"`
+	TriggerAutoCache bool                   `protobuf:"varint,4,opt,name=trigger_auto_cache,json=triggerAutoCache,proto3" json:"trigger_auto_cache,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *OpenYouTubeStreamRequest) Reset() {
+	*x = OpenYouTubeStreamRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[271]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenYouTubeStreamRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenYouTubeStreamRequest) ProtoMessage() {}
+
+func (x *OpenYouTubeStreamRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[271]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenYouTubeStreamRequest.ProtoReflect.Descriptor instead.
+func (*OpenYouTubeStreamRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{271}
+}
+
+func (x *OpenYouTubeStreamRequest) GetVideoId() string {
+	if x != nil {
+		return x.VideoId
+	}
+	return ""
+}
+
+func (x *OpenYouTubeStreamRequest) GetPreferredFormat() string {
+	if x != nil {
+		return x.PreferredFormat
+	}
+	return ""
+}
+
+func (x *OpenYouTubeStreamRequest) GetMetadataHint() *YouTubeTrackHint {
+	if x != nil {
+		return x.MetadataHint
+	}
+	return nil
+}
+
+func (x *OpenYouTubeStreamRequest) GetTriggerAutoCache() bool {
+	if x != nil {
+		return x.TriggerAutoCache
+	}
+	return false
+}
+
+type OpenYouTubeStreamResponse struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	StreamUrl         string                 `protobuf:"bytes,1,opt,name=stream_url,json=streamUrl,proto3" json:"stream_url,omitempty"`
+	TransferId        string                 `protobuf:"bytes,2,opt,name=transfer_id,json=transferId,proto3" json:"transfer_id,omitempty"`
+	JobId             string                 `protobuf:"bytes,3,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
+	MimeType          string                 `protobuf:"bytes,4,opt,name=mime_type,json=mimeType,proto3" json:"mime_type,omitempty"`
+	SizeBytes         uint64                 `protobuf:"varint,5,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	ExpiresAtMs       int64                  `protobuf:"varint,6,opt,name=expires_at_ms,json=expiresAtMs,proto3" json:"expires_at_ms,omitempty"`
+	ServedFromLibrary bool                   `protobuf:"varint,7,opt,name=served_from_library,json=servedFromLibrary,proto3" json:"served_from_library,omitempty"`
+	LibraryContentId  string                 `protobuf:"bytes,8,opt,name=library_content_id,json=libraryContentId,proto3" json:"library_content_id,omitempty"`
+	LibraryPath       string                 `protobuf:"bytes,9,opt,name=library_path,json=libraryPath,proto3" json:"library_path,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *OpenYouTubeStreamResponse) Reset() {
+	*x = OpenYouTubeStreamResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[272]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenYouTubeStreamResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenYouTubeStreamResponse) ProtoMessage() {}
+
+func (x *OpenYouTubeStreamResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[272]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenYouTubeStreamResponse.ProtoReflect.Descriptor instead.
+func (*OpenYouTubeStreamResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{272}
+}
+
+func (x *OpenYouTubeStreamResponse) GetStreamUrl() string {
+	if x != nil {
+		return x.StreamUrl
+	}
+	return ""
+}
+
+func (x *OpenYouTubeStreamResponse) GetTransferId() string {
+	if x != nil {
+		return x.TransferId
+	}
+	return ""
+}
+
+func (x *OpenYouTubeStreamResponse) GetJobId() string {
+	if x != nil {
+		return x.JobId
+	}
+	return ""
+}
+
+func (x *OpenYouTubeStreamResponse) GetMimeType() string {
+	if x != nil {
+		return x.MimeType
+	}
+	return ""
+}
+
+func (x *OpenYouTubeStreamResponse) GetSizeBytes() uint64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *OpenYouTubeStreamResponse) GetExpiresAtMs() int64 {
+	if x != nil {
+		return x.ExpiresAtMs
+	}
+	return 0
+}
+
+func (x *OpenYouTubeStreamResponse) GetServedFromLibrary() bool {
+	if x != nil {
+		return x.ServedFromLibrary
+	}
+	return false
+}
+
+func (x *OpenYouTubeStreamResponse) GetLibraryContentId() string {
+	if x != nil {
+		return x.LibraryContentId
+	}
+	return ""
+}
+
+func (x *OpenYouTubeStreamResponse) GetLibraryPath() string {
+	if x != nil {
+		return x.LibraryPath
+	}
+	return ""
+}
+
+type StartYouTubeDownloadRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	VideoId       string                 `protobuf:"bytes,1,opt,name=video_id,json=videoId,proto3" json:"video_id,omitempty"`
+	AlbumId       string                 `protobuf:"bytes,2,opt,name=album_id,json=albumId,proto3" json:"album_id,omitempty"`
+	TrackVideoIds []string               `protobuf:"bytes,3,rep,name=track_video_ids,json=trackVideoIds,proto3" json:"track_video_ids,omitempty"`
+	FormatPref    string                 `protobuf:"bytes,4,opt,name=format_pref,json=formatPref,proto3" json:"format_pref,omitempty"`
+	PinKind       string                 `protobuf:"bytes,5,opt,name=pin_kind,json=pinKind,proto3" json:"pin_kind,omitempty"` // deliberate|auto_cache|prefetch
+	Seed          bool                   `protobuf:"varint,6,opt,name=seed,proto3" json:"seed,omitempty"`
+	MaxBytes      uint64                 `protobuf:"varint,7,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	MetadataHints []*YouTubeTrackHint    `protobuf:"bytes,8,rep,name=metadata_hints,json=metadataHints,proto3" json:"metadata_hints,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartYouTubeDownloadRequest) Reset() {
+	*x = StartYouTubeDownloadRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[273]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartYouTubeDownloadRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartYouTubeDownloadRequest) ProtoMessage() {}
+
+func (x *StartYouTubeDownloadRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[273]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartYouTubeDownloadRequest.ProtoReflect.Descriptor instead.
+func (*StartYouTubeDownloadRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{273}
+}
+
+func (x *StartYouTubeDownloadRequest) GetVideoId() string {
+	if x != nil {
+		return x.VideoId
+	}
+	return ""
+}
+
+func (x *StartYouTubeDownloadRequest) GetAlbumId() string {
+	if x != nil {
+		return x.AlbumId
+	}
+	return ""
+}
+
+func (x *StartYouTubeDownloadRequest) GetTrackVideoIds() []string {
+	if x != nil {
+		return x.TrackVideoIds
+	}
+	return nil
+}
+
+func (x *StartYouTubeDownloadRequest) GetFormatPref() string {
+	if x != nil {
+		return x.FormatPref
+	}
+	return ""
+}
+
+func (x *StartYouTubeDownloadRequest) GetPinKind() string {
+	if x != nil {
+		return x.PinKind
+	}
+	return ""
+}
+
+func (x *StartYouTubeDownloadRequest) GetSeed() bool {
+	if x != nil {
+		return x.Seed
+	}
+	return false
+}
+
+func (x *StartYouTubeDownloadRequest) GetMaxBytes() uint64 {
+	if x != nil {
+		return x.MaxBytes
+	}
+	return 0
+}
+
+func (x *StartYouTubeDownloadRequest) GetMetadataHints() []*YouTubeTrackHint {
+	if x != nil {
+		return x.MetadataHints
+	}
+	return nil
+}
+
+type StartYouTubeDownloadResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	JobId         string                 `protobuf:"bytes,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
+	Job           *YouTubeJob            `protobuf:"bytes,2,opt,name=job,proto3" json:"job,omitempty"`
+	Deduplicated  bool                   `protobuf:"varint,3,opt,name=deduplicated,proto3" json:"deduplicated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartYouTubeDownloadResponse) Reset() {
+	*x = StartYouTubeDownloadResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[274]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartYouTubeDownloadResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartYouTubeDownloadResponse) ProtoMessage() {}
+
+func (x *StartYouTubeDownloadResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[274]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartYouTubeDownloadResponse.ProtoReflect.Descriptor instead.
+func (*StartYouTubeDownloadResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{274}
+}
+
+func (x *StartYouTubeDownloadResponse) GetJobId() string {
+	if x != nil {
+		return x.JobId
+	}
+	return ""
+}
+
+func (x *StartYouTubeDownloadResponse) GetJob() *YouTubeJob {
+	if x != nil {
+		return x.Job
+	}
+	return nil
+}
+
+func (x *StartYouTubeDownloadResponse) GetDeduplicated() bool {
+	if x != nil {
+		return x.Deduplicated
+	}
+	return false
+}
+
+type YouTubeJobFile struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	VideoId       string                 `protobuf:"bytes,1,opt,name=video_id,json=videoId,proto3" json:"video_id,omitempty"`
+	Title         string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	State         string                 `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
+	Format        string                 `protobuf:"bytes,4,opt,name=format,proto3" json:"format,omitempty"`
+	MimeType      string                 `protobuf:"bytes,5,opt,name=mime_type,json=mimeType,proto3" json:"mime_type,omitempty"`
+	SizeBytes     uint64                 `protobuf:"varint,6,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	BytesDone     uint64                 `protobuf:"varint,7,opt,name=bytes_done,json=bytesDone,proto3" json:"bytes_done,omitempty"`
+	ContentId     string                 `protobuf:"bytes,8,opt,name=content_id,json=contentId,proto3" json:"content_id,omitempty"`
+	RelPath       string                 `protobuf:"bytes,9,opt,name=rel_path,json=relPath,proto3" json:"rel_path,omitempty"`
+	AbsPath       string                 `protobuf:"bytes,10,opt,name=abs_path,json=absPath,proto3" json:"abs_path,omitempty"`
+	PinId         string                 `protobuf:"bytes,11,opt,name=pin_id,json=pinId,proto3" json:"pin_id,omitempty"`
+	SeedState     string                 `protobuf:"bytes,12,opt,name=seed_state,json=seedState,proto3" json:"seed_state,omitempty"`
+	ErrorCode     string                 `protobuf:"bytes,13,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
+	ErrorText     string                 `protobuf:"bytes,14,opt,name=error_text,json=errorText,proto3" json:"error_text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *YouTubeJobFile) Reset() {
+	*x = YouTubeJobFile{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[275]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *YouTubeJobFile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*YouTubeJobFile) ProtoMessage() {}
+
+func (x *YouTubeJobFile) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[275]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use YouTubeJobFile.ProtoReflect.Descriptor instead.
+func (*YouTubeJobFile) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{275}
+}
+
+func (x *YouTubeJobFile) GetVideoId() string {
+	if x != nil {
+		return x.VideoId
+	}
+	return ""
+}
+
+func (x *YouTubeJobFile) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *YouTubeJobFile) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *YouTubeJobFile) GetFormat() string {
+	if x != nil {
+		return x.Format
+	}
+	return ""
+}
+
+func (x *YouTubeJobFile) GetMimeType() string {
+	if x != nil {
+		return x.MimeType
+	}
+	return ""
+}
+
+func (x *YouTubeJobFile) GetSizeBytes() uint64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *YouTubeJobFile) GetBytesDone() uint64 {
+	if x != nil {
+		return x.BytesDone
+	}
+	return 0
+}
+
+func (x *YouTubeJobFile) GetContentId() string {
+	if x != nil {
+		return x.ContentId
+	}
+	return ""
+}
+
+func (x *YouTubeJobFile) GetRelPath() string {
+	if x != nil {
+		return x.RelPath
+	}
+	return ""
+}
+
+func (x *YouTubeJobFile) GetAbsPath() string {
+	if x != nil {
+		return x.AbsPath
+	}
+	return ""
+}
+
+func (x *YouTubeJobFile) GetPinId() string {
+	if x != nil {
+		return x.PinId
+	}
+	return ""
+}
+
+func (x *YouTubeJobFile) GetSeedState() string {
+	if x != nil {
+		return x.SeedState
+	}
+	return ""
+}
+
+func (x *YouTubeJobFile) GetErrorCode() string {
+	if x != nil {
+		return x.ErrorCode
+	}
+	return ""
+}
+
+func (x *YouTubeJobFile) GetErrorText() string {
+	if x != nil {
+		return x.ErrorText
+	}
+	return ""
+}
+
+type YouTubeJob struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	JobId          string                 `protobuf:"bytes,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
+	TargetKind     string                 `protobuf:"bytes,2,opt,name=target_kind,json=targetKind,proto3" json:"target_kind,omitempty"` // track|album
+	TargetId       string                 `protobuf:"bytes,3,opt,name=target_id,json=targetId,proto3" json:"target_id,omitempty"`
+	FormatPref     string                 `protobuf:"bytes,4,opt,name=format_pref,json=formatPref,proto3" json:"format_pref,omitempty"`
+	PinKind        string                 `protobuf:"bytes,5,opt,name=pin_kind,json=pinKind,proto3" json:"pin_kind,omitempty"`
+	State          YouTubeJobState        `protobuf:"varint,6,opt,name=state,proto3,enum=peerpolis.v1.YouTubeJobState" json:"state,omitempty"`
+	Phase          string                 `protobuf:"bytes,7,opt,name=phase,proto3" json:"phase,omitempty"`
+	TotalBytes     uint64                 `protobuf:"varint,8,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"`
+	BytesDone      uint64                 `protobuf:"varint,9,opt,name=bytes_done,json=bytesDone,proto3" json:"bytes_done,omitempty"`
+	FileCount      uint32                 `protobuf:"varint,10,opt,name=file_count,json=fileCount,proto3" json:"file_count,omitempty"`
+	CompletedCount uint32                 `protobuf:"varint,11,opt,name=completed_count,json=completedCount,proto3" json:"completed_count,omitempty"`
+	FailedCount    uint32                 `protobuf:"varint,12,opt,name=failed_count,json=failedCount,proto3" json:"failed_count,omitempty"`
+	SeedState      string                 `protobuf:"bytes,13,opt,name=seed_state,json=seedState,proto3" json:"seed_state,omitempty"`
+	ErrorCode      string                 `protobuf:"bytes,14,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
+	ErrorText      string                 `protobuf:"bytes,15,opt,name=error_text,json=errorText,proto3" json:"error_text,omitempty"`
+	CreatedAtMs    int64                  `protobuf:"varint,16,opt,name=created_at_ms,json=createdAtMs,proto3" json:"created_at_ms,omitempty"`
+	UpdatedAtMs    int64                  `protobuf:"varint,17,opt,name=updated_at_ms,json=updatedAtMs,proto3" json:"updated_at_ms,omitempty"`
+	FinishedAtMs   int64                  `protobuf:"varint,18,opt,name=finished_at_ms,json=finishedAtMs,proto3" json:"finished_at_ms,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *YouTubeJob) Reset() {
+	*x = YouTubeJob{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[276]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *YouTubeJob) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*YouTubeJob) ProtoMessage() {}
+
+func (x *YouTubeJob) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[276]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use YouTubeJob.ProtoReflect.Descriptor instead.
+func (*YouTubeJob) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{276}
+}
+
+func (x *YouTubeJob) GetJobId() string {
+	if x != nil {
+		return x.JobId
+	}
+	return ""
+}
+
+func (x *YouTubeJob) GetTargetKind() string {
+	if x != nil {
+		return x.TargetKind
+	}
+	return ""
+}
+
+func (x *YouTubeJob) GetTargetId() string {
+	if x != nil {
+		return x.TargetId
+	}
+	return ""
+}
+
+func (x *YouTubeJob) GetFormatPref() string {
+	if x != nil {
+		return x.FormatPref
+	}
+	return ""
+}
+
+func (x *YouTubeJob) GetPinKind() string {
+	if x != nil {
+		return x.PinKind
+	}
+	return ""
+}
+
+func (x *YouTubeJob) GetState() YouTubeJobState {
+	if x != nil {
+		return x.State
+	}
+	return YouTubeJobState_YOUTUBE_JOB_STATE_UNSPECIFIED
+}
+
+func (x *YouTubeJob) GetPhase() string {
+	if x != nil {
+		return x.Phase
+	}
+	return ""
+}
+
+func (x *YouTubeJob) GetTotalBytes() uint64 {
+	if x != nil {
+		return x.TotalBytes
+	}
+	return 0
+}
+
+func (x *YouTubeJob) GetBytesDone() uint64 {
+	if x != nil {
+		return x.BytesDone
+	}
+	return 0
+}
+
+func (x *YouTubeJob) GetFileCount() uint32 {
+	if x != nil {
+		return x.FileCount
+	}
+	return 0
+}
+
+func (x *YouTubeJob) GetCompletedCount() uint32 {
+	if x != nil {
+		return x.CompletedCount
+	}
+	return 0
+}
+
+func (x *YouTubeJob) GetFailedCount() uint32 {
+	if x != nil {
+		return x.FailedCount
+	}
+	return 0
+}
+
+func (x *YouTubeJob) GetSeedState() string {
+	if x != nil {
+		return x.SeedState
+	}
+	return ""
+}
+
+func (x *YouTubeJob) GetErrorCode() string {
+	if x != nil {
+		return x.ErrorCode
+	}
+	return ""
+}
+
+func (x *YouTubeJob) GetErrorText() string {
+	if x != nil {
+		return x.ErrorText
+	}
+	return ""
+}
+
+func (x *YouTubeJob) GetCreatedAtMs() int64 {
+	if x != nil {
+		return x.CreatedAtMs
+	}
+	return 0
+}
+
+func (x *YouTubeJob) GetUpdatedAtMs() int64 {
+	if x != nil {
+		return x.UpdatedAtMs
+	}
+	return 0
+}
+
+func (x *YouTubeJob) GetFinishedAtMs() int64 {
+	if x != nil {
+		return x.FinishedAtMs
+	}
+	return 0
+}
+
+type GetYouTubeJobRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	JobId         string                 `protobuf:"bytes,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetYouTubeJobRequest) Reset() {
+	*x = GetYouTubeJobRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[277]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetYouTubeJobRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetYouTubeJobRequest) ProtoMessage() {}
+
+func (x *GetYouTubeJobRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[277]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetYouTubeJobRequest.ProtoReflect.Descriptor instead.
+func (*GetYouTubeJobRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{277}
+}
+
+func (x *GetYouTubeJobRequest) GetJobId() string {
+	if x != nil {
+		return x.JobId
+	}
+	return ""
+}
+
+type GetYouTubeJobResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Job           *YouTubeJob            `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
+	Files         []*YouTubeJobFile      `protobuf:"bytes,2,rep,name=files,proto3" json:"files,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetYouTubeJobResponse) Reset() {
+	*x = GetYouTubeJobResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[278]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetYouTubeJobResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetYouTubeJobResponse) ProtoMessage() {}
+
+func (x *GetYouTubeJobResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[278]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetYouTubeJobResponse.ProtoReflect.Descriptor instead.
+func (*GetYouTubeJobResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{278}
+}
+
+func (x *GetYouTubeJobResponse) GetJob() *YouTubeJob {
+	if x != nil {
+		return x.Job
+	}
+	return nil
+}
+
+func (x *GetYouTubeJobResponse) GetFiles() []*YouTubeJobFile {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+type ListYouTubeJobsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	State         string                 `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	Limit         uint32                 `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
+	Offset        uint32                 `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListYouTubeJobsRequest) Reset() {
+	*x = ListYouTubeJobsRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[279]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListYouTubeJobsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListYouTubeJobsRequest) ProtoMessage() {}
+
+func (x *ListYouTubeJobsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[279]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListYouTubeJobsRequest.ProtoReflect.Descriptor instead.
+func (*ListYouTubeJobsRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{279}
+}
+
+func (x *ListYouTubeJobsRequest) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *ListYouTubeJobsRequest) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *ListYouTubeJobsRequest) GetOffset() uint32 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+type ListYouTubeJobsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Jobs          []*YouTubeJob          `protobuf:"bytes,1,rep,name=jobs,proto3" json:"jobs,omitempty"`
+	Total         uint32                 `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListYouTubeJobsResponse) Reset() {
+	*x = ListYouTubeJobsResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[280]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListYouTubeJobsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListYouTubeJobsResponse) ProtoMessage() {}
+
+func (x *ListYouTubeJobsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[280]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListYouTubeJobsResponse.ProtoReflect.Descriptor instead.
+func (*ListYouTubeJobsResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{280}
+}
+
+func (x *ListYouTubeJobsResponse) GetJobs() []*YouTubeJob {
+	if x != nil {
+		return x.Jobs
+	}
+	return nil
+}
+
+func (x *ListYouTubeJobsResponse) GetTotal() uint32 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+type CancelYouTubeJobRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	JobId         string                 `protobuf:"bytes,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelYouTubeJobRequest) Reset() {
+	*x = CancelYouTubeJobRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[281]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelYouTubeJobRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelYouTubeJobRequest) ProtoMessage() {}
+
+func (x *CancelYouTubeJobRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[281]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelYouTubeJobRequest.ProtoReflect.Descriptor instead.
+func (*CancelYouTubeJobRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{281}
+}
+
+func (x *CancelYouTubeJobRequest) GetJobId() string {
+	if x != nil {
+		return x.JobId
+	}
+	return ""
+}
+
+type CancelYouTubeJobResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Canceled      bool                   `protobuf:"varint,1,opt,name=canceled,proto3" json:"canceled,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelYouTubeJobResponse) Reset() {
+	*x = CancelYouTubeJobResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[282]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelYouTubeJobResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelYouTubeJobResponse) ProtoMessage() {}
+
+func (x *CancelYouTubeJobResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[282]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelYouTubeJobResponse.ProtoReflect.Descriptor instead.
+func (*CancelYouTubeJobResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{282}
+}
+
+func (x *CancelYouTubeJobResponse) GetCanceled() bool {
+	if x != nil {
+		return x.Canceled
+	}
+	return false
+}
+
+type RetryYouTubeJobRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	JobId         string                 `protobuf:"bytes,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RetryYouTubeJobRequest) Reset() {
+	*x = RetryYouTubeJobRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[283]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RetryYouTubeJobRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RetryYouTubeJobRequest) ProtoMessage() {}
+
+func (x *RetryYouTubeJobRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[283]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RetryYouTubeJobRequest.ProtoReflect.Descriptor instead.
+func (*RetryYouTubeJobRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{283}
+}
+
+func (x *RetryYouTubeJobRequest) GetJobId() string {
+	if x != nil {
+		return x.JobId
+	}
+	return ""
+}
+
+type RetryYouTubeJobResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	JobId         string                 `protobuf:"bytes,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
+	Job           *YouTubeJob            `protobuf:"bytes,2,opt,name=job,proto3" json:"job,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RetryYouTubeJobResponse) Reset() {
+	*x = RetryYouTubeJobResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[284]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RetryYouTubeJobResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RetryYouTubeJobResponse) ProtoMessage() {}
+
+func (x *RetryYouTubeJobResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[284]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RetryYouTubeJobResponse.ProtoReflect.Descriptor instead.
+func (*RetryYouTubeJobResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{284}
+}
+
+func (x *RetryYouTubeJobResponse) GetJobId() string {
+	if x != nil {
+		return x.JobId
+	}
+	return ""
+}
+
+func (x *RetryYouTubeJobResponse) GetJob() *YouTubeJob {
+	if x != nil {
+		return x.Job
+	}
+	return nil
+}
+
+type RemoveYouTubeDownloadRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	JobId         string                 `protobuf:"bytes,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
+	PinIds        []string               `protobuf:"bytes,2,rep,name=pin_ids,json=pinIds,proto3" json:"pin_ids,omitempty"`
+	ContentIds    []string               `protobuf:"bytes,3,rep,name=content_ids,json=contentIds,proto3" json:"content_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RemoveYouTubeDownloadRequest) Reset() {
+	*x = RemoveYouTubeDownloadRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[285]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RemoveYouTubeDownloadRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RemoveYouTubeDownloadRequest) ProtoMessage() {}
+
+func (x *RemoveYouTubeDownloadRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[285]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RemoveYouTubeDownloadRequest.ProtoReflect.Descriptor instead.
+func (*RemoveYouTubeDownloadRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{285}
+}
+
+func (x *RemoveYouTubeDownloadRequest) GetJobId() string {
+	if x != nil {
+		return x.JobId
+	}
+	return ""
+}
+
+func (x *RemoveYouTubeDownloadRequest) GetPinIds() []string {
+	if x != nil {
+		return x.PinIds
+	}
+	return nil
+}
+
+func (x *RemoveYouTubeDownloadRequest) GetContentIds() []string {
+	if x != nil {
+		return x.ContentIds
+	}
+	return nil
+}
+
+type RemoveYouTubeDownloadResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RemovedPins   uint32                 `protobuf:"varint,1,opt,name=removed_pins,json=removedPins,proto3" json:"removed_pins,omitempty"`
+	RemovedFiles  uint32                 `protobuf:"varint,2,opt,name=removed_files,json=removedFiles,proto3" json:"removed_files,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RemoveYouTubeDownloadResponse) Reset() {
+	*x = RemoveYouTubeDownloadResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[286]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RemoveYouTubeDownloadResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RemoveYouTubeDownloadResponse) ProtoMessage() {}
+
+func (x *RemoveYouTubeDownloadResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[286]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RemoveYouTubeDownloadResponse.ProtoReflect.Descriptor instead.
+func (*RemoveYouTubeDownloadResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{286}
+}
+
+func (x *RemoveYouTubeDownloadResponse) GetRemovedPins() uint32 {
+	if x != nil {
+		return x.RemovedPins
+	}
+	return 0
+}
+
+func (x *RemoveYouTubeDownloadResponse) GetRemovedFiles() uint32 {
+	if x != nil {
+		return x.RemovedFiles
+	}
+	return 0
+}
+
+type WatchYouTubeJobsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	JobId         string                 `protobuf:"bytes,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
+	MinIntervalMs uint32                 `protobuf:"varint,2,opt,name=min_interval_ms,json=minIntervalMs,proto3" json:"min_interval_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchYouTubeJobsRequest) Reset() {
+	*x = WatchYouTubeJobsRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[287]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchYouTubeJobsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchYouTubeJobsRequest) ProtoMessage() {}
+
+func (x *WatchYouTubeJobsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[287]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchYouTubeJobsRequest.ProtoReflect.Descriptor instead.
+func (*WatchYouTubeJobsRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{287}
+}
+
+func (x *WatchYouTubeJobsRequest) GetJobId() string {
+	if x != nil {
+		return x.JobId
+	}
+	return ""
+}
+
+func (x *WatchYouTubeJobsRequest) GetMinIntervalMs() uint32 {
+	if x != nil {
+		return x.MinIntervalMs
+	}
+	return 0
+}
+
+type YouTubeJobEvent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	JobId         string                 `protobuf:"bytes,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
+	Job           *YouTubeJob            `protobuf:"bytes,2,opt,name=job,proto3" json:"job,omitempty"`
+	Files         []*YouTubeJobFile      `protobuf:"bytes,3,rep,name=files,proto3" json:"files,omitempty"`
+	TimestampMs   int64                  `protobuf:"varint,4,opt,name=timestamp_ms,json=timestampMs,proto3" json:"timestamp_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *YouTubeJobEvent) Reset() {
+	*x = YouTubeJobEvent{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[288]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *YouTubeJobEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*YouTubeJobEvent) ProtoMessage() {}
+
+func (x *YouTubeJobEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[288]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use YouTubeJobEvent.ProtoReflect.Descriptor instead.
+func (*YouTubeJobEvent) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{288}
+}
+
+func (x *YouTubeJobEvent) GetJobId() string {
+	if x != nil {
+		return x.JobId
+	}
+	return ""
+}
+
+func (x *YouTubeJobEvent) GetJob() *YouTubeJob {
+	if x != nil {
+		return x.Job
+	}
+	return nil
+}
+
+func (x *YouTubeJobEvent) GetFiles() []*YouTubeJobFile {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+func (x *YouTubeJobEvent) GetTimestampMs() int64 {
+	if x != nil {
+		return x.TimestampMs
+	}
+	return 0
+}
+
+type YouTubeConfig struct {
+	state                    protoimpl.MessageState `protogen:"open.v1"`
+	Enabled                  bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	BinaryPath               string                 `protobuf:"bytes,2,opt,name=binary_path,json=binaryPath,proto3" json:"binary_path,omitempty"`
+	FfmpegPath               string                 `protobuf:"bytes,3,opt,name=ffmpeg_path,json=ffmpegPath,proto3" json:"ffmpeg_path,omitempty"`
+	AllowSystemPath          bool                   `protobuf:"varint,4,opt,name=allow_system_path,json=allowSystemPath,proto3" json:"allow_system_path,omitempty"`
+	AutoInstall              bool                   `protobuf:"varint,5,opt,name=auto_install,json=autoInstall,proto3" json:"auto_install,omitempty"`
+	PreferredFormat          string                 `protobuf:"bytes,6,opt,name=preferred_format,json=preferredFormat,proto3" json:"preferred_format,omitempty"`
+	AllowRemux               bool                   `protobuf:"varint,7,opt,name=allow_remux,json=allowRemux,proto3" json:"allow_remux,omitempty"`
+	MaxConcurrentJobs        uint32                 `protobuf:"varint,8,opt,name=max_concurrent_jobs,json=maxConcurrentJobs,proto3" json:"max_concurrent_jobs,omitempty"`
+	MaxConcurrentSearches    uint32                 `protobuf:"varint,9,opt,name=max_concurrent_searches,json=maxConcurrentSearches,proto3" json:"max_concurrent_searches,omitempty"`
+	SearchLimit              uint32                 `protobuf:"varint,10,opt,name=search_limit,json=searchLimit,proto3" json:"search_limit,omitempty"`
+	SearchTimeoutSeconds     uint64                 `protobuf:"varint,11,opt,name=search_timeout_seconds,json=searchTimeoutSeconds,proto3" json:"search_timeout_seconds,omitempty"`
+	DownloadTimeoutSeconds   uint64                 `protobuf:"varint,12,opt,name=download_timeout_seconds,json=downloadTimeoutSeconds,proto3" json:"download_timeout_seconds,omitempty"`
+	MaxFileBytes             uint64                 `protobuf:"varint,13,opt,name=max_file_bytes,json=maxFileBytes,proto3" json:"max_file_bytes,omitempty"`
+	MaxAlbumBytes            uint64                 `protobuf:"varint,14,opt,name=max_album_bytes,json=maxAlbumBytes,proto3" json:"max_album_bytes,omitempty"`
+	AutoCacheEnabled         bool                   `protobuf:"varint,15,opt,name=auto_cache_enabled,json=autoCacheEnabled,proto3" json:"auto_cache_enabled,omitempty"`
+	AutoCacheMaxAlbumBytes   uint64                 `protobuf:"varint,16,opt,name=auto_cache_max_album_bytes,json=autoCacheMaxAlbumBytes,proto3" json:"auto_cache_max_album_bytes,omitempty"`
+	AutoCachePromptOverBytes uint64                 `protobuf:"varint,17,opt,name=auto_cache_prompt_over_bytes,json=autoCachePromptOverBytes,proto3" json:"auto_cache_prompt_over_bytes,omitempty"`
+	StreamProxyEnabled       bool                   `protobuf:"varint,18,opt,name=stream_proxy_enabled,json=streamProxyEnabled,proto3" json:"stream_proxy_enabled,omitempty"`
+	StreamUrlTtlSeconds      uint64                 `protobuf:"varint,19,opt,name=stream_url_ttl_seconds,json=streamUrlTtlSeconds,proto3" json:"stream_url_ttl_seconds,omitempty"`
+	RateLimitPerMinute       uint32                 `protobuf:"varint,20,opt,name=rate_limit_per_minute,json=rateLimitPerMinute,proto3" json:"rate_limit_per_minute,omitempty"`
+	UserAgent                string                 `protobuf:"bytes,21,opt,name=user_agent,json=userAgent,proto3" json:"user_agent,omitempty"`
+	AutoCacheMaxTotalBytes   uint64                 `protobuf:"varint,22,opt,name=auto_cache_max_total_bytes,json=autoCacheMaxTotalBytes,proto3" json:"auto_cache_max_total_bytes,omitempty"` // read-only unified [library] budget mirror
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
+}
+
+func (x *YouTubeConfig) Reset() {
+	*x = YouTubeConfig{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[289]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *YouTubeConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*YouTubeConfig) ProtoMessage() {}
+
+func (x *YouTubeConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[289]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use YouTubeConfig.ProtoReflect.Descriptor instead.
+func (*YouTubeConfig) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{289}
+}
+
+func (x *YouTubeConfig) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *YouTubeConfig) GetBinaryPath() string {
+	if x != nil {
+		return x.BinaryPath
+	}
+	return ""
+}
+
+func (x *YouTubeConfig) GetFfmpegPath() string {
+	if x != nil {
+		return x.FfmpegPath
+	}
+	return ""
+}
+
+func (x *YouTubeConfig) GetAllowSystemPath() bool {
+	if x != nil {
+		return x.AllowSystemPath
+	}
+	return false
+}
+
+func (x *YouTubeConfig) GetAutoInstall() bool {
+	if x != nil {
+		return x.AutoInstall
+	}
+	return false
+}
+
+func (x *YouTubeConfig) GetPreferredFormat() string {
+	if x != nil {
+		return x.PreferredFormat
+	}
+	return ""
+}
+
+func (x *YouTubeConfig) GetAllowRemux() bool {
+	if x != nil {
+		return x.AllowRemux
+	}
+	return false
+}
+
+func (x *YouTubeConfig) GetMaxConcurrentJobs() uint32 {
+	if x != nil {
+		return x.MaxConcurrentJobs
+	}
+	return 0
+}
+
+func (x *YouTubeConfig) GetMaxConcurrentSearches() uint32 {
+	if x != nil {
+		return x.MaxConcurrentSearches
+	}
+	return 0
+}
+
+func (x *YouTubeConfig) GetSearchLimit() uint32 {
+	if x != nil {
+		return x.SearchLimit
+	}
+	return 0
+}
+
+func (x *YouTubeConfig) GetSearchTimeoutSeconds() uint64 {
+	if x != nil {
+		return x.SearchTimeoutSeconds
+	}
+	return 0
+}
+
+func (x *YouTubeConfig) GetDownloadTimeoutSeconds() uint64 {
+	if x != nil {
+		return x.DownloadTimeoutSeconds
+	}
+	return 0
+}
+
+func (x *YouTubeConfig) GetMaxFileBytes() uint64 {
+	if x != nil {
+		return x.MaxFileBytes
+	}
+	return 0
+}
+
+func (x *YouTubeConfig) GetMaxAlbumBytes() uint64 {
+	if x != nil {
+		return x.MaxAlbumBytes
+	}
+	return 0
+}
+
+func (x *YouTubeConfig) GetAutoCacheEnabled() bool {
+	if x != nil {
+		return x.AutoCacheEnabled
+	}
+	return false
+}
+
+func (x *YouTubeConfig) GetAutoCacheMaxAlbumBytes() uint64 {
+	if x != nil {
+		return x.AutoCacheMaxAlbumBytes
+	}
+	return 0
+}
+
+func (x *YouTubeConfig) GetAutoCachePromptOverBytes() uint64 {
+	if x != nil {
+		return x.AutoCachePromptOverBytes
+	}
+	return 0
+}
+
+func (x *YouTubeConfig) GetStreamProxyEnabled() bool {
+	if x != nil {
+		return x.StreamProxyEnabled
+	}
+	return false
+}
+
+func (x *YouTubeConfig) GetStreamUrlTtlSeconds() uint64 {
+	if x != nil {
+		return x.StreamUrlTtlSeconds
+	}
+	return 0
+}
+
+func (x *YouTubeConfig) GetRateLimitPerMinute() uint32 {
+	if x != nil {
+		return x.RateLimitPerMinute
+	}
+	return 0
+}
+
+func (x *YouTubeConfig) GetUserAgent() string {
+	if x != nil {
+		return x.UserAgent
+	}
+	return ""
+}
+
+func (x *YouTubeConfig) GetAutoCacheMaxTotalBytes() uint64 {
+	if x != nil {
+		return x.AutoCacheMaxTotalBytes
+	}
+	return 0
+}
+
+type GetYouTubeConfigRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetYouTubeConfigRequest) Reset() {
+	*x = GetYouTubeConfigRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[290]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetYouTubeConfigRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetYouTubeConfigRequest) ProtoMessage() {}
+
+func (x *GetYouTubeConfigRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[290]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetYouTubeConfigRequest.ProtoReflect.Descriptor instead.
+func (*GetYouTubeConfigRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{290}
+}
+
+type GetYouTubeConfigResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Config        *YouTubeConfig         `protobuf:"bytes,1,opt,name=config,proto3" json:"config,omitempty"`
+	ConfigPath    string                 `protobuf:"bytes,2,opt,name=config_path,json=configPath,proto3" json:"config_path,omitempty"`
+	Warnings      []string               `protobuf:"bytes,3,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetYouTubeConfigResponse) Reset() {
+	*x = GetYouTubeConfigResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[291]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetYouTubeConfigResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetYouTubeConfigResponse) ProtoMessage() {}
+
+func (x *GetYouTubeConfigResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[291]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetYouTubeConfigResponse.ProtoReflect.Descriptor instead.
+func (*GetYouTubeConfigResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{291}
+}
+
+func (x *GetYouTubeConfigResponse) GetConfig() *YouTubeConfig {
+	if x != nil {
+		return x.Config
+	}
+	return nil
+}
+
+func (x *GetYouTubeConfigResponse) GetConfigPath() string {
+	if x != nil {
+		return x.ConfigPath
+	}
+	return ""
+}
+
+func (x *GetYouTubeConfigResponse) GetWarnings() []string {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
+}
+
+type SetYouTubeConfigRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Config        *YouTubeConfig         `protobuf:"bytes,1,opt,name=config,proto3" json:"config,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetYouTubeConfigRequest) Reset() {
+	*x = SetYouTubeConfigRequest{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[292]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetYouTubeConfigRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetYouTubeConfigRequest) ProtoMessage() {}
+
+func (x *SetYouTubeConfigRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[292]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetYouTubeConfigRequest.ProtoReflect.Descriptor instead.
+func (*SetYouTubeConfigRequest) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{292}
+}
+
+func (x *SetYouTubeConfigRequest) GetConfig() *YouTubeConfig {
+	if x != nil {
+		return x.Config
+	}
+	return nil
+}
+
+type SetYouTubeConfigResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Config        *YouTubeConfig         `protobuf:"bytes,1,opt,name=config,proto3" json:"config,omitempty"`
+	Warnings      []string               `protobuf:"bytes,2,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetYouTubeConfigResponse) Reset() {
+	*x = SetYouTubeConfigResponse{}
+	mi := &file_peerpolis_v1_api_proto_msgTypes[293]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetYouTubeConfigResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetYouTubeConfigResponse) ProtoMessage() {}
+
+func (x *SetYouTubeConfigResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_api_proto_msgTypes[293]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetYouTubeConfigResponse.ProtoReflect.Descriptor instead.
+func (*SetYouTubeConfigResponse) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_api_proto_rawDescGZIP(), []int{293}
+}
+
+func (x *SetYouTubeConfigResponse) GetConfig() *YouTubeConfig {
+	if x != nil {
+		return x.Config
+	}
+	return nil
+}
+
+func (x *SetYouTubeConfigResponse) GetWarnings() []string {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
+}
+
 var File_peerpolis_v1_api_proto protoreflect.FileDescriptor
 
 const file_peerpolis_v1_api_proto_rawDesc = "" +
@@ -21805,7 +24676,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\rlibrary_bytes\x18\x16 \x01(\x04R\flibraryBytes\x12.\n" +
 	"\x13library_dedupe_hits\x18\x17 \x01(\x04R\x11libraryDedupeHits\x12K\n" +
 	"\"library_duplicates_prevented_bytes\x18\x18 \x01(\x04R\x1flibraryDuplicatesPreventedBytes\x125\n" +
-	"\x17library_auto_cache_pins\x18\x19 \x01(\x04R\x14libraryAutoCachePins\"\xf3\r\n" +
+	"\x17library_auto_cache_pins\x18\x19 \x01(\x04R\x14libraryAutoCachePins\"\xad\x0e\n" +
 	"\x16GetDiagnosticsResponse\x12H\n" +
 	"\x10nat_reachability\x18\x01 \x01(\x0e2\x1d.peerpolis.v1.NATReachabilityR\x0fnatReachability\x12,\n" +
 	"\x12active_relay_addrs\x18\x02 \x03(\tR\x10activeRelayAddrs\x120\n" +
@@ -21839,7 +24710,8 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\x0etrackers_limit\x18\x1c \x01(\rR\rtrackersLimit\x12^\n" +
 	"\x16last_reachability_test\x18\x1d \x01(\v2(.peerpolis.v1.PortReachabilityTestResultR\x14lastReachabilityTest\x12>\n" +
 	"\x1breachability_test_supported\x18\x1e \x01(\bR\x19reachabilityTestSupported\x12T\n" +
-	"\x11library_promotion\x18\x1f \x01(\v2'.peerpolis.v1.LibraryPromotionTelemetryR\x10libraryPromotion\".\n" +
+	"\x11library_promotion\x18\x1f \x01(\v2'.peerpolis.v1.LibraryPromotionTelemetryR\x10libraryPromotion\x128\n" +
+	"\ayoutube\x18  \x01(\v2\x1e.peerpolis.v1.YouTubeTelemetryR\ayoutube\".\n" +
 	"\x13RunStorageGCRequest\x12\x17\n" +
 	"\adry_run\x18\x01 \x01(\bR\x06dryRun\"\xe3\x01\n" +
 	"\x14RunStorageGCResponse\x12!\n" +
@@ -22842,7 +25714,262 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12*\n" +
 	"\x03job\x18\x02 \x01(\v2\x18.peerpolis.v1.ArchiveJobR\x03job\x122\n" +
 	"\x05files\x18\x03 \x03(\v2\x1c.peerpolis.v1.ArchiveJobFileR\x05files\x12!\n" +
-	"\ftimestamp_ms\x18\x04 \x01(\x03R\vtimestampMs*\x9f\x01\n" +
+	"\ftimestamp_ms\x18\x04 \x01(\x03R\vtimestampMs\"\xbc\x04\n" +
+	"\x10YouTubeTelemetry\x12\x18\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\x12)\n" +
+	"\x10capability_state\x18\x02 \x01(\tR\x0fcapabilityState\x12$\n" +
+	"\x0eyt_dlp_version\x18\x03 \x01(\tR\fytDlpVersion\x12)\n" +
+	"\x10ffmpeg_available\x18\x04 \x01(\bR\x0fffmpegAvailable\x12\x1f\n" +
+	"\vactive_jobs\x18\x05 \x01(\x04R\n" +
+	"activeJobs\x12\x1f\n" +
+	"\vqueued_jobs\x18\x06 \x01(\x04R\n" +
+	"queuedJobs\x12%\n" +
+	"\x0esearches_total\x18\a \x01(\x04R\rsearchesTotal\x122\n" +
+	"\x15search_failures_total\x18\b \x01(\x04R\x13searchFailuresTotal\x122\n" +
+	"\x15downloads_ready_total\x18\t \x01(\x04R\x13downloadsReadyTotal\x122\n" +
+	"\x15downloads_error_total\x18\n" +
+	" \x01(\x04R\x13downloadsErrorTotal\x12)\n" +
+	"\x10bytes_downloaded\x18\v \x01(\x04R\x0fbytesDownloaded\x12,\n" +
+	"\x12rate_limited_total\x18\f \x01(\x04R\x10rateLimitedTotal\x124\n" +
+	"\x16stream_refreshes_total\x18\r \x01(\x04R\x14streamRefreshesTotal\"\x15\n" +
+	"\x13ProbeYouTubeRequest\"\x87\x03\n" +
+	"\x14ProbeYouTubeResponse\x12\x18\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\x12:\n" +
+	"\x05state\x18\x02 \x01(\x0e2$.peerpolis.v1.YouTubeCapabilityStateR\x05state\x12$\n" +
+	"\x0eyt_dlp_version\x18\x03 \x01(\tR\fytDlpVersion\x12\"\n" +
+	"\ryt_dlp_source\x18\x04 \x01(\tR\vytDlpSource\x12)\n" +
+	"\x10ffmpeg_available\x18\x05 \x01(\bR\x0fffmpegAvailable\x12%\n" +
+	"\x0effmpeg_version\x18\x06 \x01(\tR\rffmpegVersion\x122\n" +
+	"\x15min_supported_version\x18\a \x01(\tR\x13minSupportedVersion\x12/\n" +
+	"\x13upgrade_recommended\x18\b \x01(\bR\x12upgradeRecommended\x12\x18\n" +
+	"\amessage\x18\t \x01(\tR\amessage\"^\n" +
+	"\x1bInstallYouTubeBinaryRequest\x12\x18\n" +
+	"\aupgrade\x18\x01 \x01(\bR\aupgrade\x12%\n" +
+	"\x0einclude_ffmpeg\x18\x02 \x01(\bR\rincludeFfmpeg\"\xe6\x01\n" +
+	"\x1cInstallYouTubeBinaryResponse\x12:\n" +
+	"\x05state\x18\x01 \x01(\x0e2$.peerpolis.v1.YouTubeCapabilityStateR\x05state\x12$\n" +
+	"\x0eyt_dlp_version\x18\x02 \x01(\tR\fytDlpVersion\x12\x1f\n" +
+	"\vbinary_path\x18\x03 \x01(\tR\n" +
+	"binaryPath\x12)\n" +
+	"\x10ffmpeg_available\x18\x04 \x01(\bR\x0fffmpegAvailable\x12\x18\n" +
+	"\amessage\x18\x05 \x01(\tR\amessage\"\xe1\x03\n" +
+	"\x10YouTubeCandidate\x12\x19\n" +
+	"\bvideo_id\x18\x01 \x01(\tR\avideoId\x12\x19\n" +
+	"\balbum_id\x18\x02 \x01(\tR\aalbumId\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12\x16\n" +
+	"\x06artist\x18\x04 \x01(\tR\x06artist\x12\x14\n" +
+	"\x05album\x18\x05 \x01(\tR\x05album\x12\x19\n" +
+	"\btrack_no\x18\x06 \x01(\rR\atrackNo\x12\x17\n" +
+	"\adisc_no\x18\a \x01(\rR\x06discNo\x12\x12\n" +
+	"\x04year\x18\b \x01(\rR\x04year\x12\x1f\n" +
+	"\vduration_ms\x18\t \x01(\x04R\n" +
+	"durationMs\x12#\n" +
+	"\rthumbnail_url\x18\n" +
+	" \x01(\tR\fthumbnailUrl\x12*\n" +
+	"\x11is_official_music\x18\v \x01(\bR\x0fisOfficialMusic\x12\x1f\n" +
+	"\vmatch_score\x18\f \x01(\x01R\n" +
+	"matchScore\x12+\n" +
+	"\x11available_formats\x18\r \x03(\tR\x10availableFormats\x12\x1d\n" +
+	"\n" +
+	"in_library\x18\x0e \x01(\bR\tinLibrary\x12,\n" +
+	"\x12library_content_id\x18\x0f \x01(\tR\x10libraryContentId\"\xe9\x01\n" +
+	"\fYouTubeAlbum\x12\x19\n" +
+	"\balbum_id\x18\x01 \x01(\tR\aalbumId\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x16\n" +
+	"\x06artist\x18\x03 \x01(\tR\x06artist\x12\x12\n" +
+	"\x04year\x18\x04 \x01(\rR\x04year\x12#\n" +
+	"\rthumbnail_url\x18\x05 \x01(\tR\fthumbnailUrl\x12\x1f\n" +
+	"\vtrack_count\x18\x06 \x01(\rR\n" +
+	"trackCount\x126\n" +
+	"\x06tracks\x18\a \x03(\v2\x1e.peerpolis.v1.YouTubeCandidateR\x06tracks\"\xfd\x01\n" +
+	"\x10YouTubeTrackHint\x12\x19\n" +
+	"\bvideo_id\x18\x01 \x01(\tR\avideoId\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x16\n" +
+	"\x06artist\x18\x03 \x01(\tR\x06artist\x12!\n" +
+	"\falbum_artist\x18\x04 \x01(\tR\valbumArtist\x12\x14\n" +
+	"\x05album\x18\x05 \x01(\tR\x05album\x12\x19\n" +
+	"\btrack_no\x18\x06 \x01(\rR\atrackNo\x12\x17\n" +
+	"\adisc_no\x18\a \x01(\rR\x06discNo\x12\x12\n" +
+	"\x04year\x18\b \x01(\rR\x04year\x12\x1f\n" +
+	"\vduration_ms\x18\t \x01(\x04R\n" +
+	"durationMs\"\xdc\x01\n" +
+	"\x14SearchYouTubeRequest\x12\x14\n" +
+	"\x05query\x18\x01 \x01(\tR\x05query\x12\x16\n" +
+	"\x06artist\x18\x02 \x01(\tR\x06artist\x12\x14\n" +
+	"\x05album\x18\x03 \x01(\tR\x05album\x12\x14\n" +
+	"\x05title\x18\x04 \x01(\tR\x05title\x12\x1f\n" +
+	"\vduration_ms\x18\x05 \x01(\x04R\n" +
+	"durationMs\x123\n" +
+	"\x04kind\x18\x06 \x01(\x0e2\x1f.peerpolis.v1.YouTubeSearchKindR\x04kind\x12\x14\n" +
+	"\x05limit\x18\a \x01(\rR\x05limit\"q\n" +
+	"\x15SearchYouTubeResponse\x12>\n" +
+	"\n" +
+	"candidates\x18\x01 \x03(\v2\x1e.peerpolis.v1.YouTubeCandidateR\n" +
+	"candidates\x12\x18\n" +
+	"\awarning\x18\x02 \x01(\tR\awarning\"3\n" +
+	"\x16GetYouTubeAlbumRequest\x12\x19\n" +
+	"\balbum_id\x18\x01 \x01(\tR\aalbumId\"K\n" +
+	"\x17GetYouTubeAlbumResponse\x120\n" +
+	"\x05album\x18\x01 \x01(\v2\x1a.peerpolis.v1.YouTubeAlbumR\x05album\"\xd3\x01\n" +
+	"\x18OpenYouTubeStreamRequest\x12\x19\n" +
+	"\bvideo_id\x18\x01 \x01(\tR\avideoId\x12)\n" +
+	"\x10preferred_format\x18\x02 \x01(\tR\x0fpreferredFormat\x12C\n" +
+	"\rmetadata_hint\x18\x03 \x01(\v2\x1e.peerpolis.v1.YouTubeTrackHintR\fmetadataHint\x12,\n" +
+	"\x12trigger_auto_cache\x18\x04 \x01(\bR\x10triggerAutoCache\"\xd3\x02\n" +
+	"\x19OpenYouTubeStreamResponse\x12\x1d\n" +
+	"\n" +
+	"stream_url\x18\x01 \x01(\tR\tstreamUrl\x12\x1f\n" +
+	"\vtransfer_id\x18\x02 \x01(\tR\n" +
+	"transferId\x12\x15\n" +
+	"\x06job_id\x18\x03 \x01(\tR\x05jobId\x12\x1b\n" +
+	"\tmime_type\x18\x04 \x01(\tR\bmimeType\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x05 \x01(\x04R\tsizeBytes\x12\"\n" +
+	"\rexpires_at_ms\x18\x06 \x01(\x03R\vexpiresAtMs\x12.\n" +
+	"\x13served_from_library\x18\a \x01(\bR\x11servedFromLibrary\x12,\n" +
+	"\x12library_content_id\x18\b \x01(\tR\x10libraryContentId\x12!\n" +
+	"\flibrary_path\x18\t \x01(\tR\vlibraryPath\"\xaf\x02\n" +
+	"\x1bStartYouTubeDownloadRequest\x12\x19\n" +
+	"\bvideo_id\x18\x01 \x01(\tR\avideoId\x12\x19\n" +
+	"\balbum_id\x18\x02 \x01(\tR\aalbumId\x12&\n" +
+	"\x0ftrack_video_ids\x18\x03 \x03(\tR\rtrackVideoIds\x12\x1f\n" +
+	"\vformat_pref\x18\x04 \x01(\tR\n" +
+	"formatPref\x12\x19\n" +
+	"\bpin_kind\x18\x05 \x01(\tR\apinKind\x12\x12\n" +
+	"\x04seed\x18\x06 \x01(\bR\x04seed\x12\x1b\n" +
+	"\tmax_bytes\x18\a \x01(\x04R\bmaxBytes\x12E\n" +
+	"\x0emetadata_hints\x18\b \x03(\v2\x1e.peerpolis.v1.YouTubeTrackHintR\rmetadataHints\"\x85\x01\n" +
+	"\x1cStartYouTubeDownloadResponse\x12\x15\n" +
+	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12*\n" +
+	"\x03job\x18\x02 \x01(\v2\x18.peerpolis.v1.YouTubeJobR\x03job\x12\"\n" +
+	"\fdeduplicated\x18\x03 \x01(\bR\fdeduplicated\"\x93\x03\n" +
+	"\x0eYouTubeJobFile\x12\x19\n" +
+	"\bvideo_id\x18\x01 \x01(\tR\avideoId\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
+	"\x05state\x18\x03 \x01(\tR\x05state\x12\x16\n" +
+	"\x06format\x18\x04 \x01(\tR\x06format\x12\x1b\n" +
+	"\tmime_type\x18\x05 \x01(\tR\bmimeType\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x06 \x01(\x04R\tsizeBytes\x12\x1d\n" +
+	"\n" +
+	"bytes_done\x18\a \x01(\x04R\tbytesDone\x12\x1d\n" +
+	"\n" +
+	"content_id\x18\b \x01(\tR\tcontentId\x12\x19\n" +
+	"\brel_path\x18\t \x01(\tR\arelPath\x12\x19\n" +
+	"\babs_path\x18\n" +
+	" \x01(\tR\aabsPath\x12\x15\n" +
+	"\x06pin_id\x18\v \x01(\tR\x05pinId\x12\x1d\n" +
+	"\n" +
+	"seed_state\x18\f \x01(\tR\tseedState\x12\x1d\n" +
+	"\n" +
+	"error_code\x18\r \x01(\tR\terrorCode\x12\x1d\n" +
+	"\n" +
+	"error_text\x18\x0e \x01(\tR\terrorText\"\xde\x04\n" +
+	"\n" +
+	"YouTubeJob\x12\x15\n" +
+	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12\x1f\n" +
+	"\vtarget_kind\x18\x02 \x01(\tR\n" +
+	"targetKind\x12\x1b\n" +
+	"\ttarget_id\x18\x03 \x01(\tR\btargetId\x12\x1f\n" +
+	"\vformat_pref\x18\x04 \x01(\tR\n" +
+	"formatPref\x12\x19\n" +
+	"\bpin_kind\x18\x05 \x01(\tR\apinKind\x123\n" +
+	"\x05state\x18\x06 \x01(\x0e2\x1d.peerpolis.v1.YouTubeJobStateR\x05state\x12\x14\n" +
+	"\x05phase\x18\a \x01(\tR\x05phase\x12\x1f\n" +
+	"\vtotal_bytes\x18\b \x01(\x04R\n" +
+	"totalBytes\x12\x1d\n" +
+	"\n" +
+	"bytes_done\x18\t \x01(\x04R\tbytesDone\x12\x1d\n" +
+	"\n" +
+	"file_count\x18\n" +
+	" \x01(\rR\tfileCount\x12'\n" +
+	"\x0fcompleted_count\x18\v \x01(\rR\x0ecompletedCount\x12!\n" +
+	"\ffailed_count\x18\f \x01(\rR\vfailedCount\x12\x1d\n" +
+	"\n" +
+	"seed_state\x18\r \x01(\tR\tseedState\x12\x1d\n" +
+	"\n" +
+	"error_code\x18\x0e \x01(\tR\terrorCode\x12\x1d\n" +
+	"\n" +
+	"error_text\x18\x0f \x01(\tR\terrorText\x12\"\n" +
+	"\rcreated_at_ms\x18\x10 \x01(\x03R\vcreatedAtMs\x12\"\n" +
+	"\rupdated_at_ms\x18\x11 \x01(\x03R\vupdatedAtMs\x12$\n" +
+	"\x0efinished_at_ms\x18\x12 \x01(\x03R\ffinishedAtMs\"-\n" +
+	"\x14GetYouTubeJobRequest\x12\x15\n" +
+	"\x06job_id\x18\x01 \x01(\tR\x05jobId\"w\n" +
+	"\x15GetYouTubeJobResponse\x12*\n" +
+	"\x03job\x18\x01 \x01(\v2\x18.peerpolis.v1.YouTubeJobR\x03job\x122\n" +
+	"\x05files\x18\x02 \x03(\v2\x1c.peerpolis.v1.YouTubeJobFileR\x05files\"\\\n" +
+	"\x16ListYouTubeJobsRequest\x12\x14\n" +
+	"\x05state\x18\x01 \x01(\tR\x05state\x12\x14\n" +
+	"\x05limit\x18\x02 \x01(\rR\x05limit\x12\x16\n" +
+	"\x06offset\x18\x03 \x01(\rR\x06offset\"]\n" +
+	"\x17ListYouTubeJobsResponse\x12,\n" +
+	"\x04jobs\x18\x01 \x03(\v2\x18.peerpolis.v1.YouTubeJobR\x04jobs\x12\x14\n" +
+	"\x05total\x18\x02 \x01(\rR\x05total\"0\n" +
+	"\x17CancelYouTubeJobRequest\x12\x15\n" +
+	"\x06job_id\x18\x01 \x01(\tR\x05jobId\"6\n" +
+	"\x18CancelYouTubeJobResponse\x12\x1a\n" +
+	"\bcanceled\x18\x01 \x01(\bR\bcanceled\"/\n" +
+	"\x16RetryYouTubeJobRequest\x12\x15\n" +
+	"\x06job_id\x18\x01 \x01(\tR\x05jobId\"\\\n" +
+	"\x17RetryYouTubeJobResponse\x12\x15\n" +
+	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12*\n" +
+	"\x03job\x18\x02 \x01(\v2\x18.peerpolis.v1.YouTubeJobR\x03job\"o\n" +
+	"\x1cRemoveYouTubeDownloadRequest\x12\x15\n" +
+	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12\x17\n" +
+	"\apin_ids\x18\x02 \x03(\tR\x06pinIds\x12\x1f\n" +
+	"\vcontent_ids\x18\x03 \x03(\tR\n" +
+	"contentIds\"g\n" +
+	"\x1dRemoveYouTubeDownloadResponse\x12!\n" +
+	"\fremoved_pins\x18\x01 \x01(\rR\vremovedPins\x12#\n" +
+	"\rremoved_files\x18\x02 \x01(\rR\fremovedFiles\"X\n" +
+	"\x17WatchYouTubeJobsRequest\x12\x15\n" +
+	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12&\n" +
+	"\x0fmin_interval_ms\x18\x02 \x01(\rR\rminIntervalMs\"\xab\x01\n" +
+	"\x0fYouTubeJobEvent\x12\x15\n" +
+	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12*\n" +
+	"\x03job\x18\x02 \x01(\v2\x18.peerpolis.v1.YouTubeJobR\x03job\x122\n" +
+	"\x05files\x18\x03 \x03(\v2\x1c.peerpolis.v1.YouTubeJobFileR\x05files\x12!\n" +
+	"\ftimestamp_ms\x18\x04 \x01(\x03R\vtimestampMs\"\xee\a\n" +
+	"\rYouTubeConfig\x12\x18\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x1f\n" +
+	"\vbinary_path\x18\x02 \x01(\tR\n" +
+	"binaryPath\x12\x1f\n" +
+	"\vffmpeg_path\x18\x03 \x01(\tR\n" +
+	"ffmpegPath\x12*\n" +
+	"\x11allow_system_path\x18\x04 \x01(\bR\x0fallowSystemPath\x12!\n" +
+	"\fauto_install\x18\x05 \x01(\bR\vautoInstall\x12)\n" +
+	"\x10preferred_format\x18\x06 \x01(\tR\x0fpreferredFormat\x12\x1f\n" +
+	"\vallow_remux\x18\a \x01(\bR\n" +
+	"allowRemux\x12.\n" +
+	"\x13max_concurrent_jobs\x18\b \x01(\rR\x11maxConcurrentJobs\x126\n" +
+	"\x17max_concurrent_searches\x18\t \x01(\rR\x15maxConcurrentSearches\x12!\n" +
+	"\fsearch_limit\x18\n" +
+	" \x01(\rR\vsearchLimit\x124\n" +
+	"\x16search_timeout_seconds\x18\v \x01(\x04R\x14searchTimeoutSeconds\x128\n" +
+	"\x18download_timeout_seconds\x18\f \x01(\x04R\x16downloadTimeoutSeconds\x12$\n" +
+	"\x0emax_file_bytes\x18\r \x01(\x04R\fmaxFileBytes\x12&\n" +
+	"\x0fmax_album_bytes\x18\x0e \x01(\x04R\rmaxAlbumBytes\x12,\n" +
+	"\x12auto_cache_enabled\x18\x0f \x01(\bR\x10autoCacheEnabled\x12:\n" +
+	"\x1aauto_cache_max_album_bytes\x18\x10 \x01(\x04R\x16autoCacheMaxAlbumBytes\x12>\n" +
+	"\x1cauto_cache_prompt_over_bytes\x18\x11 \x01(\x04R\x18autoCachePromptOverBytes\x120\n" +
+	"\x14stream_proxy_enabled\x18\x12 \x01(\bR\x12streamProxyEnabled\x123\n" +
+	"\x16stream_url_ttl_seconds\x18\x13 \x01(\x04R\x13streamUrlTtlSeconds\x121\n" +
+	"\x15rate_limit_per_minute\x18\x14 \x01(\rR\x12rateLimitPerMinute\x12\x1d\n" +
+	"\n" +
+	"user_agent\x18\x15 \x01(\tR\tuserAgent\x12:\n" +
+	"\x1aauto_cache_max_total_bytes\x18\x16 \x01(\x04R\x16autoCacheMaxTotalBytes\"\x19\n" +
+	"\x17GetYouTubeConfigRequest\"\x8c\x01\n" +
+	"\x18GetYouTubeConfigResponse\x123\n" +
+	"\x06config\x18\x01 \x01(\v2\x1b.peerpolis.v1.YouTubeConfigR\x06config\x12\x1f\n" +
+	"\vconfig_path\x18\x02 \x01(\tR\n" +
+	"configPath\x12\x1a\n" +
+	"\bwarnings\x18\x03 \x03(\tR\bwarnings\"N\n" +
+	"\x17SetYouTubeConfigRequest\x123\n" +
+	"\x06config\x18\x01 \x01(\v2\x1b.peerpolis.v1.YouTubeConfigR\x06config\"k\n" +
+	"\x18SetYouTubeConfigResponse\x123\n" +
+	"\x06config\x18\x01 \x01(\v2\x1b.peerpolis.v1.YouTubeConfigR\x06config\x12\x1a\n" +
+	"\bwarnings\x18\x02 \x03(\tR\bwarnings*\x9f\x01\n" +
 	"\x0eWatchEventKind\x12 \n" +
 	"\x1cWATCH_EVENT_KIND_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cWATCH_EVENT_KIND_GROUP_EVENT\x10\x01\x12$\n" +
@@ -23054,7 +26181,27 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\x18ARCHIVE_JOB_STATE_FAILED\x10\n" +
 	"\x12\x1e\n" +
 	"\x1aARCHIVE_JOB_STATE_CANCELED\x10\v\x12!\n" +
-	"\x1dARCHIVE_JOB_STATE_INTERRUPTED\x10\f2\xc2S\n" +
+	"\x1dARCHIVE_JOB_STATE_INTERRUPTED\x10\f*\x87\x02\n" +
+	"\x16YouTubeCapabilityState\x12(\n" +
+	"$YOUTUBE_CAPABILITY_STATE_UNSPECIFIED\x10\x00\x12\"\n" +
+	"\x1eYOUTUBE_CAPABILITY_STATE_READY\x10\x01\x12$\n" +
+	" YOUTUBE_CAPABILITY_STATE_MISSING\x10\x02\x12%\n" +
+	"!YOUTUBE_CAPABILITY_STATE_OUTDATED\x10\x03\x12+\n" +
+	"'YOUTUBE_CAPABILITY_STATE_INVALID_BINARY\x10\x04\x12%\n" +
+	"!YOUTUBE_CAPABILITY_STATE_DISABLED\x10\x05*v\n" +
+	"\x11YouTubeSearchKind\x12#\n" +
+	"\x1fYOUTUBE_SEARCH_KIND_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19YOUTUBE_SEARCH_KIND_TRACK\x10\x01\x12\x1d\n" +
+	"\x19YOUTUBE_SEARCH_KIND_ALBUM\x10\x02*\x8d\x02\n" +
+	"\x0fYouTubeJobState\x12!\n" +
+	"\x1dYOUTUBE_JOB_STATE_UNSPECIFIED\x10\x00\x12\x1c\n" +
+	"\x18YOUTUBE_JOB_STATE_QUEUED\x10\x01\x12\x1d\n" +
+	"\x19YOUTUBE_JOB_STATE_RUNNING\x10\x02\x12\x1b\n" +
+	"\x17YOUTUBE_JOB_STATE_READY\x10\x03\x12\x1d\n" +
+	"\x19YOUTUBE_JOB_STATE_PARTIAL\x10\x04\x12\x1b\n" +
+	"\x17YOUTUBE_JOB_STATE_ERROR\x10\x05\x12\x1e\n" +
+	"\x1aYOUTUBE_JOB_STATE_CANCELED\x10\x06\x12!\n" +
+	"\x1dYOUTUBE_JOB_STATE_INTERRUPTED\x10\a2\xa8^\n" +
 	"\rDaemonService\x12=\n" +
 	"\x04Ping\x12\x19.peerpolis.v1.PingRequest\x1a\x1a.peerpolis.v1.PingResponse\x12R\n" +
 	"\vGetIdentity\x12 .peerpolis.v1.GetIdentityRequest\x1a!.peerpolis.v1.GetIdentityResponse\x12R\n" +
@@ -23163,7 +26310,21 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\x15RemoveArchiveDownload\x12*.peerpolis.v1.RemoveArchiveDownloadRequest\x1a+.peerpolis.v1.RemoveArchiveDownloadResponse\x12Z\n" +
 	"\x10WatchArchiveJobs\x12%.peerpolis.v1.WatchArchiveJobsRequest\x1a\x1d.peerpolis.v1.ArchiveJobEvent0\x01\x12a\n" +
 	"\x10GetArchiveConfig\x12%.peerpolis.v1.GetArchiveConfigRequest\x1a&.peerpolis.v1.GetArchiveConfigResponse\x12a\n" +
-	"\x10SetArchiveConfig\x12%.peerpolis.v1.SetArchiveConfigRequest\x1a&.peerpolis.v1.SetArchiveConfigResponseB5Z3github.com/peerpolis/peerpolis/pkg/protocol/v1;pbv1b\x06proto3"
+	"\x10SetArchiveConfig\x12%.peerpolis.v1.SetArchiveConfigRequest\x1a&.peerpolis.v1.SetArchiveConfigResponse\x12U\n" +
+	"\fProbeYouTube\x12!.peerpolis.v1.ProbeYouTubeRequest\x1a\".peerpolis.v1.ProbeYouTubeResponse\x12m\n" +
+	"\x14InstallYouTubeBinary\x12).peerpolis.v1.InstallYouTubeBinaryRequest\x1a*.peerpolis.v1.InstallYouTubeBinaryResponse\x12X\n" +
+	"\rSearchYouTube\x12\".peerpolis.v1.SearchYouTubeRequest\x1a#.peerpolis.v1.SearchYouTubeResponse\x12^\n" +
+	"\x0fGetYouTubeAlbum\x12$.peerpolis.v1.GetYouTubeAlbumRequest\x1a%.peerpolis.v1.GetYouTubeAlbumResponse\x12d\n" +
+	"\x11OpenYouTubeStream\x12&.peerpolis.v1.OpenYouTubeStreamRequest\x1a'.peerpolis.v1.OpenYouTubeStreamResponse\x12m\n" +
+	"\x14StartYouTubeDownload\x12).peerpolis.v1.StartYouTubeDownloadRequest\x1a*.peerpolis.v1.StartYouTubeDownloadResponse\x12X\n" +
+	"\rGetYouTubeJob\x12\".peerpolis.v1.GetYouTubeJobRequest\x1a#.peerpolis.v1.GetYouTubeJobResponse\x12^\n" +
+	"\x0fListYouTubeJobs\x12$.peerpolis.v1.ListYouTubeJobsRequest\x1a%.peerpolis.v1.ListYouTubeJobsResponse\x12a\n" +
+	"\x10CancelYouTubeJob\x12%.peerpolis.v1.CancelYouTubeJobRequest\x1a&.peerpolis.v1.CancelYouTubeJobResponse\x12^\n" +
+	"\x0fRetryYouTubeJob\x12$.peerpolis.v1.RetryYouTubeJobRequest\x1a%.peerpolis.v1.RetryYouTubeJobResponse\x12p\n" +
+	"\x15RemoveYouTubeDownload\x12*.peerpolis.v1.RemoveYouTubeDownloadRequest\x1a+.peerpolis.v1.RemoveYouTubeDownloadResponse\x12Z\n" +
+	"\x10WatchYouTubeJobs\x12%.peerpolis.v1.WatchYouTubeJobsRequest\x1a\x1d.peerpolis.v1.YouTubeJobEvent0\x01\x12a\n" +
+	"\x10GetYouTubeConfig\x12%.peerpolis.v1.GetYouTubeConfigRequest\x1a&.peerpolis.v1.GetYouTubeConfigResponse\x12a\n" +
+	"\x10SetYouTubeConfig\x12%.peerpolis.v1.SetYouTubeConfigRequest\x1a&.peerpolis.v1.SetYouTubeConfigResponseB5Z3github.com/peerpolis/peerpolis/pkg/protocol/v1;pbv1b\x06proto3"
 
 var (
 	file_peerpolis_v1_api_proto_rawDescOnce sync.Once
@@ -23177,8 +26338,8 @@ func file_peerpolis_v1_api_proto_rawDescGZIP() []byte {
 	return file_peerpolis_v1_api_proto_rawDescData
 }
 
-var file_peerpolis_v1_api_proto_enumTypes = make([]protoimpl.EnumInfo, 32)
-var file_peerpolis_v1_api_proto_msgTypes = make([]protoimpl.MessageInfo, 261)
+var file_peerpolis_v1_api_proto_enumTypes = make([]protoimpl.EnumInfo, 35)
+var file_peerpolis_v1_api_proto_msgTypes = make([]protoimpl.MessageInfo, 296)
 var file_peerpolis_v1_api_proto_goTypes = []any{
 	(WatchEventKind)(0),                            // 0: peerpolis.v1.WatchEventKind
 	(PairingSessionState)(0),                       // 1: peerpolis.v1.PairingSessionState
@@ -23212,363 +26373,401 @@ var file_peerpolis_v1_api_proto_goTypes = []any{
 	(DebridSourceAdScope)(0),                       // 29: peerpolis.v1.DebridSourceAdScope
 	(ArchiveTransportKind)(0),                      // 30: peerpolis.v1.ArchiveTransportKind
 	(ArchiveJobState)(0),                           // 31: peerpolis.v1.ArchiveJobState
-	(*PingRequest)(nil),                            // 32: peerpolis.v1.PingRequest
-	(*PingResponse)(nil),                           // 33: peerpolis.v1.PingResponse
-	(*GetIdentityRequest)(nil),                     // 34: peerpolis.v1.GetIdentityRequest
-	(*GetIdentityResponse)(nil),                    // 35: peerpolis.v1.GetIdentityResponse
-	(*GroupInvite)(nil),                            // 36: peerpolis.v1.GroupInvite
-	(*GroupSummary)(nil),                           // 37: peerpolis.v1.GroupSummary
-	(*GroupEventRecord)(nil),                       // 38: peerpolis.v1.GroupEventRecord
-	(*CreateGroupRequest)(nil),                     // 39: peerpolis.v1.CreateGroupRequest
-	(*CreateGroupResponse)(nil),                    // 40: peerpolis.v1.CreateGroupResponse
-	(*CreateInviteRequest)(nil),                    // 41: peerpolis.v1.CreateInviteRequest
-	(*CreateInviteResponse)(nil),                   // 42: peerpolis.v1.CreateInviteResponse
-	(*JoinGroupRequest)(nil),                       // 43: peerpolis.v1.JoinGroupRequest
-	(*JoinGroupResponse)(nil),                      // 44: peerpolis.v1.JoinGroupResponse
-	(*ListGroupsRequest)(nil),                      // 45: peerpolis.v1.ListGroupsRequest
-	(*ListGroupsResponse)(nil),                     // 46: peerpolis.v1.ListGroupsResponse
-	(*ListGroupEventsRequest)(nil),                 // 47: peerpolis.v1.ListGroupEventsRequest
-	(*ListGroupEventsResponse)(nil),                // 48: peerpolis.v1.ListGroupEventsResponse
-	(*PublishGroupEventRequest)(nil),               // 49: peerpolis.v1.PublishGroupEventRequest
-	(*PublishGroupEventResponse)(nil),              // 50: peerpolis.v1.PublishGroupEventResponse
-	(*ShareMountInfo)(nil),                         // 51: peerpolis.v1.ShareMountInfo
-	(*CatalogManifestSummary)(nil),                 // 52: peerpolis.v1.CatalogManifestSummary
-	(*SwarmStatus)(nil),                            // 53: peerpolis.v1.SwarmStatus
-	(*AddShareRequest)(nil),                        // 54: peerpolis.v1.AddShareRequest
-	(*AddShareResponse)(nil),                       // 55: peerpolis.v1.AddShareResponse
-	(*ListSharesRequest)(nil),                      // 56: peerpolis.v1.ListSharesRequest
-	(*ListSharesResponse)(nil),                     // 57: peerpolis.v1.ListSharesResponse
-	(*DownloadContentRequest)(nil),                 // 58: peerpolis.v1.DownloadContentRequest
-	(*DownloadContentResponse)(nil),                // 59: peerpolis.v1.DownloadContentResponse
-	(*GetSwarmStatusRequest)(nil),                  // 60: peerpolis.v1.GetSwarmStatusRequest
-	(*GetSwarmStatusResponse)(nil),                 // 61: peerpolis.v1.GetSwarmStatusResponse
-	(*SearchRequest)(nil),                          // 62: peerpolis.v1.SearchRequest
-	(*SearchHit)(nil),                              // 63: peerpolis.v1.SearchHit
-	(*SearchResponse)(nil),                         // 64: peerpolis.v1.SearchResponse
-	(*ChannelInfo)(nil),                            // 65: peerpolis.v1.ChannelInfo
-	(*CreateChannelRequest)(nil),                   // 66: peerpolis.v1.CreateChannelRequest
-	(*CreateChannelResponse)(nil),                  // 67: peerpolis.v1.CreateChannelResponse
-	(*ListChannelsRequest)(nil),                    // 68: peerpolis.v1.ListChannelsRequest
-	(*ListChannelsResponse)(nil),                   // 69: peerpolis.v1.ListChannelsResponse
-	(*PublishChannelReleaseRequest)(nil),           // 70: peerpolis.v1.PublishChannelReleaseRequest
-	(*PublishChannelReleaseResponse)(nil),          // 71: peerpolis.v1.PublishChannelReleaseResponse
-	(*ChannelReleaseInfo)(nil),                     // 72: peerpolis.v1.ChannelReleaseInfo
-	(*ListChannelReleasesRequest)(nil),             // 73: peerpolis.v1.ListChannelReleasesRequest
-	(*ListChannelReleasesResponse)(nil),            // 74: peerpolis.v1.ListChannelReleasesResponse
-	(*SetChannelSubscriptionRequest)(nil),          // 75: peerpolis.v1.SetChannelSubscriptionRequest
-	(*SetChannelSubscriptionResponse)(nil),         // 76: peerpolis.v1.SetChannelSubscriptionResponse
-	(*SetGroupPoolCapRequest)(nil),                 // 77: peerpolis.v1.SetGroupPoolCapRequest
-	(*SetGroupPoolCapResponse)(nil),                // 78: peerpolis.v1.SetGroupPoolCapResponse
-	(*PeerAccountingInfo)(nil),                     // 79: peerpolis.v1.PeerAccountingInfo
-	(*GetContractStatusRequest)(nil),               // 80: peerpolis.v1.GetContractStatusRequest
-	(*GetContractStatusResponse)(nil),              // 81: peerpolis.v1.GetContractStatusResponse
-	(*StorageLeaseInfo)(nil),                       // 82: peerpolis.v1.StorageLeaseInfo
-	(*ListPoolLeasesRequest)(nil),                  // 83: peerpolis.v1.ListPoolLeasesRequest
-	(*ListPoolLeasesResponse)(nil),                 // 84: peerpolis.v1.ListPoolLeasesResponse
-	(*TriggerPoolAuditRequest)(nil),                // 85: peerpolis.v1.TriggerPoolAuditRequest
-	(*TriggerPoolAuditResponse)(nil),               // 86: peerpolis.v1.TriggerPoolAuditResponse
-	(*GetNodeStatusRequest)(nil),                   // 87: peerpolis.v1.GetNodeStatusRequest
-	(*GetNodeStatusResponse)(nil),                  // 88: peerpolis.v1.GetNodeStatusResponse
-	(*GetGroupRequest)(nil),                        // 89: peerpolis.v1.GetGroupRequest
-	(*GetGroupResponse)(nil),                       // 90: peerpolis.v1.GetGroupResponse
-	(*GroupMemberInfo)(nil),                        // 91: peerpolis.v1.GroupMemberInfo
-	(*ListGroupMembersRequest)(nil),                // 92: peerpolis.v1.ListGroupMembersRequest
-	(*ListGroupMembersResponse)(nil),               // 93: peerpolis.v1.ListGroupMembersResponse
-	(*RotateGroupKeyRequest)(nil),                  // 94: peerpolis.v1.RotateGroupKeyRequest
-	(*RotateGroupKeyResponse)(nil),                 // 95: peerpolis.v1.RotateGroupKeyResponse
-	(*RemoveShareMountRequest)(nil),                // 96: peerpolis.v1.RemoveShareMountRequest
-	(*RemoveShareMountResponse)(nil),               // 97: peerpolis.v1.RemoveShareMountResponse
-	(*GetPeerAccountingRequest)(nil),               // 98: peerpolis.v1.GetPeerAccountingRequest
-	(*GetPeerAccountingResponse)(nil),              // 99: peerpolis.v1.GetPeerAccountingResponse
-	(*WatchEventsRequest)(nil),                     // 100: peerpolis.v1.WatchEventsRequest
-	(*WatchEvent)(nil),                             // 101: peerpolis.v1.WatchEvent
-	(*InspectExternalTorrentRequest)(nil),          // 102: peerpolis.v1.InspectExternalTorrentRequest
-	(*ExternalTorrentFile)(nil),                    // 103: peerpolis.v1.ExternalTorrentFile
-	(*InspectExternalTorrentResponse)(nil),         // 104: peerpolis.v1.InspectExternalTorrentResponse
-	(*SwarmStats)(nil),                             // 105: peerpolis.v1.SwarmStats
-	(*OpenExternalPublicStreamRequest)(nil),        // 106: peerpolis.v1.OpenExternalPublicStreamRequest
-	(*OpenExternalPublicStreamResponse)(nil),       // 107: peerpolis.v1.OpenExternalPublicStreamResponse
-	(*PairingSessionInfo)(nil),                     // 108: peerpolis.v1.PairingSessionInfo
-	(*CreatePairingSessionRequest)(nil),            // 109: peerpolis.v1.CreatePairingSessionRequest
-	(*CreatePairingSessionResponse)(nil),           // 110: peerpolis.v1.CreatePairingSessionResponse
-	(*JoinPairingSessionRequest)(nil),              // 111: peerpolis.v1.JoinPairingSessionRequest
-	(*JoinPairingSessionResponse)(nil),             // 112: peerpolis.v1.JoinPairingSessionResponse
-	(*ConfirmPairingSASRequest)(nil),               // 113: peerpolis.v1.ConfirmPairingSASRequest
-	(*ConfirmPairingSASResponse)(nil),              // 114: peerpolis.v1.ConfirmPairingSASResponse
-	(*GetPairingSessionRequest)(nil),               // 115: peerpolis.v1.GetPairingSessionRequest
-	(*GetPairingSessionResponse)(nil),              // 116: peerpolis.v1.GetPairingSessionResponse
-	(*ListDevicesRequest)(nil),                     // 117: peerpolis.v1.ListDevicesRequest
-	(*ListDevicesResponse)(nil),                    // 118: peerpolis.v1.ListDevicesResponse
-	(*RevokeDeviceRequest)(nil),                    // 119: peerpolis.v1.RevokeDeviceRequest
-	(*RevokeDeviceResponse)(nil),                   // 120: peerpolis.v1.RevokeDeviceResponse
-	(*ExportMnemonicRequest)(nil),                  // 121: peerpolis.v1.ExportMnemonicRequest
-	(*ExportMnemonicResponse)(nil),                 // 122: peerpolis.v1.ExportMnemonicResponse
-	(*RecoverFromMnemonicRequest)(nil),             // 123: peerpolis.v1.RecoverFromMnemonicRequest
-	(*RecoverFromMnemonicResponse)(nil),            // 124: peerpolis.v1.RecoverFromMnemonicResponse
-	(*CreateSocialRecoverySharesRequest)(nil),      // 125: peerpolis.v1.CreateSocialRecoverySharesRequest
-	(*CreateSocialRecoverySharesResponse)(nil),     // 126: peerpolis.v1.CreateSocialRecoverySharesResponse
-	(*RecoverFromSocialSharesRequest)(nil),         // 127: peerpolis.v1.RecoverFromSocialSharesRequest
-	(*RecoverFromSocialSharesResponse)(nil),        // 128: peerpolis.v1.RecoverFromSocialSharesResponse
-	(*BandwidthWindow)(nil),                        // 129: peerpolis.v1.BandwidthWindow
-	(*BandwidthPolicy)(nil),                        // 130: peerpolis.v1.BandwidthPolicy
-	(*GetBandwidthPolicyRequest)(nil),              // 131: peerpolis.v1.GetBandwidthPolicyRequest
-	(*GetBandwidthPolicyResponse)(nil),             // 132: peerpolis.v1.GetBandwidthPolicyResponse
-	(*SetBandwidthPolicyRequest)(nil),              // 133: peerpolis.v1.SetBandwidthPolicyRequest
-	(*SetBandwidthPolicyResponse)(nil),             // 134: peerpolis.v1.SetBandwidthPolicyResponse
-	(*PortMappingInfo)(nil),                        // 135: peerpolis.v1.PortMappingInfo
-	(*PortMappingStatus)(nil),                      // 136: peerpolis.v1.PortMappingStatus
-	(*SwarmBottleneckSummary)(nil),                 // 137: peerpolis.v1.SwarmBottleneckSummary
-	(*GetDiagnosticsRequest)(nil),                  // 138: peerpolis.v1.GetDiagnosticsRequest
-	(*PeerConnectionInfo)(nil),                     // 139: peerpolis.v1.PeerConnectionInfo
-	(*ProtocolConnectionCounter)(nil),              // 140: peerpolis.v1.ProtocolConnectionCounter
-	(*PlaneConnectionCounter)(nil),                 // 141: peerpolis.v1.PlaneConnectionCounter
-	(*DiscoverySourceCounter)(nil),                 // 142: peerpolis.v1.DiscoverySourceCounter
-	(*ConnectionSummary)(nil),                      // 143: peerpolis.v1.ConnectionSummary
-	(*TrackerStatusInfo)(nil),                      // 144: peerpolis.v1.TrackerStatusInfo
-	(*RunPortReachabilityTestRequest)(nil),         // 145: peerpolis.v1.RunPortReachabilityTestRequest
-	(*PortReachabilityTargetResult)(nil),           // 146: peerpolis.v1.PortReachabilityTargetResult
-	(*PortReachabilityTestResult)(nil),             // 147: peerpolis.v1.PortReachabilityTestResult
-	(*RunPortReachabilityTestResponse)(nil),        // 148: peerpolis.v1.RunPortReachabilityTestResponse
-	(*ReasonCount)(nil),                            // 149: peerpolis.v1.ReasonCount
-	(*LibraryPromotionTelemetry)(nil),              // 150: peerpolis.v1.LibraryPromotionTelemetry
-	(*GetDiagnosticsResponse)(nil),                 // 151: peerpolis.v1.GetDiagnosticsResponse
-	(*RunStorageGCRequest)(nil),                    // 152: peerpolis.v1.RunStorageGCRequest
-	(*RunStorageGCResponse)(nil),                   // 153: peerpolis.v1.RunStorageGCResponse
-	(*RunIntegrityAuditRequest)(nil),               // 154: peerpolis.v1.RunIntegrityAuditRequest
-	(*RunIntegrityAuditResponse)(nil),              // 155: peerpolis.v1.RunIntegrityAuditResponse
-	(*JoinGroupSessionRequest)(nil),                // 156: peerpolis.v1.JoinGroupSessionRequest
-	(*JoinGroupSessionResponse)(nil),               // 157: peerpolis.v1.JoinGroupSessionResponse
-	(*LeaveGroupSessionRequest)(nil),               // 158: peerpolis.v1.LeaveGroupSessionRequest
-	(*LeaveGroupSessionResponse)(nil),              // 159: peerpolis.v1.LeaveGroupSessionResponse
-	(*SendSessionCommandRequest)(nil),              // 160: peerpolis.v1.SendSessionCommandRequest
-	(*SendSessionCommandResponse)(nil),             // 161: peerpolis.v1.SendSessionCommandResponse
-	(*GetGroupSessionRequest)(nil),                 // 162: peerpolis.v1.GetGroupSessionRequest
-	(*GetGroupSessionResponse)(nil),                // 163: peerpolis.v1.GetGroupSessionResponse
-	(*WatchGroupSessionRequest)(nil),               // 164: peerpolis.v1.WatchGroupSessionRequest
-	(*WatchGroupSessionEvent)(nil),                 // 165: peerpolis.v1.WatchGroupSessionEvent
-	(*GetStremioBridgeInfoRequest)(nil),            // 166: peerpolis.v1.GetStremioBridgeInfoRequest
-	(*GetStremioBridgeInfoResponse)(nil),           // 167: peerpolis.v1.GetStremioBridgeInfoResponse
-	(*TransferStatus)(nil),                         // 168: peerpolis.v1.TransferStatus
-	(*OpenDebridPublicStreamRequest)(nil),          // 169: peerpolis.v1.OpenDebridPublicStreamRequest
-	(*OpenDebridPublicStreamResponse)(nil),         // 170: peerpolis.v1.OpenDebridPublicStreamResponse
-	(*GetTransferStatusRequest)(nil),               // 171: peerpolis.v1.GetTransferStatusRequest
-	(*GetTransferStatusResponse)(nil),              // 172: peerpolis.v1.GetTransferStatusResponse
-	(*TransferStatusEvent)(nil),                    // 173: peerpolis.v1.TransferStatusEvent
-	(*WatchTransfersRequest)(nil),                  // 174: peerpolis.v1.WatchTransfersRequest
-	(*CloseTransferRequest)(nil),                   // 175: peerpolis.v1.CloseTransferRequest
-	(*CloseTransferResponse)(nil),                  // 176: peerpolis.v1.CloseTransferResponse
-	(*GlobalShareMountInfo)(nil),                   // 177: peerpolis.v1.GlobalShareMountInfo
-	(*GlobalShareGroupState)(nil),                  // 178: peerpolis.v1.GlobalShareGroupState
-	(*AddGlobalShareMountRequest)(nil),             // 179: peerpolis.v1.AddGlobalShareMountRequest
-	(*AddGlobalShareMountResponse)(nil),            // 180: peerpolis.v1.AddGlobalShareMountResponse
-	(*ListGlobalShareMountsRequest)(nil),           // 181: peerpolis.v1.ListGlobalShareMountsRequest
-	(*ListGlobalShareMountsResponse)(nil),          // 182: peerpolis.v1.ListGlobalShareMountsResponse
-	(*RemoveGlobalShareMountRequest)(nil),          // 183: peerpolis.v1.RemoveGlobalShareMountRequest
-	(*RemoveGlobalShareMountResponse)(nil),         // 184: peerpolis.v1.RemoveGlobalShareMountResponse
-	(*SetGroupShareOverrideRequest)(nil),           // 185: peerpolis.v1.SetGroupShareOverrideRequest
-	(*SetGroupShareOverrideResponse)(nil),          // 186: peerpolis.v1.SetGroupShareOverrideResponse
-	(*StoragePathInfo)(nil),                        // 187: peerpolis.v1.StoragePathInfo
-	(*GetStorageConfigRequest)(nil),                // 188: peerpolis.v1.GetStorageConfigRequest
-	(*GetStorageConfigResponse)(nil),               // 189: peerpolis.v1.GetStorageConfigResponse
-	(*SetStorageConfigRequest)(nil),                // 190: peerpolis.v1.SetStorageConfigRequest
-	(*SetStorageConfigResponse)(nil),               // 191: peerpolis.v1.SetStorageConfigResponse
-	(*LibraryItemInfo)(nil),                        // 192: peerpolis.v1.LibraryItemInfo
-	(*LibraryKey)(nil),                             // 193: peerpolis.v1.LibraryKey
-	(*LibraryPinInfo)(nil),                         // 194: peerpolis.v1.LibraryPinInfo
-	(*PinLibraryItemsRequest)(nil),                 // 195: peerpolis.v1.PinLibraryItemsRequest
-	(*PinLibraryItem)(nil),                         // 196: peerpolis.v1.PinLibraryItem
-	(*PinLibraryItemsResponse)(nil),                // 197: peerpolis.v1.PinLibraryItemsResponse
-	(*UnpinLibraryItemsRequest)(nil),               // 198: peerpolis.v1.UnpinLibraryItemsRequest
-	(*UnpinLibraryItemsResponse)(nil),              // 199: peerpolis.v1.UnpinLibraryItemsResponse
-	(*ListLibraryPinsRequest)(nil),                 // 200: peerpolis.v1.ListLibraryPinsRequest
-	(*ListLibraryPinsResponse)(nil),                // 201: peerpolis.v1.ListLibraryPinsResponse
-	(*ResolveLibraryPathRequest)(nil),              // 202: peerpolis.v1.ResolveLibraryPathRequest
-	(*ResolveLibraryPathResponse)(nil),             // 203: peerpolis.v1.ResolveLibraryPathResponse
-	(*ScanLibraryRootRequest)(nil),                 // 204: peerpolis.v1.ScanLibraryRootRequest
-	(*ScanLibraryRootResponse)(nil),                // 205: peerpolis.v1.ScanLibraryRootResponse
-	(*LibraryPromotionPolicy)(nil),                 // 206: peerpolis.v1.LibraryPromotionPolicy
-	(*GetLibraryConfigRequest)(nil),                // 207: peerpolis.v1.GetLibraryConfigRequest
-	(*GetLibraryConfigResponse)(nil),               // 208: peerpolis.v1.GetLibraryConfigResponse
-	(*SetLibraryConfigRequest)(nil),                // 209: peerpolis.v1.SetLibraryConfigRequest
-	(*SetLibraryConfigResponse)(nil),               // 210: peerpolis.v1.SetLibraryConfigResponse
-	(*GetLibraryStatsRequest)(nil),                 // 211: peerpolis.v1.GetLibraryStatsRequest
-	(*GetLibraryStatsResponse)(nil),                // 212: peerpolis.v1.GetLibraryStatsResponse
-	(*ImportLibraryLegacyEntry)(nil),               // 213: peerpolis.v1.ImportLibraryLegacyEntry
-	(*ImportLibraryLegacyRequest)(nil),             // 214: peerpolis.v1.ImportLibraryLegacyRequest
-	(*ImportLibraryLegacyResult)(nil),              // 215: peerpolis.v1.ImportLibraryLegacyResult
-	(*ImportLibraryLegacyResponse)(nil),            // 216: peerpolis.v1.ImportLibraryLegacyResponse
-	(*ConsolidateLibraryRequest)(nil),              // 217: peerpolis.v1.ConsolidateLibraryRequest
-	(*ConsolidateLibraryResponse)(nil),             // 218: peerpolis.v1.ConsolidateLibraryResponse
-	(*VerifyLibraryRefsRequest)(nil),               // 219: peerpolis.v1.VerifyLibraryRefsRequest
-	(*VerifyLibraryRefsResponse)(nil),              // 220: peerpolis.v1.VerifyLibraryRefsResponse
-	(*DebridSourceFillEvent)(nil),                  // 221: peerpolis.v1.DebridSourceFillEvent
-	(*WatchDebridSourceFillsRequest)(nil),          // 222: peerpolis.v1.WatchDebridSourceFillsRequest
-	(*ReportDebridSourceFillRequest)(nil),          // 223: peerpolis.v1.ReportDebridSourceFillRequest
-	(*ReportDebridSourceFillResponse)(nil),         // 224: peerpolis.v1.ReportDebridSourceFillResponse
-	(*RequestDebridSourceRequest)(nil),             // 225: peerpolis.v1.RequestDebridSourceRequest
-	(*RequestDebridSourceResponse)(nil),            // 226: peerpolis.v1.RequestDebridSourceResponse
-	(*GetDebridSourceStatusRequest)(nil),           // 227: peerpolis.v1.GetDebridSourceStatusRequest
-	(*GetDebridSourceStatusResponse)(nil),          // 228: peerpolis.v1.GetDebridSourceStatusResponse
-	(*GetDebridSourceInfoRequest)(nil),             // 229: peerpolis.v1.GetDebridSourceInfoRequest
-	(*GetDebridSourceInfoResponse)(nil),            // 230: peerpolis.v1.GetDebridSourceInfoResponse
-	(*DebridSourceFile)(nil),                       // 231: peerpolis.v1.DebridSourceFile
-	(*DebridSourceRequestInfo)(nil),                // 232: peerpolis.v1.DebridSourceRequestInfo
-	(*CancelDebridSourceRequest)(nil),              // 233: peerpolis.v1.CancelDebridSourceRequest
-	(*DebridSourceCancelOutcome)(nil),              // 234: peerpolis.v1.DebridSourceCancelOutcome
-	(*CancelDebridSourceResponse)(nil),             // 235: peerpolis.v1.CancelDebridSourceResponse
-	(*ListDebridSourceRequestsRequest)(nil),        // 236: peerpolis.v1.ListDebridSourceRequestsRequest
-	(*ListDebridSourceRequestsResponse)(nil),       // 237: peerpolis.v1.ListDebridSourceRequestsResponse
-	(*DebridSourceConfig)(nil),                     // 238: peerpolis.v1.DebridSourceConfig
-	(*GetDebridSourceConfigRequest)(nil),           // 239: peerpolis.v1.GetDebridSourceConfigRequest
-	(*GetDebridSourceConfigResponse)(nil),          // 240: peerpolis.v1.GetDebridSourceConfigResponse
-	(*SetDebridSourceConfigRequest)(nil),           // 241: peerpolis.v1.SetDebridSourceConfigRequest
-	(*SetDebridSourceConfigResponse)(nil),          // 242: peerpolis.v1.SetDebridSourceConfigResponse
-	(*DebridSourceAdvertisement)(nil),              // 243: peerpolis.v1.DebridSourceAdvertisement
-	(*DiscoveredSourcePeer)(nil),                   // 244: peerpolis.v1.DiscoveredSourcePeer
-	(*DebridSourceGroupChannel)(nil),               // 245: peerpolis.v1.DebridSourceGroupChannel
-	(*GetDebridSourceDiscoveryConfigRequest)(nil),  // 246: peerpolis.v1.GetDebridSourceDiscoveryConfigRequest
-	(*GetDebridSourceDiscoveryConfigResponse)(nil), // 247: peerpolis.v1.GetDebridSourceDiscoveryConfigResponse
-	(*SetDebridSourceDiscoveryConfigRequest)(nil),  // 248: peerpolis.v1.SetDebridSourceDiscoveryConfigRequest
-	(*SetDebridSourceDiscoveryConfigResponse)(nil), // 249: peerpolis.v1.SetDebridSourceDiscoveryConfigResponse
-	(*ListDiscoveredSourcePeersRequest)(nil),       // 250: peerpolis.v1.ListDiscoveredSourcePeersRequest
-	(*ListDiscoveredSourcePeersResponse)(nil),      // 251: peerpolis.v1.ListDiscoveredSourcePeersResponse
-	(*CreateSourcePeerGrantRequest)(nil),           // 252: peerpolis.v1.CreateSourcePeerGrantRequest
-	(*CreateSourcePeerGrantResponse)(nil),          // 253: peerpolis.v1.CreateSourcePeerGrantResponse
-	(*ImportSourcePeerGrantRequest)(nil),           // 254: peerpolis.v1.ImportSourcePeerGrantRequest
-	(*ImportSourcePeerGrantResponse)(nil),          // 255: peerpolis.v1.ImportSourcePeerGrantResponse
-	(*ArchiveSearchItem)(nil),                      // 256: peerpolis.v1.ArchiveSearchItem
-	(*ArchiveFile)(nil),                            // 257: peerpolis.v1.ArchiveFile
-	(*ArchiveTorrentInfo)(nil),                     // 258: peerpolis.v1.ArchiveTorrentInfo
-	(*ArchiveZipInfo)(nil),                         // 259: peerpolis.v1.ArchiveZipInfo
-	(*ArchiveItem)(nil),                            // 260: peerpolis.v1.ArchiveItem
-	(*SearchArchiveRequest)(nil),                   // 261: peerpolis.v1.SearchArchiveRequest
-	(*SearchArchiveResponse)(nil),                  // 262: peerpolis.v1.SearchArchiveResponse
-	(*GetArchiveItemRequest)(nil),                  // 263: peerpolis.v1.GetArchiveItemRequest
-	(*GetArchiveItemResponse)(nil),                 // 264: peerpolis.v1.GetArchiveItemResponse
-	(*ArchiveTransportOption)(nil),                 // 265: peerpolis.v1.ArchiveTransportOption
-	(*PlanArchiveItemRequest)(nil),                 // 266: peerpolis.v1.PlanArchiveItemRequest
-	(*PlanArchiveItemResponse)(nil),                // 267: peerpolis.v1.PlanArchiveItemResponse
-	(*OpenArchiveStreamRequest)(nil),               // 268: peerpolis.v1.OpenArchiveStreamRequest
-	(*OpenArchiveStreamResponse)(nil),              // 269: peerpolis.v1.OpenArchiveStreamResponse
-	(*StartArchiveDownloadRequest)(nil),            // 270: peerpolis.v1.StartArchiveDownloadRequest
-	(*StartArchiveDownloadResponse)(nil),           // 271: peerpolis.v1.StartArchiveDownloadResponse
-	(*ArchiveJobFile)(nil),                         // 272: peerpolis.v1.ArchiveJobFile
-	(*ArchiveJob)(nil),                             // 273: peerpolis.v1.ArchiveJob
-	(*GetArchiveJobRequest)(nil),                   // 274: peerpolis.v1.GetArchiveJobRequest
-	(*GetArchiveJobResponse)(nil),                  // 275: peerpolis.v1.GetArchiveJobResponse
-	(*ListArchiveJobsRequest)(nil),                 // 276: peerpolis.v1.ListArchiveJobsRequest
-	(*ListArchiveJobsResponse)(nil),                // 277: peerpolis.v1.ListArchiveJobsResponse
-	(*CancelArchiveJobRequest)(nil),                // 278: peerpolis.v1.CancelArchiveJobRequest
-	(*CancelArchiveJobResponse)(nil),               // 279: peerpolis.v1.CancelArchiveJobResponse
-	(*RetryArchiveJobRequest)(nil),                 // 280: peerpolis.v1.RetryArchiveJobRequest
-	(*RetryArchiveJobResponse)(nil),                // 281: peerpolis.v1.RetryArchiveJobResponse
-	(*RemoveArchiveDownloadRequest)(nil),           // 282: peerpolis.v1.RemoveArchiveDownloadRequest
-	(*RemoveArchiveDownloadResponse)(nil),          // 283: peerpolis.v1.RemoveArchiveDownloadResponse
-	(*ArchiveConfig)(nil),                          // 284: peerpolis.v1.ArchiveConfig
-	(*GetArchiveConfigRequest)(nil),                // 285: peerpolis.v1.GetArchiveConfigRequest
-	(*GetArchiveConfigResponse)(nil),               // 286: peerpolis.v1.GetArchiveConfigResponse
-	(*SetArchiveConfigRequest)(nil),                // 287: peerpolis.v1.SetArchiveConfigRequest
-	(*SetArchiveConfigResponse)(nil),               // 288: peerpolis.v1.SetArchiveConfigResponse
-	(*WatchArchiveJobsRequest)(nil),                // 289: peerpolis.v1.WatchArchiveJobsRequest
-	(*ArchiveJobEvent)(nil),                        // 290: peerpolis.v1.ArchiveJobEvent
-	nil,                                            // 291: peerpolis.v1.SearchHit.TagsEntry
-	nil,                                            // 292: peerpolis.v1.OpenDebridPublicStreamRequest.HttpHeadersEntry
-	(*DeviceCertificate)(nil),                      // 293: peerpolis.v1.DeviceCertificate
-	(GroupTier)(0),                                 // 294: peerpolis.v1.GroupTier
-	(SwarmVisibility)(0),                           // 295: peerpolis.v1.SwarmVisibility
-	(*GroupEvent)(nil),                             // 296: peerpolis.v1.GroupEvent
-	(*ContentManifest)(nil),                        // 297: peerpolis.v1.ContentManifest
-	(*Channel)(nil),                                // 298: peerpolis.v1.Channel
-	(*ChannelReleaseEvent)(nil),                    // 299: peerpolis.v1.ChannelReleaseEvent
-	(*GroupContract)(nil),                          // 300: peerpolis.v1.GroupContract
-	(GroupRole)(0),                                 // 301: peerpolis.v1.GroupRole
-	(*DeviceRecord)(nil),                           // 302: peerpolis.v1.DeviceRecord
-	(*DeviceRevocationEvent)(nil),                  // 303: peerpolis.v1.DeviceRevocationEvent
-	(*SocialRecoveryShare)(nil),                    // 304: peerpolis.v1.SocialRecoveryShare
-	(*SessionState)(nil),                           // 305: peerpolis.v1.SessionState
-	(*SessionCommand)(nil),                         // 306: peerpolis.v1.SessionCommand
+	(YouTubeCapabilityState)(0),                    // 32: peerpolis.v1.YouTubeCapabilityState
+	(YouTubeSearchKind)(0),                         // 33: peerpolis.v1.YouTubeSearchKind
+	(YouTubeJobState)(0),                           // 34: peerpolis.v1.YouTubeJobState
+	(*PingRequest)(nil),                            // 35: peerpolis.v1.PingRequest
+	(*PingResponse)(nil),                           // 36: peerpolis.v1.PingResponse
+	(*GetIdentityRequest)(nil),                     // 37: peerpolis.v1.GetIdentityRequest
+	(*GetIdentityResponse)(nil),                    // 38: peerpolis.v1.GetIdentityResponse
+	(*GroupInvite)(nil),                            // 39: peerpolis.v1.GroupInvite
+	(*GroupSummary)(nil),                           // 40: peerpolis.v1.GroupSummary
+	(*GroupEventRecord)(nil),                       // 41: peerpolis.v1.GroupEventRecord
+	(*CreateGroupRequest)(nil),                     // 42: peerpolis.v1.CreateGroupRequest
+	(*CreateGroupResponse)(nil),                    // 43: peerpolis.v1.CreateGroupResponse
+	(*CreateInviteRequest)(nil),                    // 44: peerpolis.v1.CreateInviteRequest
+	(*CreateInviteResponse)(nil),                   // 45: peerpolis.v1.CreateInviteResponse
+	(*JoinGroupRequest)(nil),                       // 46: peerpolis.v1.JoinGroupRequest
+	(*JoinGroupResponse)(nil),                      // 47: peerpolis.v1.JoinGroupResponse
+	(*ListGroupsRequest)(nil),                      // 48: peerpolis.v1.ListGroupsRequest
+	(*ListGroupsResponse)(nil),                     // 49: peerpolis.v1.ListGroupsResponse
+	(*ListGroupEventsRequest)(nil),                 // 50: peerpolis.v1.ListGroupEventsRequest
+	(*ListGroupEventsResponse)(nil),                // 51: peerpolis.v1.ListGroupEventsResponse
+	(*PublishGroupEventRequest)(nil),               // 52: peerpolis.v1.PublishGroupEventRequest
+	(*PublishGroupEventResponse)(nil),              // 53: peerpolis.v1.PublishGroupEventResponse
+	(*ShareMountInfo)(nil),                         // 54: peerpolis.v1.ShareMountInfo
+	(*CatalogManifestSummary)(nil),                 // 55: peerpolis.v1.CatalogManifestSummary
+	(*SwarmStatus)(nil),                            // 56: peerpolis.v1.SwarmStatus
+	(*AddShareRequest)(nil),                        // 57: peerpolis.v1.AddShareRequest
+	(*AddShareResponse)(nil),                       // 58: peerpolis.v1.AddShareResponse
+	(*ListSharesRequest)(nil),                      // 59: peerpolis.v1.ListSharesRequest
+	(*ListSharesResponse)(nil),                     // 60: peerpolis.v1.ListSharesResponse
+	(*DownloadContentRequest)(nil),                 // 61: peerpolis.v1.DownloadContentRequest
+	(*DownloadContentResponse)(nil),                // 62: peerpolis.v1.DownloadContentResponse
+	(*GetSwarmStatusRequest)(nil),                  // 63: peerpolis.v1.GetSwarmStatusRequest
+	(*GetSwarmStatusResponse)(nil),                 // 64: peerpolis.v1.GetSwarmStatusResponse
+	(*SearchRequest)(nil),                          // 65: peerpolis.v1.SearchRequest
+	(*SearchHit)(nil),                              // 66: peerpolis.v1.SearchHit
+	(*SearchResponse)(nil),                         // 67: peerpolis.v1.SearchResponse
+	(*ChannelInfo)(nil),                            // 68: peerpolis.v1.ChannelInfo
+	(*CreateChannelRequest)(nil),                   // 69: peerpolis.v1.CreateChannelRequest
+	(*CreateChannelResponse)(nil),                  // 70: peerpolis.v1.CreateChannelResponse
+	(*ListChannelsRequest)(nil),                    // 71: peerpolis.v1.ListChannelsRequest
+	(*ListChannelsResponse)(nil),                   // 72: peerpolis.v1.ListChannelsResponse
+	(*PublishChannelReleaseRequest)(nil),           // 73: peerpolis.v1.PublishChannelReleaseRequest
+	(*PublishChannelReleaseResponse)(nil),          // 74: peerpolis.v1.PublishChannelReleaseResponse
+	(*ChannelReleaseInfo)(nil),                     // 75: peerpolis.v1.ChannelReleaseInfo
+	(*ListChannelReleasesRequest)(nil),             // 76: peerpolis.v1.ListChannelReleasesRequest
+	(*ListChannelReleasesResponse)(nil),            // 77: peerpolis.v1.ListChannelReleasesResponse
+	(*SetChannelSubscriptionRequest)(nil),          // 78: peerpolis.v1.SetChannelSubscriptionRequest
+	(*SetChannelSubscriptionResponse)(nil),         // 79: peerpolis.v1.SetChannelSubscriptionResponse
+	(*SetGroupPoolCapRequest)(nil),                 // 80: peerpolis.v1.SetGroupPoolCapRequest
+	(*SetGroupPoolCapResponse)(nil),                // 81: peerpolis.v1.SetGroupPoolCapResponse
+	(*PeerAccountingInfo)(nil),                     // 82: peerpolis.v1.PeerAccountingInfo
+	(*GetContractStatusRequest)(nil),               // 83: peerpolis.v1.GetContractStatusRequest
+	(*GetContractStatusResponse)(nil),              // 84: peerpolis.v1.GetContractStatusResponse
+	(*StorageLeaseInfo)(nil),                       // 85: peerpolis.v1.StorageLeaseInfo
+	(*ListPoolLeasesRequest)(nil),                  // 86: peerpolis.v1.ListPoolLeasesRequest
+	(*ListPoolLeasesResponse)(nil),                 // 87: peerpolis.v1.ListPoolLeasesResponse
+	(*TriggerPoolAuditRequest)(nil),                // 88: peerpolis.v1.TriggerPoolAuditRequest
+	(*TriggerPoolAuditResponse)(nil),               // 89: peerpolis.v1.TriggerPoolAuditResponse
+	(*GetNodeStatusRequest)(nil),                   // 90: peerpolis.v1.GetNodeStatusRequest
+	(*GetNodeStatusResponse)(nil),                  // 91: peerpolis.v1.GetNodeStatusResponse
+	(*GetGroupRequest)(nil),                        // 92: peerpolis.v1.GetGroupRequest
+	(*GetGroupResponse)(nil),                       // 93: peerpolis.v1.GetGroupResponse
+	(*GroupMemberInfo)(nil),                        // 94: peerpolis.v1.GroupMemberInfo
+	(*ListGroupMembersRequest)(nil),                // 95: peerpolis.v1.ListGroupMembersRequest
+	(*ListGroupMembersResponse)(nil),               // 96: peerpolis.v1.ListGroupMembersResponse
+	(*RotateGroupKeyRequest)(nil),                  // 97: peerpolis.v1.RotateGroupKeyRequest
+	(*RotateGroupKeyResponse)(nil),                 // 98: peerpolis.v1.RotateGroupKeyResponse
+	(*RemoveShareMountRequest)(nil),                // 99: peerpolis.v1.RemoveShareMountRequest
+	(*RemoveShareMountResponse)(nil),               // 100: peerpolis.v1.RemoveShareMountResponse
+	(*GetPeerAccountingRequest)(nil),               // 101: peerpolis.v1.GetPeerAccountingRequest
+	(*GetPeerAccountingResponse)(nil),              // 102: peerpolis.v1.GetPeerAccountingResponse
+	(*WatchEventsRequest)(nil),                     // 103: peerpolis.v1.WatchEventsRequest
+	(*WatchEvent)(nil),                             // 104: peerpolis.v1.WatchEvent
+	(*InspectExternalTorrentRequest)(nil),          // 105: peerpolis.v1.InspectExternalTorrentRequest
+	(*ExternalTorrentFile)(nil),                    // 106: peerpolis.v1.ExternalTorrentFile
+	(*InspectExternalTorrentResponse)(nil),         // 107: peerpolis.v1.InspectExternalTorrentResponse
+	(*SwarmStats)(nil),                             // 108: peerpolis.v1.SwarmStats
+	(*OpenExternalPublicStreamRequest)(nil),        // 109: peerpolis.v1.OpenExternalPublicStreamRequest
+	(*OpenExternalPublicStreamResponse)(nil),       // 110: peerpolis.v1.OpenExternalPublicStreamResponse
+	(*PairingSessionInfo)(nil),                     // 111: peerpolis.v1.PairingSessionInfo
+	(*CreatePairingSessionRequest)(nil),            // 112: peerpolis.v1.CreatePairingSessionRequest
+	(*CreatePairingSessionResponse)(nil),           // 113: peerpolis.v1.CreatePairingSessionResponse
+	(*JoinPairingSessionRequest)(nil),              // 114: peerpolis.v1.JoinPairingSessionRequest
+	(*JoinPairingSessionResponse)(nil),             // 115: peerpolis.v1.JoinPairingSessionResponse
+	(*ConfirmPairingSASRequest)(nil),               // 116: peerpolis.v1.ConfirmPairingSASRequest
+	(*ConfirmPairingSASResponse)(nil),              // 117: peerpolis.v1.ConfirmPairingSASResponse
+	(*GetPairingSessionRequest)(nil),               // 118: peerpolis.v1.GetPairingSessionRequest
+	(*GetPairingSessionResponse)(nil),              // 119: peerpolis.v1.GetPairingSessionResponse
+	(*ListDevicesRequest)(nil),                     // 120: peerpolis.v1.ListDevicesRequest
+	(*ListDevicesResponse)(nil),                    // 121: peerpolis.v1.ListDevicesResponse
+	(*RevokeDeviceRequest)(nil),                    // 122: peerpolis.v1.RevokeDeviceRequest
+	(*RevokeDeviceResponse)(nil),                   // 123: peerpolis.v1.RevokeDeviceResponse
+	(*ExportMnemonicRequest)(nil),                  // 124: peerpolis.v1.ExportMnemonicRequest
+	(*ExportMnemonicResponse)(nil),                 // 125: peerpolis.v1.ExportMnemonicResponse
+	(*RecoverFromMnemonicRequest)(nil),             // 126: peerpolis.v1.RecoverFromMnemonicRequest
+	(*RecoverFromMnemonicResponse)(nil),            // 127: peerpolis.v1.RecoverFromMnemonicResponse
+	(*CreateSocialRecoverySharesRequest)(nil),      // 128: peerpolis.v1.CreateSocialRecoverySharesRequest
+	(*CreateSocialRecoverySharesResponse)(nil),     // 129: peerpolis.v1.CreateSocialRecoverySharesResponse
+	(*RecoverFromSocialSharesRequest)(nil),         // 130: peerpolis.v1.RecoverFromSocialSharesRequest
+	(*RecoverFromSocialSharesResponse)(nil),        // 131: peerpolis.v1.RecoverFromSocialSharesResponse
+	(*BandwidthWindow)(nil),                        // 132: peerpolis.v1.BandwidthWindow
+	(*BandwidthPolicy)(nil),                        // 133: peerpolis.v1.BandwidthPolicy
+	(*GetBandwidthPolicyRequest)(nil),              // 134: peerpolis.v1.GetBandwidthPolicyRequest
+	(*GetBandwidthPolicyResponse)(nil),             // 135: peerpolis.v1.GetBandwidthPolicyResponse
+	(*SetBandwidthPolicyRequest)(nil),              // 136: peerpolis.v1.SetBandwidthPolicyRequest
+	(*SetBandwidthPolicyResponse)(nil),             // 137: peerpolis.v1.SetBandwidthPolicyResponse
+	(*PortMappingInfo)(nil),                        // 138: peerpolis.v1.PortMappingInfo
+	(*PortMappingStatus)(nil),                      // 139: peerpolis.v1.PortMappingStatus
+	(*SwarmBottleneckSummary)(nil),                 // 140: peerpolis.v1.SwarmBottleneckSummary
+	(*GetDiagnosticsRequest)(nil),                  // 141: peerpolis.v1.GetDiagnosticsRequest
+	(*PeerConnectionInfo)(nil),                     // 142: peerpolis.v1.PeerConnectionInfo
+	(*ProtocolConnectionCounter)(nil),              // 143: peerpolis.v1.ProtocolConnectionCounter
+	(*PlaneConnectionCounter)(nil),                 // 144: peerpolis.v1.PlaneConnectionCounter
+	(*DiscoverySourceCounter)(nil),                 // 145: peerpolis.v1.DiscoverySourceCounter
+	(*ConnectionSummary)(nil),                      // 146: peerpolis.v1.ConnectionSummary
+	(*TrackerStatusInfo)(nil),                      // 147: peerpolis.v1.TrackerStatusInfo
+	(*RunPortReachabilityTestRequest)(nil),         // 148: peerpolis.v1.RunPortReachabilityTestRequest
+	(*PortReachabilityTargetResult)(nil),           // 149: peerpolis.v1.PortReachabilityTargetResult
+	(*PortReachabilityTestResult)(nil),             // 150: peerpolis.v1.PortReachabilityTestResult
+	(*RunPortReachabilityTestResponse)(nil),        // 151: peerpolis.v1.RunPortReachabilityTestResponse
+	(*ReasonCount)(nil),                            // 152: peerpolis.v1.ReasonCount
+	(*LibraryPromotionTelemetry)(nil),              // 153: peerpolis.v1.LibraryPromotionTelemetry
+	(*GetDiagnosticsResponse)(nil),                 // 154: peerpolis.v1.GetDiagnosticsResponse
+	(*RunStorageGCRequest)(nil),                    // 155: peerpolis.v1.RunStorageGCRequest
+	(*RunStorageGCResponse)(nil),                   // 156: peerpolis.v1.RunStorageGCResponse
+	(*RunIntegrityAuditRequest)(nil),               // 157: peerpolis.v1.RunIntegrityAuditRequest
+	(*RunIntegrityAuditResponse)(nil),              // 158: peerpolis.v1.RunIntegrityAuditResponse
+	(*JoinGroupSessionRequest)(nil),                // 159: peerpolis.v1.JoinGroupSessionRequest
+	(*JoinGroupSessionResponse)(nil),               // 160: peerpolis.v1.JoinGroupSessionResponse
+	(*LeaveGroupSessionRequest)(nil),               // 161: peerpolis.v1.LeaveGroupSessionRequest
+	(*LeaveGroupSessionResponse)(nil),              // 162: peerpolis.v1.LeaveGroupSessionResponse
+	(*SendSessionCommandRequest)(nil),              // 163: peerpolis.v1.SendSessionCommandRequest
+	(*SendSessionCommandResponse)(nil),             // 164: peerpolis.v1.SendSessionCommandResponse
+	(*GetGroupSessionRequest)(nil),                 // 165: peerpolis.v1.GetGroupSessionRequest
+	(*GetGroupSessionResponse)(nil),                // 166: peerpolis.v1.GetGroupSessionResponse
+	(*WatchGroupSessionRequest)(nil),               // 167: peerpolis.v1.WatchGroupSessionRequest
+	(*WatchGroupSessionEvent)(nil),                 // 168: peerpolis.v1.WatchGroupSessionEvent
+	(*GetStremioBridgeInfoRequest)(nil),            // 169: peerpolis.v1.GetStremioBridgeInfoRequest
+	(*GetStremioBridgeInfoResponse)(nil),           // 170: peerpolis.v1.GetStremioBridgeInfoResponse
+	(*TransferStatus)(nil),                         // 171: peerpolis.v1.TransferStatus
+	(*OpenDebridPublicStreamRequest)(nil),          // 172: peerpolis.v1.OpenDebridPublicStreamRequest
+	(*OpenDebridPublicStreamResponse)(nil),         // 173: peerpolis.v1.OpenDebridPublicStreamResponse
+	(*GetTransferStatusRequest)(nil),               // 174: peerpolis.v1.GetTransferStatusRequest
+	(*GetTransferStatusResponse)(nil),              // 175: peerpolis.v1.GetTransferStatusResponse
+	(*TransferStatusEvent)(nil),                    // 176: peerpolis.v1.TransferStatusEvent
+	(*WatchTransfersRequest)(nil),                  // 177: peerpolis.v1.WatchTransfersRequest
+	(*CloseTransferRequest)(nil),                   // 178: peerpolis.v1.CloseTransferRequest
+	(*CloseTransferResponse)(nil),                  // 179: peerpolis.v1.CloseTransferResponse
+	(*GlobalShareMountInfo)(nil),                   // 180: peerpolis.v1.GlobalShareMountInfo
+	(*GlobalShareGroupState)(nil),                  // 181: peerpolis.v1.GlobalShareGroupState
+	(*AddGlobalShareMountRequest)(nil),             // 182: peerpolis.v1.AddGlobalShareMountRequest
+	(*AddGlobalShareMountResponse)(nil),            // 183: peerpolis.v1.AddGlobalShareMountResponse
+	(*ListGlobalShareMountsRequest)(nil),           // 184: peerpolis.v1.ListGlobalShareMountsRequest
+	(*ListGlobalShareMountsResponse)(nil),          // 185: peerpolis.v1.ListGlobalShareMountsResponse
+	(*RemoveGlobalShareMountRequest)(nil),          // 186: peerpolis.v1.RemoveGlobalShareMountRequest
+	(*RemoveGlobalShareMountResponse)(nil),         // 187: peerpolis.v1.RemoveGlobalShareMountResponse
+	(*SetGroupShareOverrideRequest)(nil),           // 188: peerpolis.v1.SetGroupShareOverrideRequest
+	(*SetGroupShareOverrideResponse)(nil),          // 189: peerpolis.v1.SetGroupShareOverrideResponse
+	(*StoragePathInfo)(nil),                        // 190: peerpolis.v1.StoragePathInfo
+	(*GetStorageConfigRequest)(nil),                // 191: peerpolis.v1.GetStorageConfigRequest
+	(*GetStorageConfigResponse)(nil),               // 192: peerpolis.v1.GetStorageConfigResponse
+	(*SetStorageConfigRequest)(nil),                // 193: peerpolis.v1.SetStorageConfigRequest
+	(*SetStorageConfigResponse)(nil),               // 194: peerpolis.v1.SetStorageConfigResponse
+	(*LibraryItemInfo)(nil),                        // 195: peerpolis.v1.LibraryItemInfo
+	(*LibraryKey)(nil),                             // 196: peerpolis.v1.LibraryKey
+	(*LibraryPinInfo)(nil),                         // 197: peerpolis.v1.LibraryPinInfo
+	(*PinLibraryItemsRequest)(nil),                 // 198: peerpolis.v1.PinLibraryItemsRequest
+	(*PinLibraryItem)(nil),                         // 199: peerpolis.v1.PinLibraryItem
+	(*PinLibraryItemsResponse)(nil),                // 200: peerpolis.v1.PinLibraryItemsResponse
+	(*UnpinLibraryItemsRequest)(nil),               // 201: peerpolis.v1.UnpinLibraryItemsRequest
+	(*UnpinLibraryItemsResponse)(nil),              // 202: peerpolis.v1.UnpinLibraryItemsResponse
+	(*ListLibraryPinsRequest)(nil),                 // 203: peerpolis.v1.ListLibraryPinsRequest
+	(*ListLibraryPinsResponse)(nil),                // 204: peerpolis.v1.ListLibraryPinsResponse
+	(*ResolveLibraryPathRequest)(nil),              // 205: peerpolis.v1.ResolveLibraryPathRequest
+	(*ResolveLibraryPathResponse)(nil),             // 206: peerpolis.v1.ResolveLibraryPathResponse
+	(*ScanLibraryRootRequest)(nil),                 // 207: peerpolis.v1.ScanLibraryRootRequest
+	(*ScanLibraryRootResponse)(nil),                // 208: peerpolis.v1.ScanLibraryRootResponse
+	(*LibraryPromotionPolicy)(nil),                 // 209: peerpolis.v1.LibraryPromotionPolicy
+	(*GetLibraryConfigRequest)(nil),                // 210: peerpolis.v1.GetLibraryConfigRequest
+	(*GetLibraryConfigResponse)(nil),               // 211: peerpolis.v1.GetLibraryConfigResponse
+	(*SetLibraryConfigRequest)(nil),                // 212: peerpolis.v1.SetLibraryConfigRequest
+	(*SetLibraryConfigResponse)(nil),               // 213: peerpolis.v1.SetLibraryConfigResponse
+	(*GetLibraryStatsRequest)(nil),                 // 214: peerpolis.v1.GetLibraryStatsRequest
+	(*GetLibraryStatsResponse)(nil),                // 215: peerpolis.v1.GetLibraryStatsResponse
+	(*ImportLibraryLegacyEntry)(nil),               // 216: peerpolis.v1.ImportLibraryLegacyEntry
+	(*ImportLibraryLegacyRequest)(nil),             // 217: peerpolis.v1.ImportLibraryLegacyRequest
+	(*ImportLibraryLegacyResult)(nil),              // 218: peerpolis.v1.ImportLibraryLegacyResult
+	(*ImportLibraryLegacyResponse)(nil),            // 219: peerpolis.v1.ImportLibraryLegacyResponse
+	(*ConsolidateLibraryRequest)(nil),              // 220: peerpolis.v1.ConsolidateLibraryRequest
+	(*ConsolidateLibraryResponse)(nil),             // 221: peerpolis.v1.ConsolidateLibraryResponse
+	(*VerifyLibraryRefsRequest)(nil),               // 222: peerpolis.v1.VerifyLibraryRefsRequest
+	(*VerifyLibraryRefsResponse)(nil),              // 223: peerpolis.v1.VerifyLibraryRefsResponse
+	(*DebridSourceFillEvent)(nil),                  // 224: peerpolis.v1.DebridSourceFillEvent
+	(*WatchDebridSourceFillsRequest)(nil),          // 225: peerpolis.v1.WatchDebridSourceFillsRequest
+	(*ReportDebridSourceFillRequest)(nil),          // 226: peerpolis.v1.ReportDebridSourceFillRequest
+	(*ReportDebridSourceFillResponse)(nil),         // 227: peerpolis.v1.ReportDebridSourceFillResponse
+	(*RequestDebridSourceRequest)(nil),             // 228: peerpolis.v1.RequestDebridSourceRequest
+	(*RequestDebridSourceResponse)(nil),            // 229: peerpolis.v1.RequestDebridSourceResponse
+	(*GetDebridSourceStatusRequest)(nil),           // 230: peerpolis.v1.GetDebridSourceStatusRequest
+	(*GetDebridSourceStatusResponse)(nil),          // 231: peerpolis.v1.GetDebridSourceStatusResponse
+	(*GetDebridSourceInfoRequest)(nil),             // 232: peerpolis.v1.GetDebridSourceInfoRequest
+	(*GetDebridSourceInfoResponse)(nil),            // 233: peerpolis.v1.GetDebridSourceInfoResponse
+	(*DebridSourceFile)(nil),                       // 234: peerpolis.v1.DebridSourceFile
+	(*DebridSourceRequestInfo)(nil),                // 235: peerpolis.v1.DebridSourceRequestInfo
+	(*CancelDebridSourceRequest)(nil),              // 236: peerpolis.v1.CancelDebridSourceRequest
+	(*DebridSourceCancelOutcome)(nil),              // 237: peerpolis.v1.DebridSourceCancelOutcome
+	(*CancelDebridSourceResponse)(nil),             // 238: peerpolis.v1.CancelDebridSourceResponse
+	(*ListDebridSourceRequestsRequest)(nil),        // 239: peerpolis.v1.ListDebridSourceRequestsRequest
+	(*ListDebridSourceRequestsResponse)(nil),       // 240: peerpolis.v1.ListDebridSourceRequestsResponse
+	(*DebridSourceConfig)(nil),                     // 241: peerpolis.v1.DebridSourceConfig
+	(*GetDebridSourceConfigRequest)(nil),           // 242: peerpolis.v1.GetDebridSourceConfigRequest
+	(*GetDebridSourceConfigResponse)(nil),          // 243: peerpolis.v1.GetDebridSourceConfigResponse
+	(*SetDebridSourceConfigRequest)(nil),           // 244: peerpolis.v1.SetDebridSourceConfigRequest
+	(*SetDebridSourceConfigResponse)(nil),          // 245: peerpolis.v1.SetDebridSourceConfigResponse
+	(*DebridSourceAdvertisement)(nil),              // 246: peerpolis.v1.DebridSourceAdvertisement
+	(*DiscoveredSourcePeer)(nil),                   // 247: peerpolis.v1.DiscoveredSourcePeer
+	(*DebridSourceGroupChannel)(nil),               // 248: peerpolis.v1.DebridSourceGroupChannel
+	(*GetDebridSourceDiscoveryConfigRequest)(nil),  // 249: peerpolis.v1.GetDebridSourceDiscoveryConfigRequest
+	(*GetDebridSourceDiscoveryConfigResponse)(nil), // 250: peerpolis.v1.GetDebridSourceDiscoveryConfigResponse
+	(*SetDebridSourceDiscoveryConfigRequest)(nil),  // 251: peerpolis.v1.SetDebridSourceDiscoveryConfigRequest
+	(*SetDebridSourceDiscoveryConfigResponse)(nil), // 252: peerpolis.v1.SetDebridSourceDiscoveryConfigResponse
+	(*ListDiscoveredSourcePeersRequest)(nil),       // 253: peerpolis.v1.ListDiscoveredSourcePeersRequest
+	(*ListDiscoveredSourcePeersResponse)(nil),      // 254: peerpolis.v1.ListDiscoveredSourcePeersResponse
+	(*CreateSourcePeerGrantRequest)(nil),           // 255: peerpolis.v1.CreateSourcePeerGrantRequest
+	(*CreateSourcePeerGrantResponse)(nil),          // 256: peerpolis.v1.CreateSourcePeerGrantResponse
+	(*ImportSourcePeerGrantRequest)(nil),           // 257: peerpolis.v1.ImportSourcePeerGrantRequest
+	(*ImportSourcePeerGrantResponse)(nil),          // 258: peerpolis.v1.ImportSourcePeerGrantResponse
+	(*ArchiveSearchItem)(nil),                      // 259: peerpolis.v1.ArchiveSearchItem
+	(*ArchiveFile)(nil),                            // 260: peerpolis.v1.ArchiveFile
+	(*ArchiveTorrentInfo)(nil),                     // 261: peerpolis.v1.ArchiveTorrentInfo
+	(*ArchiveZipInfo)(nil),                         // 262: peerpolis.v1.ArchiveZipInfo
+	(*ArchiveItem)(nil),                            // 263: peerpolis.v1.ArchiveItem
+	(*SearchArchiveRequest)(nil),                   // 264: peerpolis.v1.SearchArchiveRequest
+	(*SearchArchiveResponse)(nil),                  // 265: peerpolis.v1.SearchArchiveResponse
+	(*GetArchiveItemRequest)(nil),                  // 266: peerpolis.v1.GetArchiveItemRequest
+	(*GetArchiveItemResponse)(nil),                 // 267: peerpolis.v1.GetArchiveItemResponse
+	(*ArchiveTransportOption)(nil),                 // 268: peerpolis.v1.ArchiveTransportOption
+	(*PlanArchiveItemRequest)(nil),                 // 269: peerpolis.v1.PlanArchiveItemRequest
+	(*PlanArchiveItemResponse)(nil),                // 270: peerpolis.v1.PlanArchiveItemResponse
+	(*OpenArchiveStreamRequest)(nil),               // 271: peerpolis.v1.OpenArchiveStreamRequest
+	(*OpenArchiveStreamResponse)(nil),              // 272: peerpolis.v1.OpenArchiveStreamResponse
+	(*StartArchiveDownloadRequest)(nil),            // 273: peerpolis.v1.StartArchiveDownloadRequest
+	(*StartArchiveDownloadResponse)(nil),           // 274: peerpolis.v1.StartArchiveDownloadResponse
+	(*ArchiveJobFile)(nil),                         // 275: peerpolis.v1.ArchiveJobFile
+	(*ArchiveJob)(nil),                             // 276: peerpolis.v1.ArchiveJob
+	(*GetArchiveJobRequest)(nil),                   // 277: peerpolis.v1.GetArchiveJobRequest
+	(*GetArchiveJobResponse)(nil),                  // 278: peerpolis.v1.GetArchiveJobResponse
+	(*ListArchiveJobsRequest)(nil),                 // 279: peerpolis.v1.ListArchiveJobsRequest
+	(*ListArchiveJobsResponse)(nil),                // 280: peerpolis.v1.ListArchiveJobsResponse
+	(*CancelArchiveJobRequest)(nil),                // 281: peerpolis.v1.CancelArchiveJobRequest
+	(*CancelArchiveJobResponse)(nil),               // 282: peerpolis.v1.CancelArchiveJobResponse
+	(*RetryArchiveJobRequest)(nil),                 // 283: peerpolis.v1.RetryArchiveJobRequest
+	(*RetryArchiveJobResponse)(nil),                // 284: peerpolis.v1.RetryArchiveJobResponse
+	(*RemoveArchiveDownloadRequest)(nil),           // 285: peerpolis.v1.RemoveArchiveDownloadRequest
+	(*RemoveArchiveDownloadResponse)(nil),          // 286: peerpolis.v1.RemoveArchiveDownloadResponse
+	(*ArchiveConfig)(nil),                          // 287: peerpolis.v1.ArchiveConfig
+	(*GetArchiveConfigRequest)(nil),                // 288: peerpolis.v1.GetArchiveConfigRequest
+	(*GetArchiveConfigResponse)(nil),               // 289: peerpolis.v1.GetArchiveConfigResponse
+	(*SetArchiveConfigRequest)(nil),                // 290: peerpolis.v1.SetArchiveConfigRequest
+	(*SetArchiveConfigResponse)(nil),               // 291: peerpolis.v1.SetArchiveConfigResponse
+	(*WatchArchiveJobsRequest)(nil),                // 292: peerpolis.v1.WatchArchiveJobsRequest
+	(*ArchiveJobEvent)(nil),                        // 293: peerpolis.v1.ArchiveJobEvent
+	(*YouTubeTelemetry)(nil),                       // 294: peerpolis.v1.YouTubeTelemetry
+	(*ProbeYouTubeRequest)(nil),                    // 295: peerpolis.v1.ProbeYouTubeRequest
+	(*ProbeYouTubeResponse)(nil),                   // 296: peerpolis.v1.ProbeYouTubeResponse
+	(*InstallYouTubeBinaryRequest)(nil),            // 297: peerpolis.v1.InstallYouTubeBinaryRequest
+	(*InstallYouTubeBinaryResponse)(nil),           // 298: peerpolis.v1.InstallYouTubeBinaryResponse
+	(*YouTubeCandidate)(nil),                       // 299: peerpolis.v1.YouTubeCandidate
+	(*YouTubeAlbum)(nil),                           // 300: peerpolis.v1.YouTubeAlbum
+	(*YouTubeTrackHint)(nil),                       // 301: peerpolis.v1.YouTubeTrackHint
+	(*SearchYouTubeRequest)(nil),                   // 302: peerpolis.v1.SearchYouTubeRequest
+	(*SearchYouTubeResponse)(nil),                  // 303: peerpolis.v1.SearchYouTubeResponse
+	(*GetYouTubeAlbumRequest)(nil),                 // 304: peerpolis.v1.GetYouTubeAlbumRequest
+	(*GetYouTubeAlbumResponse)(nil),                // 305: peerpolis.v1.GetYouTubeAlbumResponse
+	(*OpenYouTubeStreamRequest)(nil),               // 306: peerpolis.v1.OpenYouTubeStreamRequest
+	(*OpenYouTubeStreamResponse)(nil),              // 307: peerpolis.v1.OpenYouTubeStreamResponse
+	(*StartYouTubeDownloadRequest)(nil),            // 308: peerpolis.v1.StartYouTubeDownloadRequest
+	(*StartYouTubeDownloadResponse)(nil),           // 309: peerpolis.v1.StartYouTubeDownloadResponse
+	(*YouTubeJobFile)(nil),                         // 310: peerpolis.v1.YouTubeJobFile
+	(*YouTubeJob)(nil),                             // 311: peerpolis.v1.YouTubeJob
+	(*GetYouTubeJobRequest)(nil),                   // 312: peerpolis.v1.GetYouTubeJobRequest
+	(*GetYouTubeJobResponse)(nil),                  // 313: peerpolis.v1.GetYouTubeJobResponse
+	(*ListYouTubeJobsRequest)(nil),                 // 314: peerpolis.v1.ListYouTubeJobsRequest
+	(*ListYouTubeJobsResponse)(nil),                // 315: peerpolis.v1.ListYouTubeJobsResponse
+	(*CancelYouTubeJobRequest)(nil),                // 316: peerpolis.v1.CancelYouTubeJobRequest
+	(*CancelYouTubeJobResponse)(nil),               // 317: peerpolis.v1.CancelYouTubeJobResponse
+	(*RetryYouTubeJobRequest)(nil),                 // 318: peerpolis.v1.RetryYouTubeJobRequest
+	(*RetryYouTubeJobResponse)(nil),                // 319: peerpolis.v1.RetryYouTubeJobResponse
+	(*RemoveYouTubeDownloadRequest)(nil),           // 320: peerpolis.v1.RemoveYouTubeDownloadRequest
+	(*RemoveYouTubeDownloadResponse)(nil),          // 321: peerpolis.v1.RemoveYouTubeDownloadResponse
+	(*WatchYouTubeJobsRequest)(nil),                // 322: peerpolis.v1.WatchYouTubeJobsRequest
+	(*YouTubeJobEvent)(nil),                        // 323: peerpolis.v1.YouTubeJobEvent
+	(*YouTubeConfig)(nil),                          // 324: peerpolis.v1.YouTubeConfig
+	(*GetYouTubeConfigRequest)(nil),                // 325: peerpolis.v1.GetYouTubeConfigRequest
+	(*GetYouTubeConfigResponse)(nil),               // 326: peerpolis.v1.GetYouTubeConfigResponse
+	(*SetYouTubeConfigRequest)(nil),                // 327: peerpolis.v1.SetYouTubeConfigRequest
+	(*SetYouTubeConfigResponse)(nil),               // 328: peerpolis.v1.SetYouTubeConfigResponse
+	nil,                                            // 329: peerpolis.v1.SearchHit.TagsEntry
+	nil,                                            // 330: peerpolis.v1.OpenDebridPublicStreamRequest.HttpHeadersEntry
+	(*DeviceCertificate)(nil),                      // 331: peerpolis.v1.DeviceCertificate
+	(GroupTier)(0),                                 // 332: peerpolis.v1.GroupTier
+	(SwarmVisibility)(0),                           // 333: peerpolis.v1.SwarmVisibility
+	(*GroupEvent)(nil),                             // 334: peerpolis.v1.GroupEvent
+	(*ContentManifest)(nil),                        // 335: peerpolis.v1.ContentManifest
+	(*Channel)(nil),                                // 336: peerpolis.v1.Channel
+	(*ChannelReleaseEvent)(nil),                    // 337: peerpolis.v1.ChannelReleaseEvent
+	(*GroupContract)(nil),                          // 338: peerpolis.v1.GroupContract
+	(GroupRole)(0),                                 // 339: peerpolis.v1.GroupRole
+	(*DeviceRecord)(nil),                           // 340: peerpolis.v1.DeviceRecord
+	(*DeviceRevocationEvent)(nil),                  // 341: peerpolis.v1.DeviceRevocationEvent
+	(*SocialRecoveryShare)(nil),                    // 342: peerpolis.v1.SocialRecoveryShare
+	(*SessionState)(nil),                           // 343: peerpolis.v1.SessionState
+	(*SessionCommand)(nil),                         // 344: peerpolis.v1.SessionCommand
 }
 var file_peerpolis_v1_api_proto_depIdxs = []int32{
-	293, // 0: peerpolis.v1.GetIdentityResponse.device_certificate:type_name -> peerpolis.v1.DeviceCertificate
-	294, // 1: peerpolis.v1.GroupInvite.tier:type_name -> peerpolis.v1.GroupTier
-	294, // 2: peerpolis.v1.GroupSummary.tier:type_name -> peerpolis.v1.GroupTier
-	295, // 3: peerpolis.v1.GroupSummary.default_swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
-	296, // 4: peerpolis.v1.GroupEventRecord.event:type_name -> peerpolis.v1.GroupEvent
-	294, // 5: peerpolis.v1.CreateGroupRequest.tier:type_name -> peerpolis.v1.GroupTier
-	295, // 6: peerpolis.v1.CreateGroupRequest.default_swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
-	37,  // 7: peerpolis.v1.CreateGroupResponse.group:type_name -> peerpolis.v1.GroupSummary
-	37,  // 8: peerpolis.v1.JoinGroupResponse.group:type_name -> peerpolis.v1.GroupSummary
-	37,  // 9: peerpolis.v1.ListGroupsResponse.groups:type_name -> peerpolis.v1.GroupSummary
-	38,  // 10: peerpolis.v1.ListGroupEventsResponse.events:type_name -> peerpolis.v1.GroupEventRecord
-	296, // 11: peerpolis.v1.PublishGroupEventResponse.event:type_name -> peerpolis.v1.GroupEvent
-	295, // 12: peerpolis.v1.ShareMountInfo.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
+	331, // 0: peerpolis.v1.GetIdentityResponse.device_certificate:type_name -> peerpolis.v1.DeviceCertificate
+	332, // 1: peerpolis.v1.GroupInvite.tier:type_name -> peerpolis.v1.GroupTier
+	332, // 2: peerpolis.v1.GroupSummary.tier:type_name -> peerpolis.v1.GroupTier
+	333, // 3: peerpolis.v1.GroupSummary.default_swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
+	334, // 4: peerpolis.v1.GroupEventRecord.event:type_name -> peerpolis.v1.GroupEvent
+	332, // 5: peerpolis.v1.CreateGroupRequest.tier:type_name -> peerpolis.v1.GroupTier
+	333, // 6: peerpolis.v1.CreateGroupRequest.default_swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
+	40,  // 7: peerpolis.v1.CreateGroupResponse.group:type_name -> peerpolis.v1.GroupSummary
+	40,  // 8: peerpolis.v1.JoinGroupResponse.group:type_name -> peerpolis.v1.GroupSummary
+	40,  // 9: peerpolis.v1.ListGroupsResponse.groups:type_name -> peerpolis.v1.GroupSummary
+	41,  // 10: peerpolis.v1.ListGroupEventsResponse.events:type_name -> peerpolis.v1.GroupEventRecord
+	334, // 11: peerpolis.v1.PublishGroupEventResponse.event:type_name -> peerpolis.v1.GroupEvent
+	333, // 12: peerpolis.v1.ShareMountInfo.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
 	21,  // 13: peerpolis.v1.ShareMountInfo.origin:type_name -> peerpolis.v1.ShareMountOrigin
-	295, // 14: peerpolis.v1.CatalogManifestSummary.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
-	295, // 15: peerpolis.v1.SwarmStatus.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
-	295, // 16: peerpolis.v1.AddShareRequest.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
-	51,  // 17: peerpolis.v1.AddShareResponse.mount:type_name -> peerpolis.v1.ShareMountInfo
-	297, // 18: peerpolis.v1.AddShareResponse.manifest:type_name -> peerpolis.v1.ContentManifest
-	296, // 19: peerpolis.v1.AddShareResponse.event:type_name -> peerpolis.v1.GroupEvent
-	51,  // 20: peerpolis.v1.ListSharesResponse.mounts:type_name -> peerpolis.v1.ShareMountInfo
-	52,  // 21: peerpolis.v1.ListSharesResponse.manifests:type_name -> peerpolis.v1.CatalogManifestSummary
-	53,  // 22: peerpolis.v1.DownloadContentResponse.status:type_name -> peerpolis.v1.SwarmStatus
-	53,  // 23: peerpolis.v1.GetSwarmStatusResponse.status:type_name -> peerpolis.v1.SwarmStatus
-	295, // 24: peerpolis.v1.SearchHit.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
-	291, // 25: peerpolis.v1.SearchHit.tags:type_name -> peerpolis.v1.SearchHit.TagsEntry
-	63,  // 26: peerpolis.v1.SearchResponse.hits:type_name -> peerpolis.v1.SearchHit
-	298, // 27: peerpolis.v1.ChannelInfo.channel:type_name -> peerpolis.v1.Channel
-	65,  // 28: peerpolis.v1.CreateChannelResponse.channel:type_name -> peerpolis.v1.ChannelInfo
-	65,  // 29: peerpolis.v1.ListChannelsResponse.channels:type_name -> peerpolis.v1.ChannelInfo
-	295, // 30: peerpolis.v1.PublishChannelReleaseRequest.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
-	299, // 31: peerpolis.v1.PublishChannelReleaseResponse.release:type_name -> peerpolis.v1.ChannelReleaseEvent
-	299, // 32: peerpolis.v1.ChannelReleaseInfo.release:type_name -> peerpolis.v1.ChannelReleaseEvent
-	72,  // 33: peerpolis.v1.ListChannelReleasesResponse.releases:type_name -> peerpolis.v1.ChannelReleaseInfo
-	65,  // 34: peerpolis.v1.SetChannelSubscriptionResponse.channel:type_name -> peerpolis.v1.ChannelInfo
-	37,  // 35: peerpolis.v1.SetGroupPoolCapResponse.group:type_name -> peerpolis.v1.GroupSummary
-	300, // 36: peerpolis.v1.GetContractStatusResponse.contract:type_name -> peerpolis.v1.GroupContract
-	79,  // 37: peerpolis.v1.GetContractStatusResponse.peer_accounting:type_name -> peerpolis.v1.PeerAccountingInfo
-	82,  // 38: peerpolis.v1.ListPoolLeasesResponse.leases:type_name -> peerpolis.v1.StorageLeaseInfo
-	37,  // 39: peerpolis.v1.GetGroupResponse.group:type_name -> peerpolis.v1.GroupSummary
-	300, // 40: peerpolis.v1.GetGroupResponse.contract:type_name -> peerpolis.v1.GroupContract
-	301, // 41: peerpolis.v1.GroupMemberInfo.role:type_name -> peerpolis.v1.GroupRole
-	91,  // 42: peerpolis.v1.ListGroupMembersResponse.members:type_name -> peerpolis.v1.GroupMemberInfo
-	51,  // 43: peerpolis.v1.RemoveShareMountResponse.removed_mount:type_name -> peerpolis.v1.ShareMountInfo
-	79,  // 44: peerpolis.v1.GetPeerAccountingResponse.records:type_name -> peerpolis.v1.PeerAccountingInfo
+	333, // 14: peerpolis.v1.CatalogManifestSummary.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
+	333, // 15: peerpolis.v1.SwarmStatus.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
+	333, // 16: peerpolis.v1.AddShareRequest.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
+	54,  // 17: peerpolis.v1.AddShareResponse.mount:type_name -> peerpolis.v1.ShareMountInfo
+	335, // 18: peerpolis.v1.AddShareResponse.manifest:type_name -> peerpolis.v1.ContentManifest
+	334, // 19: peerpolis.v1.AddShareResponse.event:type_name -> peerpolis.v1.GroupEvent
+	54,  // 20: peerpolis.v1.ListSharesResponse.mounts:type_name -> peerpolis.v1.ShareMountInfo
+	55,  // 21: peerpolis.v1.ListSharesResponse.manifests:type_name -> peerpolis.v1.CatalogManifestSummary
+	56,  // 22: peerpolis.v1.DownloadContentResponse.status:type_name -> peerpolis.v1.SwarmStatus
+	56,  // 23: peerpolis.v1.GetSwarmStatusResponse.status:type_name -> peerpolis.v1.SwarmStatus
+	333, // 24: peerpolis.v1.SearchHit.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
+	329, // 25: peerpolis.v1.SearchHit.tags:type_name -> peerpolis.v1.SearchHit.TagsEntry
+	66,  // 26: peerpolis.v1.SearchResponse.hits:type_name -> peerpolis.v1.SearchHit
+	336, // 27: peerpolis.v1.ChannelInfo.channel:type_name -> peerpolis.v1.Channel
+	68,  // 28: peerpolis.v1.CreateChannelResponse.channel:type_name -> peerpolis.v1.ChannelInfo
+	68,  // 29: peerpolis.v1.ListChannelsResponse.channels:type_name -> peerpolis.v1.ChannelInfo
+	333, // 30: peerpolis.v1.PublishChannelReleaseRequest.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
+	337, // 31: peerpolis.v1.PublishChannelReleaseResponse.release:type_name -> peerpolis.v1.ChannelReleaseEvent
+	337, // 32: peerpolis.v1.ChannelReleaseInfo.release:type_name -> peerpolis.v1.ChannelReleaseEvent
+	75,  // 33: peerpolis.v1.ListChannelReleasesResponse.releases:type_name -> peerpolis.v1.ChannelReleaseInfo
+	68,  // 34: peerpolis.v1.SetChannelSubscriptionResponse.channel:type_name -> peerpolis.v1.ChannelInfo
+	40,  // 35: peerpolis.v1.SetGroupPoolCapResponse.group:type_name -> peerpolis.v1.GroupSummary
+	338, // 36: peerpolis.v1.GetContractStatusResponse.contract:type_name -> peerpolis.v1.GroupContract
+	82,  // 37: peerpolis.v1.GetContractStatusResponse.peer_accounting:type_name -> peerpolis.v1.PeerAccountingInfo
+	85,  // 38: peerpolis.v1.ListPoolLeasesResponse.leases:type_name -> peerpolis.v1.StorageLeaseInfo
+	40,  // 39: peerpolis.v1.GetGroupResponse.group:type_name -> peerpolis.v1.GroupSummary
+	338, // 40: peerpolis.v1.GetGroupResponse.contract:type_name -> peerpolis.v1.GroupContract
+	339, // 41: peerpolis.v1.GroupMemberInfo.role:type_name -> peerpolis.v1.GroupRole
+	94,  // 42: peerpolis.v1.ListGroupMembersResponse.members:type_name -> peerpolis.v1.GroupMemberInfo
+	54,  // 43: peerpolis.v1.RemoveShareMountResponse.removed_mount:type_name -> peerpolis.v1.ShareMountInfo
+	82,  // 44: peerpolis.v1.GetPeerAccountingResponse.records:type_name -> peerpolis.v1.PeerAccountingInfo
 	0,   // 45: peerpolis.v1.WatchEvent.kind:type_name -> peerpolis.v1.WatchEventKind
-	38,  // 46: peerpolis.v1.WatchEvent.group_event:type_name -> peerpolis.v1.GroupEventRecord
-	72,  // 47: peerpolis.v1.WatchEvent.channel_release:type_name -> peerpolis.v1.ChannelReleaseInfo
-	53,  // 48: peerpolis.v1.WatchEvent.swarm_status:type_name -> peerpolis.v1.SwarmStatus
-	103, // 49: peerpolis.v1.InspectExternalTorrentResponse.files:type_name -> peerpolis.v1.ExternalTorrentFile
-	105, // 50: peerpolis.v1.OpenExternalPublicStreamResponse.swarm_stats:type_name -> peerpolis.v1.SwarmStats
+	41,  // 46: peerpolis.v1.WatchEvent.group_event:type_name -> peerpolis.v1.GroupEventRecord
+	75,  // 47: peerpolis.v1.WatchEvent.channel_release:type_name -> peerpolis.v1.ChannelReleaseInfo
+	56,  // 48: peerpolis.v1.WatchEvent.swarm_status:type_name -> peerpolis.v1.SwarmStatus
+	106, // 49: peerpolis.v1.InspectExternalTorrentResponse.files:type_name -> peerpolis.v1.ExternalTorrentFile
+	108, // 50: peerpolis.v1.OpenExternalPublicStreamResponse.swarm_stats:type_name -> peerpolis.v1.SwarmStats
 	1,   // 51: peerpolis.v1.PairingSessionInfo.state:type_name -> peerpolis.v1.PairingSessionState
-	293, // 52: peerpolis.v1.PairingSessionInfo.issued_certificate:type_name -> peerpolis.v1.DeviceCertificate
-	108, // 53: peerpolis.v1.CreatePairingSessionResponse.session:type_name -> peerpolis.v1.PairingSessionInfo
-	108, // 54: peerpolis.v1.JoinPairingSessionResponse.session:type_name -> peerpolis.v1.PairingSessionInfo
-	108, // 55: peerpolis.v1.ConfirmPairingSASResponse.session:type_name -> peerpolis.v1.PairingSessionInfo
-	108, // 56: peerpolis.v1.GetPairingSessionResponse.session:type_name -> peerpolis.v1.PairingSessionInfo
-	302, // 57: peerpolis.v1.ListDevicesResponse.devices:type_name -> peerpolis.v1.DeviceRecord
-	303, // 58: peerpolis.v1.RevokeDeviceResponse.revocation:type_name -> peerpolis.v1.DeviceRevocationEvent
-	293, // 59: peerpolis.v1.RecoverFromMnemonicResponse.device_certificate:type_name -> peerpolis.v1.DeviceCertificate
-	304, // 60: peerpolis.v1.CreateSocialRecoverySharesResponse.shares:type_name -> peerpolis.v1.SocialRecoveryShare
-	293, // 61: peerpolis.v1.RecoverFromSocialSharesResponse.device_certificate:type_name -> peerpolis.v1.DeviceCertificate
-	129, // 62: peerpolis.v1.BandwidthPolicy.schedules:type_name -> peerpolis.v1.BandwidthWindow
-	130, // 63: peerpolis.v1.GetBandwidthPolicyResponse.policy:type_name -> peerpolis.v1.BandwidthPolicy
-	130, // 64: peerpolis.v1.SetBandwidthPolicyRequest.policy:type_name -> peerpolis.v1.BandwidthPolicy
-	130, // 65: peerpolis.v1.SetBandwidthPolicyResponse.policy:type_name -> peerpolis.v1.BandwidthPolicy
+	331, // 52: peerpolis.v1.PairingSessionInfo.issued_certificate:type_name -> peerpolis.v1.DeviceCertificate
+	111, // 53: peerpolis.v1.CreatePairingSessionResponse.session:type_name -> peerpolis.v1.PairingSessionInfo
+	111, // 54: peerpolis.v1.JoinPairingSessionResponse.session:type_name -> peerpolis.v1.PairingSessionInfo
+	111, // 55: peerpolis.v1.ConfirmPairingSASResponse.session:type_name -> peerpolis.v1.PairingSessionInfo
+	111, // 56: peerpolis.v1.GetPairingSessionResponse.session:type_name -> peerpolis.v1.PairingSessionInfo
+	340, // 57: peerpolis.v1.ListDevicesResponse.devices:type_name -> peerpolis.v1.DeviceRecord
+	341, // 58: peerpolis.v1.RevokeDeviceResponse.revocation:type_name -> peerpolis.v1.DeviceRevocationEvent
+	331, // 59: peerpolis.v1.RecoverFromMnemonicResponse.device_certificate:type_name -> peerpolis.v1.DeviceCertificate
+	342, // 60: peerpolis.v1.CreateSocialRecoverySharesResponse.shares:type_name -> peerpolis.v1.SocialRecoveryShare
+	331, // 61: peerpolis.v1.RecoverFromSocialSharesResponse.device_certificate:type_name -> peerpolis.v1.DeviceCertificate
+	132, // 62: peerpolis.v1.BandwidthPolicy.schedules:type_name -> peerpolis.v1.BandwidthWindow
+	133, // 63: peerpolis.v1.GetBandwidthPolicyResponse.policy:type_name -> peerpolis.v1.BandwidthPolicy
+	133, // 64: peerpolis.v1.SetBandwidthPolicyRequest.policy:type_name -> peerpolis.v1.BandwidthPolicy
+	133, // 65: peerpolis.v1.SetBandwidthPolicyResponse.policy:type_name -> peerpolis.v1.BandwidthPolicy
 	4,   // 66: peerpolis.v1.PortMappingInfo.protocol:type_name -> peerpolis.v1.PortMappingProtocol
 	6,   // 67: peerpolis.v1.PortMappingInfo.state:type_name -> peerpolis.v1.PortMappingEntryState
 	3,   // 68: peerpolis.v1.PortMappingStatus.mode:type_name -> peerpolis.v1.PortMappingMode
 	4,   // 69: peerpolis.v1.PortMappingStatus.protocol:type_name -> peerpolis.v1.PortMappingProtocol
 	5,   // 70: peerpolis.v1.PortMappingStatus.state:type_name -> peerpolis.v1.PortMappingState
-	135, // 71: peerpolis.v1.PortMappingStatus.mappings:type_name -> peerpolis.v1.PortMappingInfo
-	295, // 72: peerpolis.v1.SwarmBottleneckSummary.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
+	138, // 71: peerpolis.v1.PortMappingStatus.mappings:type_name -> peerpolis.v1.PortMappingInfo
+	333, // 72: peerpolis.v1.SwarmBottleneckSummary.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
 	8,   // 73: peerpolis.v1.PeerConnectionInfo.direction:type_name -> peerpolis.v1.PeerConnectionDirection
 	9,   // 74: peerpolis.v1.PeerConnectionInfo.transport:type_name -> peerpolis.v1.PeerTransport
 	10,  // 75: peerpolis.v1.PeerConnectionInfo.discovery_source:type_name -> peerpolis.v1.PeerDiscoverySource
 	10,  // 76: peerpolis.v1.DiscoverySourceCounter.source:type_name -> peerpolis.v1.PeerDiscoverySource
-	140, // 77: peerpolis.v1.ConnectionSummary.by_protocol:type_name -> peerpolis.v1.ProtocolConnectionCounter
-	141, // 78: peerpolis.v1.ConnectionSummary.by_plane:type_name -> peerpolis.v1.PlaneConnectionCounter
-	142, // 79: peerpolis.v1.ConnectionSummary.by_discovery:type_name -> peerpolis.v1.DiscoverySourceCounter
+	143, // 77: peerpolis.v1.ConnectionSummary.by_protocol:type_name -> peerpolis.v1.ProtocolConnectionCounter
+	144, // 78: peerpolis.v1.ConnectionSummary.by_plane:type_name -> peerpolis.v1.PlaneConnectionCounter
+	145, // 79: peerpolis.v1.ConnectionSummary.by_discovery:type_name -> peerpolis.v1.DiscoverySourceCounter
 	11,  // 80: peerpolis.v1.TrackerStatusInfo.protocol:type_name -> peerpolis.v1.TrackerProtocol
 	12,  // 81: peerpolis.v1.TrackerStatusInfo.origin:type_name -> peerpolis.v1.TrackerOrigin
 	13,  // 82: peerpolis.v1.TrackerStatusInfo.state:type_name -> peerpolis.v1.TrackerState
@@ -23577,332 +26776,380 @@ var file_peerpolis_v1_api_proto_depIdxs = []int32{
 	16,  // 85: peerpolis.v1.PortReachabilityTargetResult.state:type_name -> peerpolis.v1.PortReachabilityTargetState
 	6,   // 86: peerpolis.v1.PortReachabilityTargetResult.mapping_state:type_name -> peerpolis.v1.PortMappingEntryState
 	14,  // 87: peerpolis.v1.PortReachabilityTestResult.verdict:type_name -> peerpolis.v1.PortReachabilityVerdict
-	146, // 88: peerpolis.v1.PortReachabilityTestResult.targets:type_name -> peerpolis.v1.PortReachabilityTargetResult
+	149, // 88: peerpolis.v1.PortReachabilityTestResult.targets:type_name -> peerpolis.v1.PortReachabilityTargetResult
 	5,   // 89: peerpolis.v1.PortReachabilityTestResult.mapping_state:type_name -> peerpolis.v1.PortMappingState
-	147, // 90: peerpolis.v1.RunPortReachabilityTestResponse.result:type_name -> peerpolis.v1.PortReachabilityTestResult
-	149, // 91: peerpolis.v1.LibraryPromotionTelemetry.skips_by_reason:type_name -> peerpolis.v1.ReasonCount
-	149, // 92: peerpolis.v1.LibraryPromotionTelemetry.failures_by_reason:type_name -> peerpolis.v1.ReasonCount
+	150, // 90: peerpolis.v1.RunPortReachabilityTestResponse.result:type_name -> peerpolis.v1.PortReachabilityTestResult
+	152, // 91: peerpolis.v1.LibraryPromotionTelemetry.skips_by_reason:type_name -> peerpolis.v1.ReasonCount
+	152, // 92: peerpolis.v1.LibraryPromotionTelemetry.failures_by_reason:type_name -> peerpolis.v1.ReasonCount
 	2,   // 93: peerpolis.v1.GetDiagnosticsResponse.nat_reachability:type_name -> peerpolis.v1.NATReachability
-	137, // 94: peerpolis.v1.GetDiagnosticsResponse.active_swarms:type_name -> peerpolis.v1.SwarmBottleneckSummary
-	130, // 95: peerpolis.v1.GetDiagnosticsResponse.bandwidth_policy:type_name -> peerpolis.v1.BandwidthPolicy
+	140, // 94: peerpolis.v1.GetDiagnosticsResponse.active_swarms:type_name -> peerpolis.v1.SwarmBottleneckSummary
+	133, // 95: peerpolis.v1.GetDiagnosticsResponse.bandwidth_policy:type_name -> peerpolis.v1.BandwidthPolicy
 	7,   // 96: peerpolis.v1.GetDiagnosticsResponse.internet_reachability:type_name -> peerpolis.v1.InternetReachability
-	136, // 97: peerpolis.v1.GetDiagnosticsResponse.port_mapping:type_name -> peerpolis.v1.PortMappingStatus
-	139, // 98: peerpolis.v1.GetDiagnosticsResponse.connections:type_name -> peerpolis.v1.PeerConnectionInfo
-	143, // 99: peerpolis.v1.GetDiagnosticsResponse.connection_summary:type_name -> peerpolis.v1.ConnectionSummary
-	144, // 100: peerpolis.v1.GetDiagnosticsResponse.trackers:type_name -> peerpolis.v1.TrackerStatusInfo
-	147, // 101: peerpolis.v1.GetDiagnosticsResponse.last_reachability_test:type_name -> peerpolis.v1.PortReachabilityTestResult
-	150, // 102: peerpolis.v1.GetDiagnosticsResponse.library_promotion:type_name -> peerpolis.v1.LibraryPromotionTelemetry
-	305, // 103: peerpolis.v1.JoinGroupSessionResponse.state:type_name -> peerpolis.v1.SessionState
-	306, // 104: peerpolis.v1.SendSessionCommandRequest.command:type_name -> peerpolis.v1.SessionCommand
-	305, // 105: peerpolis.v1.SendSessionCommandResponse.state:type_name -> peerpolis.v1.SessionState
-	305, // 106: peerpolis.v1.GetGroupSessionResponse.state:type_name -> peerpolis.v1.SessionState
-	305, // 107: peerpolis.v1.GetGroupSessionResponse.active_sessions:type_name -> peerpolis.v1.SessionState
-	17,  // 108: peerpolis.v1.WatchGroupSessionEvent.kind:type_name -> peerpolis.v1.SessionEventKind
-	305, // 109: peerpolis.v1.WatchGroupSessionEvent.state:type_name -> peerpolis.v1.SessionState
-	306, // 110: peerpolis.v1.WatchGroupSessionEvent.command:type_name -> peerpolis.v1.SessionCommand
-	19,  // 111: peerpolis.v1.TransferStatus.source_kind:type_name -> peerpolis.v1.TransferSourceKind
-	18,  // 112: peerpolis.v1.TransferStatus.state:type_name -> peerpolis.v1.TransferState
-	292, // 113: peerpolis.v1.OpenDebridPublicStreamRequest.http_headers:type_name -> peerpolis.v1.OpenDebridPublicStreamRequest.HttpHeadersEntry
-	105, // 114: peerpolis.v1.OpenDebridPublicStreamResponse.swarm_stats:type_name -> peerpolis.v1.SwarmStats
-	168, // 115: peerpolis.v1.OpenDebridPublicStreamResponse.transfer:type_name -> peerpolis.v1.TransferStatus
-	168, // 116: peerpolis.v1.GetTransferStatusResponse.transfers:type_name -> peerpolis.v1.TransferStatus
-	20,  // 117: peerpolis.v1.TransferStatusEvent.kind:type_name -> peerpolis.v1.TransferEventKind
-	168, // 118: peerpolis.v1.TransferStatusEvent.status:type_name -> peerpolis.v1.TransferStatus
-	19,  // 119: peerpolis.v1.WatchTransfersRequest.source_kinds:type_name -> peerpolis.v1.TransferSourceKind
-	294, // 120: peerpolis.v1.GlobalShareGroupState.tier:type_name -> peerpolis.v1.GroupTier
-	23,  // 121: peerpolis.v1.GlobalShareGroupState.exclusion_reason:type_name -> peerpolis.v1.GlobalShareExclusionReason
-	22,  // 122: peerpolis.v1.GlobalShareGroupState.state:type_name -> peerpolis.v1.GlobalShareMaterializationState
-	295, // 123: peerpolis.v1.GlobalShareGroupState.effective_visibility:type_name -> peerpolis.v1.SwarmVisibility
-	177, // 124: peerpolis.v1.AddGlobalShareMountResponse.share:type_name -> peerpolis.v1.GlobalShareMountInfo
-	178, // 125: peerpolis.v1.AddGlobalShareMountResponse.groups:type_name -> peerpolis.v1.GlobalShareGroupState
-	177, // 126: peerpolis.v1.ListGlobalShareMountsResponse.shares:type_name -> peerpolis.v1.GlobalShareMountInfo
-	178, // 127: peerpolis.v1.ListGlobalShareMountsResponse.groups:type_name -> peerpolis.v1.GlobalShareGroupState
-	177, // 128: peerpolis.v1.RemoveGlobalShareMountResponse.removed_share:type_name -> peerpolis.v1.GlobalShareMountInfo
-	178, // 129: peerpolis.v1.RemoveGlobalShareMountResponse.groups:type_name -> peerpolis.v1.GlobalShareGroupState
-	24,  // 130: peerpolis.v1.SetGroupShareOverrideRequest.action:type_name -> peerpolis.v1.GroupShareOverrideAction
-	178, // 131: peerpolis.v1.SetGroupShareOverrideResponse.group:type_name -> peerpolis.v1.GlobalShareGroupState
-	25,  // 132: peerpolis.v1.StoragePathInfo.kind:type_name -> peerpolis.v1.StoragePathKind
-	187, // 133: peerpolis.v1.GetStorageConfigResponse.data:type_name -> peerpolis.v1.StoragePathInfo
-	187, // 134: peerpolis.v1.GetStorageConfigResponse.pool:type_name -> peerpolis.v1.StoragePathInfo
-	187, // 135: peerpolis.v1.GetStorageConfigResponse.cache:type_name -> peerpolis.v1.StoragePathInfo
-	187, // 136: peerpolis.v1.GetStorageConfigResponse.manifests:type_name -> peerpolis.v1.StoragePathInfo
-	189, // 137: peerpolis.v1.SetStorageConfigResponse.config:type_name -> peerpolis.v1.GetStorageConfigResponse
-	192, // 138: peerpolis.v1.LibraryPinInfo.item:type_name -> peerpolis.v1.LibraryItemInfo
-	193, // 139: peerpolis.v1.PinLibraryItemsRequest.keys:type_name -> peerpolis.v1.LibraryKey
-	192, // 140: peerpolis.v1.PinLibraryItem.item:type_name -> peerpolis.v1.LibraryItemInfo
-	196, // 141: peerpolis.v1.PinLibraryItemsResponse.results:type_name -> peerpolis.v1.PinLibraryItem
-	194, // 142: peerpolis.v1.ListLibraryPinsResponse.pins:type_name -> peerpolis.v1.LibraryPinInfo
-	193, // 143: peerpolis.v1.ResolveLibraryPathRequest.key:type_name -> peerpolis.v1.LibraryKey
-	192, // 144: peerpolis.v1.ResolveLibraryPathResponse.item:type_name -> peerpolis.v1.LibraryItemInfo
-	206, // 145: peerpolis.v1.GetLibraryConfigResponse.policy:type_name -> peerpolis.v1.LibraryPromotionPolicy
-	206, // 146: peerpolis.v1.SetLibraryConfigRequest.policy:type_name -> peerpolis.v1.LibraryPromotionPolicy
-	208, // 147: peerpolis.v1.SetLibraryConfigResponse.config:type_name -> peerpolis.v1.GetLibraryConfigResponse
-	213, // 148: peerpolis.v1.ImportLibraryLegacyRequest.entries:type_name -> peerpolis.v1.ImportLibraryLegacyEntry
-	192, // 149: peerpolis.v1.ImportLibraryLegacyResult.item:type_name -> peerpolis.v1.LibraryItemInfo
-	215, // 150: peerpolis.v1.ImportLibraryLegacyResponse.results:type_name -> peerpolis.v1.ImportLibraryLegacyResult
-	28,  // 151: peerpolis.v1.DebridSourceFillEvent.metadata_source:type_name -> peerpolis.v1.DebridSourceMetadataSource
-	231, // 152: peerpolis.v1.DebridSourceFillEvent.files:type_name -> peerpolis.v1.DebridSourceFile
-	26,  // 153: peerpolis.v1.RequestDebridSourceResponse.state:type_name -> peerpolis.v1.DebridSourceState
-	26,  // 154: peerpolis.v1.GetDebridSourceStatusResponse.state:type_name -> peerpolis.v1.DebridSourceState
-	27,  // 155: peerpolis.v1.DebridSourceRequestInfo.role:type_name -> peerpolis.v1.DebridSourceRole
-	26,  // 156: peerpolis.v1.DebridSourceRequestInfo.state:type_name -> peerpolis.v1.DebridSourceState
-	27,  // 157: peerpolis.v1.CancelDebridSourceRequest.role:type_name -> peerpolis.v1.DebridSourceRole
-	27,  // 158: peerpolis.v1.DebridSourceCancelOutcome.role:type_name -> peerpolis.v1.DebridSourceRole
-	26,  // 159: peerpolis.v1.DebridSourceCancelOutcome.previous_state:type_name -> peerpolis.v1.DebridSourceState
-	26,  // 160: peerpolis.v1.DebridSourceCancelOutcome.state:type_name -> peerpolis.v1.DebridSourceState
-	234, // 161: peerpolis.v1.CancelDebridSourceResponse.outcomes:type_name -> peerpolis.v1.DebridSourceCancelOutcome
-	27,  // 162: peerpolis.v1.ListDebridSourceRequestsRequest.role:type_name -> peerpolis.v1.DebridSourceRole
-	26,  // 163: peerpolis.v1.ListDebridSourceRequestsRequest.states:type_name -> peerpolis.v1.DebridSourceState
-	232, // 164: peerpolis.v1.ListDebridSourceRequestsResponse.requests:type_name -> peerpolis.v1.DebridSourceRequestInfo
-	238, // 165: peerpolis.v1.GetDebridSourceConfigResponse.config:type_name -> peerpolis.v1.DebridSourceConfig
-	238, // 166: peerpolis.v1.SetDebridSourceConfigRequest.config:type_name -> peerpolis.v1.DebridSourceConfig
-	238, // 167: peerpolis.v1.SetDebridSourceConfigResponse.config:type_name -> peerpolis.v1.DebridSourceConfig
-	29,  // 168: peerpolis.v1.DebridSourceAdvertisement.scope:type_name -> peerpolis.v1.DebridSourceAdScope
-	29,  // 169: peerpolis.v1.DiscoveredSourcePeer.scope:type_name -> peerpolis.v1.DebridSourceAdScope
-	245, // 170: peerpolis.v1.GetDebridSourceDiscoveryConfigResponse.group_channels:type_name -> peerpolis.v1.DebridSourceGroupChannel
-	245, // 171: peerpolis.v1.SetDebridSourceDiscoveryConfigResponse.group_channels:type_name -> peerpolis.v1.DebridSourceGroupChannel
-	244, // 172: peerpolis.v1.ListDiscoveredSourcePeersResponse.peers:type_name -> peerpolis.v1.DiscoveredSourcePeer
-	244, // 173: peerpolis.v1.ImportSourcePeerGrantResponse.peer:type_name -> peerpolis.v1.DiscoveredSourcePeer
-	258, // 174: peerpolis.v1.ArchiveItem.torrent:type_name -> peerpolis.v1.ArchiveTorrentInfo
-	259, // 175: peerpolis.v1.ArchiveItem.zip:type_name -> peerpolis.v1.ArchiveZipInfo
-	256, // 176: peerpolis.v1.SearchArchiveResponse.items:type_name -> peerpolis.v1.ArchiveSearchItem
-	260, // 177: peerpolis.v1.GetArchiveItemResponse.item:type_name -> peerpolis.v1.ArchiveItem
-	257, // 178: peerpolis.v1.GetArchiveItemResponse.files:type_name -> peerpolis.v1.ArchiveFile
-	30,  // 179: peerpolis.v1.ArchiveTransportOption.kind:type_name -> peerpolis.v1.ArchiveTransportKind
-	265, // 180: peerpolis.v1.PlanArchiveItemResponse.options:type_name -> peerpolis.v1.ArchiveTransportOption
-	265, // 181: peerpolis.v1.PlanArchiveItemResponse.recommended:type_name -> peerpolis.v1.ArchiveTransportOption
-	30,  // 182: peerpolis.v1.OpenArchiveStreamRequest.transport:type_name -> peerpolis.v1.ArchiveTransportKind
-	30,  // 183: peerpolis.v1.OpenArchiveStreamResponse.transport:type_name -> peerpolis.v1.ArchiveTransportKind
-	30,  // 184: peerpolis.v1.StartArchiveDownloadRequest.transport:type_name -> peerpolis.v1.ArchiveTransportKind
-	273, // 185: peerpolis.v1.StartArchiveDownloadResponse.job:type_name -> peerpolis.v1.ArchiveJob
-	30,  // 186: peerpolis.v1.ArchiveJob.transport:type_name -> peerpolis.v1.ArchiveTransportKind
-	31,  // 187: peerpolis.v1.ArchiveJob.state:type_name -> peerpolis.v1.ArchiveJobState
-	273, // 188: peerpolis.v1.GetArchiveJobResponse.job:type_name -> peerpolis.v1.ArchiveJob
-	272, // 189: peerpolis.v1.GetArchiveJobResponse.files:type_name -> peerpolis.v1.ArchiveJobFile
-	273, // 190: peerpolis.v1.ListArchiveJobsResponse.jobs:type_name -> peerpolis.v1.ArchiveJob
-	273, // 191: peerpolis.v1.RetryArchiveJobResponse.job:type_name -> peerpolis.v1.ArchiveJob
-	284, // 192: peerpolis.v1.GetArchiveConfigResponse.config:type_name -> peerpolis.v1.ArchiveConfig
-	284, // 193: peerpolis.v1.SetArchiveConfigRequest.config:type_name -> peerpolis.v1.ArchiveConfig
-	284, // 194: peerpolis.v1.SetArchiveConfigResponse.config:type_name -> peerpolis.v1.ArchiveConfig
-	273, // 195: peerpolis.v1.ArchiveJobEvent.job:type_name -> peerpolis.v1.ArchiveJob
-	272, // 196: peerpolis.v1.ArchiveJobEvent.files:type_name -> peerpolis.v1.ArchiveJobFile
-	32,  // 197: peerpolis.v1.DaemonService.Ping:input_type -> peerpolis.v1.PingRequest
-	34,  // 198: peerpolis.v1.DaemonService.GetIdentity:input_type -> peerpolis.v1.GetIdentityRequest
-	39,  // 199: peerpolis.v1.DaemonService.CreateGroup:input_type -> peerpolis.v1.CreateGroupRequest
-	41,  // 200: peerpolis.v1.DaemonService.CreateInvite:input_type -> peerpolis.v1.CreateInviteRequest
-	43,  // 201: peerpolis.v1.DaemonService.JoinGroup:input_type -> peerpolis.v1.JoinGroupRequest
-	45,  // 202: peerpolis.v1.DaemonService.ListGroups:input_type -> peerpolis.v1.ListGroupsRequest
-	47,  // 203: peerpolis.v1.DaemonService.ListGroupEvents:input_type -> peerpolis.v1.ListGroupEventsRequest
-	49,  // 204: peerpolis.v1.DaemonService.PublishGroupEvent:input_type -> peerpolis.v1.PublishGroupEventRequest
-	54,  // 205: peerpolis.v1.DaemonService.AddShare:input_type -> peerpolis.v1.AddShareRequest
-	56,  // 206: peerpolis.v1.DaemonService.ListShares:input_type -> peerpolis.v1.ListSharesRequest
-	58,  // 207: peerpolis.v1.DaemonService.DownloadContent:input_type -> peerpolis.v1.DownloadContentRequest
-	60,  // 208: peerpolis.v1.DaemonService.GetSwarmStatus:input_type -> peerpolis.v1.GetSwarmStatusRequest
-	62,  // 209: peerpolis.v1.DaemonService.Search:input_type -> peerpolis.v1.SearchRequest
-	66,  // 210: peerpolis.v1.DaemonService.CreateChannel:input_type -> peerpolis.v1.CreateChannelRequest
-	68,  // 211: peerpolis.v1.DaemonService.ListChannels:input_type -> peerpolis.v1.ListChannelsRequest
-	70,  // 212: peerpolis.v1.DaemonService.PublishChannelRelease:input_type -> peerpolis.v1.PublishChannelReleaseRequest
-	73,  // 213: peerpolis.v1.DaemonService.ListChannelReleases:input_type -> peerpolis.v1.ListChannelReleasesRequest
-	75,  // 214: peerpolis.v1.DaemonService.SetChannelSubscription:input_type -> peerpolis.v1.SetChannelSubscriptionRequest
-	77,  // 215: peerpolis.v1.DaemonService.SetGroupPoolCap:input_type -> peerpolis.v1.SetGroupPoolCapRequest
-	80,  // 216: peerpolis.v1.DaemonService.GetContractStatus:input_type -> peerpolis.v1.GetContractStatusRequest
-	83,  // 217: peerpolis.v1.DaemonService.ListPoolLeases:input_type -> peerpolis.v1.ListPoolLeasesRequest
-	85,  // 218: peerpolis.v1.DaemonService.TriggerPoolAudit:input_type -> peerpolis.v1.TriggerPoolAuditRequest
-	87,  // 219: peerpolis.v1.DaemonService.GetNodeStatus:input_type -> peerpolis.v1.GetNodeStatusRequest
-	89,  // 220: peerpolis.v1.DaemonService.GetGroup:input_type -> peerpolis.v1.GetGroupRequest
-	92,  // 221: peerpolis.v1.DaemonService.ListGroupMembers:input_type -> peerpolis.v1.ListGroupMembersRequest
-	94,  // 222: peerpolis.v1.DaemonService.RotateGroupKey:input_type -> peerpolis.v1.RotateGroupKeyRequest
-	77,  // 223: peerpolis.v1.DaemonService.UpdateGroupPoolCap:input_type -> peerpolis.v1.SetGroupPoolCapRequest
-	54,  // 224: peerpolis.v1.DaemonService.AddShareMount:input_type -> peerpolis.v1.AddShareRequest
-	56,  // 225: peerpolis.v1.DaemonService.ListShareMounts:input_type -> peerpolis.v1.ListSharesRequest
-	96,  // 226: peerpolis.v1.DaemonService.RemoveShareMount:input_type -> peerpolis.v1.RemoveShareMountRequest
-	83,  // 227: peerpolis.v1.DaemonService.ListStorageLeases:input_type -> peerpolis.v1.ListPoolLeasesRequest
-	60,  // 228: peerpolis.v1.DaemonService.GetSwarmHealth:input_type -> peerpolis.v1.GetSwarmStatusRequest
-	98,  // 229: peerpolis.v1.DaemonService.GetPeerAccounting:input_type -> peerpolis.v1.GetPeerAccountingRequest
-	100, // 230: peerpolis.v1.DaemonService.WatchEvents:input_type -> peerpolis.v1.WatchEventsRequest
-	102, // 231: peerpolis.v1.DaemonService.InspectExternalTorrent:input_type -> peerpolis.v1.InspectExternalTorrentRequest
-	106, // 232: peerpolis.v1.DaemonService.OpenExternalPublicStream:input_type -> peerpolis.v1.OpenExternalPublicStreamRequest
-	109, // 233: peerpolis.v1.DaemonService.CreatePairingSession:input_type -> peerpolis.v1.CreatePairingSessionRequest
-	111, // 234: peerpolis.v1.DaemonService.JoinPairingSession:input_type -> peerpolis.v1.JoinPairingSessionRequest
-	113, // 235: peerpolis.v1.DaemonService.ConfirmPairingSAS:input_type -> peerpolis.v1.ConfirmPairingSASRequest
-	115, // 236: peerpolis.v1.DaemonService.GetPairingSession:input_type -> peerpolis.v1.GetPairingSessionRequest
-	117, // 237: peerpolis.v1.DaemonService.ListDevices:input_type -> peerpolis.v1.ListDevicesRequest
-	119, // 238: peerpolis.v1.DaemonService.RevokeDevice:input_type -> peerpolis.v1.RevokeDeviceRequest
-	121, // 239: peerpolis.v1.DaemonService.ExportMnemonic:input_type -> peerpolis.v1.ExportMnemonicRequest
-	123, // 240: peerpolis.v1.DaemonService.RecoverFromMnemonic:input_type -> peerpolis.v1.RecoverFromMnemonicRequest
-	125, // 241: peerpolis.v1.DaemonService.CreateSocialRecoveryShares:input_type -> peerpolis.v1.CreateSocialRecoverySharesRequest
-	127, // 242: peerpolis.v1.DaemonService.RecoverFromSocialShares:input_type -> peerpolis.v1.RecoverFromSocialSharesRequest
-	131, // 243: peerpolis.v1.DaemonService.GetBandwidthPolicy:input_type -> peerpolis.v1.GetBandwidthPolicyRequest
-	133, // 244: peerpolis.v1.DaemonService.SetBandwidthPolicy:input_type -> peerpolis.v1.SetBandwidthPolicyRequest
-	138, // 245: peerpolis.v1.DaemonService.GetDiagnostics:input_type -> peerpolis.v1.GetDiagnosticsRequest
-	152, // 246: peerpolis.v1.DaemonService.RunStorageGC:input_type -> peerpolis.v1.RunStorageGCRequest
-	154, // 247: peerpolis.v1.DaemonService.RunIntegrityAudit:input_type -> peerpolis.v1.RunIntegrityAuditRequest
-	156, // 248: peerpolis.v1.DaemonService.JoinGroupSession:input_type -> peerpolis.v1.JoinGroupSessionRequest
-	158, // 249: peerpolis.v1.DaemonService.LeaveGroupSession:input_type -> peerpolis.v1.LeaveGroupSessionRequest
-	160, // 250: peerpolis.v1.DaemonService.SendSessionCommand:input_type -> peerpolis.v1.SendSessionCommandRequest
-	162, // 251: peerpolis.v1.DaemonService.GetGroupSession:input_type -> peerpolis.v1.GetGroupSessionRequest
-	164, // 252: peerpolis.v1.DaemonService.WatchGroupSession:input_type -> peerpolis.v1.WatchGroupSessionRequest
-	166, // 253: peerpolis.v1.DaemonService.GetStremioBridgeInfo:input_type -> peerpolis.v1.GetStremioBridgeInfoRequest
-	169, // 254: peerpolis.v1.DaemonService.OpenDebridPublicStream:input_type -> peerpolis.v1.OpenDebridPublicStreamRequest
-	171, // 255: peerpolis.v1.DaemonService.GetTransferStatus:input_type -> peerpolis.v1.GetTransferStatusRequest
-	174, // 256: peerpolis.v1.DaemonService.WatchTransfers:input_type -> peerpolis.v1.WatchTransfersRequest
-	222, // 257: peerpolis.v1.DaemonService.WatchDebridSourceFills:input_type -> peerpolis.v1.WatchDebridSourceFillsRequest
-	223, // 258: peerpolis.v1.DaemonService.ReportDebridSourceFill:input_type -> peerpolis.v1.ReportDebridSourceFillRequest
-	225, // 259: peerpolis.v1.DaemonService.RequestDebridSource:input_type -> peerpolis.v1.RequestDebridSourceRequest
-	227, // 260: peerpolis.v1.DaemonService.GetDebridSourceStatus:input_type -> peerpolis.v1.GetDebridSourceStatusRequest
-	229, // 261: peerpolis.v1.DaemonService.GetDebridSourceInfo:input_type -> peerpolis.v1.GetDebridSourceInfoRequest
-	233, // 262: peerpolis.v1.DaemonService.CancelDebridSource:input_type -> peerpolis.v1.CancelDebridSourceRequest
-	236, // 263: peerpolis.v1.DaemonService.ListDebridSourceRequests:input_type -> peerpolis.v1.ListDebridSourceRequestsRequest
-	239, // 264: peerpolis.v1.DaemonService.GetDebridSourceConfig:input_type -> peerpolis.v1.GetDebridSourceConfigRequest
-	241, // 265: peerpolis.v1.DaemonService.SetDebridSourceConfig:input_type -> peerpolis.v1.SetDebridSourceConfigRequest
-	246, // 266: peerpolis.v1.DaemonService.GetDebridSourceDiscoveryConfig:input_type -> peerpolis.v1.GetDebridSourceDiscoveryConfigRequest
-	248, // 267: peerpolis.v1.DaemonService.SetDebridSourceDiscoveryConfig:input_type -> peerpolis.v1.SetDebridSourceDiscoveryConfigRequest
-	250, // 268: peerpolis.v1.DaemonService.ListDiscoveredSourcePeers:input_type -> peerpolis.v1.ListDiscoveredSourcePeersRequest
-	252, // 269: peerpolis.v1.DaemonService.CreateSourcePeerGrant:input_type -> peerpolis.v1.CreateSourcePeerGrantRequest
-	254, // 270: peerpolis.v1.DaemonService.ImportSourcePeerGrant:input_type -> peerpolis.v1.ImportSourcePeerGrantRequest
-	145, // 271: peerpolis.v1.DaemonService.RunPortReachabilityTest:input_type -> peerpolis.v1.RunPortReachabilityTestRequest
-	179, // 272: peerpolis.v1.DaemonService.AddGlobalShareMount:input_type -> peerpolis.v1.AddGlobalShareMountRequest
-	181, // 273: peerpolis.v1.DaemonService.ListGlobalShareMounts:input_type -> peerpolis.v1.ListGlobalShareMountsRequest
-	183, // 274: peerpolis.v1.DaemonService.RemoveGlobalShareMount:input_type -> peerpolis.v1.RemoveGlobalShareMountRequest
-	185, // 275: peerpolis.v1.DaemonService.SetGroupShareOverride:input_type -> peerpolis.v1.SetGroupShareOverrideRequest
-	188, // 276: peerpolis.v1.DaemonService.GetStorageConfig:input_type -> peerpolis.v1.GetStorageConfigRequest
-	190, // 277: peerpolis.v1.DaemonService.SetStorageConfig:input_type -> peerpolis.v1.SetStorageConfigRequest
-	175, // 278: peerpolis.v1.DaemonService.CloseTransfer:input_type -> peerpolis.v1.CloseTransferRequest
-	207, // 279: peerpolis.v1.DaemonService.GetLibraryConfig:input_type -> peerpolis.v1.GetLibraryConfigRequest
-	209, // 280: peerpolis.v1.DaemonService.SetLibraryConfig:input_type -> peerpolis.v1.SetLibraryConfigRequest
-	195, // 281: peerpolis.v1.DaemonService.PinLibraryItems:input_type -> peerpolis.v1.PinLibraryItemsRequest
-	198, // 282: peerpolis.v1.DaemonService.UnpinLibraryItems:input_type -> peerpolis.v1.UnpinLibraryItemsRequest
-	200, // 283: peerpolis.v1.DaemonService.ListLibraryPins:input_type -> peerpolis.v1.ListLibraryPinsRequest
-	202, // 284: peerpolis.v1.DaemonService.ResolveLibraryPath:input_type -> peerpolis.v1.ResolveLibraryPathRequest
-	204, // 285: peerpolis.v1.DaemonService.ScanLibraryRoot:input_type -> peerpolis.v1.ScanLibraryRootRequest
-	211, // 286: peerpolis.v1.DaemonService.GetLibraryStats:input_type -> peerpolis.v1.GetLibraryStatsRequest
-	214, // 287: peerpolis.v1.DaemonService.ImportLibraryLegacy:input_type -> peerpolis.v1.ImportLibraryLegacyRequest
-	217, // 288: peerpolis.v1.DaemonService.ConsolidateLibrary:input_type -> peerpolis.v1.ConsolidateLibraryRequest
-	219, // 289: peerpolis.v1.DaemonService.VerifyLibraryRefs:input_type -> peerpolis.v1.VerifyLibraryRefsRequest
-	261, // 290: peerpolis.v1.DaemonService.SearchArchive:input_type -> peerpolis.v1.SearchArchiveRequest
-	263, // 291: peerpolis.v1.DaemonService.GetArchiveItem:input_type -> peerpolis.v1.GetArchiveItemRequest
-	266, // 292: peerpolis.v1.DaemonService.PlanArchiveItem:input_type -> peerpolis.v1.PlanArchiveItemRequest
-	268, // 293: peerpolis.v1.DaemonService.OpenArchiveStream:input_type -> peerpolis.v1.OpenArchiveStreamRequest
-	270, // 294: peerpolis.v1.DaemonService.StartArchiveDownload:input_type -> peerpolis.v1.StartArchiveDownloadRequest
-	274, // 295: peerpolis.v1.DaemonService.GetArchiveJob:input_type -> peerpolis.v1.GetArchiveJobRequest
-	276, // 296: peerpolis.v1.DaemonService.ListArchiveJobs:input_type -> peerpolis.v1.ListArchiveJobsRequest
-	278, // 297: peerpolis.v1.DaemonService.CancelArchiveJob:input_type -> peerpolis.v1.CancelArchiveJobRequest
-	280, // 298: peerpolis.v1.DaemonService.RetryArchiveJob:input_type -> peerpolis.v1.RetryArchiveJobRequest
-	282, // 299: peerpolis.v1.DaemonService.RemoveArchiveDownload:input_type -> peerpolis.v1.RemoveArchiveDownloadRequest
-	289, // 300: peerpolis.v1.DaemonService.WatchArchiveJobs:input_type -> peerpolis.v1.WatchArchiveJobsRequest
-	285, // 301: peerpolis.v1.DaemonService.GetArchiveConfig:input_type -> peerpolis.v1.GetArchiveConfigRequest
-	287, // 302: peerpolis.v1.DaemonService.SetArchiveConfig:input_type -> peerpolis.v1.SetArchiveConfigRequest
-	33,  // 303: peerpolis.v1.DaemonService.Ping:output_type -> peerpolis.v1.PingResponse
-	35,  // 304: peerpolis.v1.DaemonService.GetIdentity:output_type -> peerpolis.v1.GetIdentityResponse
-	40,  // 305: peerpolis.v1.DaemonService.CreateGroup:output_type -> peerpolis.v1.CreateGroupResponse
-	42,  // 306: peerpolis.v1.DaemonService.CreateInvite:output_type -> peerpolis.v1.CreateInviteResponse
-	44,  // 307: peerpolis.v1.DaemonService.JoinGroup:output_type -> peerpolis.v1.JoinGroupResponse
-	46,  // 308: peerpolis.v1.DaemonService.ListGroups:output_type -> peerpolis.v1.ListGroupsResponse
-	48,  // 309: peerpolis.v1.DaemonService.ListGroupEvents:output_type -> peerpolis.v1.ListGroupEventsResponse
-	50,  // 310: peerpolis.v1.DaemonService.PublishGroupEvent:output_type -> peerpolis.v1.PublishGroupEventResponse
-	55,  // 311: peerpolis.v1.DaemonService.AddShare:output_type -> peerpolis.v1.AddShareResponse
-	57,  // 312: peerpolis.v1.DaemonService.ListShares:output_type -> peerpolis.v1.ListSharesResponse
-	59,  // 313: peerpolis.v1.DaemonService.DownloadContent:output_type -> peerpolis.v1.DownloadContentResponse
-	61,  // 314: peerpolis.v1.DaemonService.GetSwarmStatus:output_type -> peerpolis.v1.GetSwarmStatusResponse
-	64,  // 315: peerpolis.v1.DaemonService.Search:output_type -> peerpolis.v1.SearchResponse
-	67,  // 316: peerpolis.v1.DaemonService.CreateChannel:output_type -> peerpolis.v1.CreateChannelResponse
-	69,  // 317: peerpolis.v1.DaemonService.ListChannels:output_type -> peerpolis.v1.ListChannelsResponse
-	71,  // 318: peerpolis.v1.DaemonService.PublishChannelRelease:output_type -> peerpolis.v1.PublishChannelReleaseResponse
-	74,  // 319: peerpolis.v1.DaemonService.ListChannelReleases:output_type -> peerpolis.v1.ListChannelReleasesResponse
-	76,  // 320: peerpolis.v1.DaemonService.SetChannelSubscription:output_type -> peerpolis.v1.SetChannelSubscriptionResponse
-	78,  // 321: peerpolis.v1.DaemonService.SetGroupPoolCap:output_type -> peerpolis.v1.SetGroupPoolCapResponse
-	81,  // 322: peerpolis.v1.DaemonService.GetContractStatus:output_type -> peerpolis.v1.GetContractStatusResponse
-	84,  // 323: peerpolis.v1.DaemonService.ListPoolLeases:output_type -> peerpolis.v1.ListPoolLeasesResponse
-	86,  // 324: peerpolis.v1.DaemonService.TriggerPoolAudit:output_type -> peerpolis.v1.TriggerPoolAuditResponse
-	88,  // 325: peerpolis.v1.DaemonService.GetNodeStatus:output_type -> peerpolis.v1.GetNodeStatusResponse
-	90,  // 326: peerpolis.v1.DaemonService.GetGroup:output_type -> peerpolis.v1.GetGroupResponse
-	93,  // 327: peerpolis.v1.DaemonService.ListGroupMembers:output_type -> peerpolis.v1.ListGroupMembersResponse
-	95,  // 328: peerpolis.v1.DaemonService.RotateGroupKey:output_type -> peerpolis.v1.RotateGroupKeyResponse
-	78,  // 329: peerpolis.v1.DaemonService.UpdateGroupPoolCap:output_type -> peerpolis.v1.SetGroupPoolCapResponse
-	55,  // 330: peerpolis.v1.DaemonService.AddShareMount:output_type -> peerpolis.v1.AddShareResponse
-	57,  // 331: peerpolis.v1.DaemonService.ListShareMounts:output_type -> peerpolis.v1.ListSharesResponse
-	97,  // 332: peerpolis.v1.DaemonService.RemoveShareMount:output_type -> peerpolis.v1.RemoveShareMountResponse
-	84,  // 333: peerpolis.v1.DaemonService.ListStorageLeases:output_type -> peerpolis.v1.ListPoolLeasesResponse
-	61,  // 334: peerpolis.v1.DaemonService.GetSwarmHealth:output_type -> peerpolis.v1.GetSwarmStatusResponse
-	99,  // 335: peerpolis.v1.DaemonService.GetPeerAccounting:output_type -> peerpolis.v1.GetPeerAccountingResponse
-	101, // 336: peerpolis.v1.DaemonService.WatchEvents:output_type -> peerpolis.v1.WatchEvent
-	104, // 337: peerpolis.v1.DaemonService.InspectExternalTorrent:output_type -> peerpolis.v1.InspectExternalTorrentResponse
-	107, // 338: peerpolis.v1.DaemonService.OpenExternalPublicStream:output_type -> peerpolis.v1.OpenExternalPublicStreamResponse
-	110, // 339: peerpolis.v1.DaemonService.CreatePairingSession:output_type -> peerpolis.v1.CreatePairingSessionResponse
-	112, // 340: peerpolis.v1.DaemonService.JoinPairingSession:output_type -> peerpolis.v1.JoinPairingSessionResponse
-	114, // 341: peerpolis.v1.DaemonService.ConfirmPairingSAS:output_type -> peerpolis.v1.ConfirmPairingSASResponse
-	116, // 342: peerpolis.v1.DaemonService.GetPairingSession:output_type -> peerpolis.v1.GetPairingSessionResponse
-	118, // 343: peerpolis.v1.DaemonService.ListDevices:output_type -> peerpolis.v1.ListDevicesResponse
-	120, // 344: peerpolis.v1.DaemonService.RevokeDevice:output_type -> peerpolis.v1.RevokeDeviceResponse
-	122, // 345: peerpolis.v1.DaemonService.ExportMnemonic:output_type -> peerpolis.v1.ExportMnemonicResponse
-	124, // 346: peerpolis.v1.DaemonService.RecoverFromMnemonic:output_type -> peerpolis.v1.RecoverFromMnemonicResponse
-	126, // 347: peerpolis.v1.DaemonService.CreateSocialRecoveryShares:output_type -> peerpolis.v1.CreateSocialRecoverySharesResponse
-	128, // 348: peerpolis.v1.DaemonService.RecoverFromSocialShares:output_type -> peerpolis.v1.RecoverFromSocialSharesResponse
-	132, // 349: peerpolis.v1.DaemonService.GetBandwidthPolicy:output_type -> peerpolis.v1.GetBandwidthPolicyResponse
-	134, // 350: peerpolis.v1.DaemonService.SetBandwidthPolicy:output_type -> peerpolis.v1.SetBandwidthPolicyResponse
-	151, // 351: peerpolis.v1.DaemonService.GetDiagnostics:output_type -> peerpolis.v1.GetDiagnosticsResponse
-	153, // 352: peerpolis.v1.DaemonService.RunStorageGC:output_type -> peerpolis.v1.RunStorageGCResponse
-	155, // 353: peerpolis.v1.DaemonService.RunIntegrityAudit:output_type -> peerpolis.v1.RunIntegrityAuditResponse
-	157, // 354: peerpolis.v1.DaemonService.JoinGroupSession:output_type -> peerpolis.v1.JoinGroupSessionResponse
-	159, // 355: peerpolis.v1.DaemonService.LeaveGroupSession:output_type -> peerpolis.v1.LeaveGroupSessionResponse
-	161, // 356: peerpolis.v1.DaemonService.SendSessionCommand:output_type -> peerpolis.v1.SendSessionCommandResponse
-	163, // 357: peerpolis.v1.DaemonService.GetGroupSession:output_type -> peerpolis.v1.GetGroupSessionResponse
-	165, // 358: peerpolis.v1.DaemonService.WatchGroupSession:output_type -> peerpolis.v1.WatchGroupSessionEvent
-	167, // 359: peerpolis.v1.DaemonService.GetStremioBridgeInfo:output_type -> peerpolis.v1.GetStremioBridgeInfoResponse
-	170, // 360: peerpolis.v1.DaemonService.OpenDebridPublicStream:output_type -> peerpolis.v1.OpenDebridPublicStreamResponse
-	172, // 361: peerpolis.v1.DaemonService.GetTransferStatus:output_type -> peerpolis.v1.GetTransferStatusResponse
-	173, // 362: peerpolis.v1.DaemonService.WatchTransfers:output_type -> peerpolis.v1.TransferStatusEvent
-	221, // 363: peerpolis.v1.DaemonService.WatchDebridSourceFills:output_type -> peerpolis.v1.DebridSourceFillEvent
-	224, // 364: peerpolis.v1.DaemonService.ReportDebridSourceFill:output_type -> peerpolis.v1.ReportDebridSourceFillResponse
-	226, // 365: peerpolis.v1.DaemonService.RequestDebridSource:output_type -> peerpolis.v1.RequestDebridSourceResponse
-	228, // 366: peerpolis.v1.DaemonService.GetDebridSourceStatus:output_type -> peerpolis.v1.GetDebridSourceStatusResponse
-	230, // 367: peerpolis.v1.DaemonService.GetDebridSourceInfo:output_type -> peerpolis.v1.GetDebridSourceInfoResponse
-	235, // 368: peerpolis.v1.DaemonService.CancelDebridSource:output_type -> peerpolis.v1.CancelDebridSourceResponse
-	237, // 369: peerpolis.v1.DaemonService.ListDebridSourceRequests:output_type -> peerpolis.v1.ListDebridSourceRequestsResponse
-	240, // 370: peerpolis.v1.DaemonService.GetDebridSourceConfig:output_type -> peerpolis.v1.GetDebridSourceConfigResponse
-	242, // 371: peerpolis.v1.DaemonService.SetDebridSourceConfig:output_type -> peerpolis.v1.SetDebridSourceConfigResponse
-	247, // 372: peerpolis.v1.DaemonService.GetDebridSourceDiscoveryConfig:output_type -> peerpolis.v1.GetDebridSourceDiscoveryConfigResponse
-	249, // 373: peerpolis.v1.DaemonService.SetDebridSourceDiscoveryConfig:output_type -> peerpolis.v1.SetDebridSourceDiscoveryConfigResponse
-	251, // 374: peerpolis.v1.DaemonService.ListDiscoveredSourcePeers:output_type -> peerpolis.v1.ListDiscoveredSourcePeersResponse
-	253, // 375: peerpolis.v1.DaemonService.CreateSourcePeerGrant:output_type -> peerpolis.v1.CreateSourcePeerGrantResponse
-	255, // 376: peerpolis.v1.DaemonService.ImportSourcePeerGrant:output_type -> peerpolis.v1.ImportSourcePeerGrantResponse
-	148, // 377: peerpolis.v1.DaemonService.RunPortReachabilityTest:output_type -> peerpolis.v1.RunPortReachabilityTestResponse
-	180, // 378: peerpolis.v1.DaemonService.AddGlobalShareMount:output_type -> peerpolis.v1.AddGlobalShareMountResponse
-	182, // 379: peerpolis.v1.DaemonService.ListGlobalShareMounts:output_type -> peerpolis.v1.ListGlobalShareMountsResponse
-	184, // 380: peerpolis.v1.DaemonService.RemoveGlobalShareMount:output_type -> peerpolis.v1.RemoveGlobalShareMountResponse
-	186, // 381: peerpolis.v1.DaemonService.SetGroupShareOverride:output_type -> peerpolis.v1.SetGroupShareOverrideResponse
-	189, // 382: peerpolis.v1.DaemonService.GetStorageConfig:output_type -> peerpolis.v1.GetStorageConfigResponse
-	191, // 383: peerpolis.v1.DaemonService.SetStorageConfig:output_type -> peerpolis.v1.SetStorageConfigResponse
-	176, // 384: peerpolis.v1.DaemonService.CloseTransfer:output_type -> peerpolis.v1.CloseTransferResponse
-	208, // 385: peerpolis.v1.DaemonService.GetLibraryConfig:output_type -> peerpolis.v1.GetLibraryConfigResponse
-	210, // 386: peerpolis.v1.DaemonService.SetLibraryConfig:output_type -> peerpolis.v1.SetLibraryConfigResponse
-	197, // 387: peerpolis.v1.DaemonService.PinLibraryItems:output_type -> peerpolis.v1.PinLibraryItemsResponse
-	199, // 388: peerpolis.v1.DaemonService.UnpinLibraryItems:output_type -> peerpolis.v1.UnpinLibraryItemsResponse
-	201, // 389: peerpolis.v1.DaemonService.ListLibraryPins:output_type -> peerpolis.v1.ListLibraryPinsResponse
-	203, // 390: peerpolis.v1.DaemonService.ResolveLibraryPath:output_type -> peerpolis.v1.ResolveLibraryPathResponse
-	205, // 391: peerpolis.v1.DaemonService.ScanLibraryRoot:output_type -> peerpolis.v1.ScanLibraryRootResponse
-	212, // 392: peerpolis.v1.DaemonService.GetLibraryStats:output_type -> peerpolis.v1.GetLibraryStatsResponse
-	216, // 393: peerpolis.v1.DaemonService.ImportLibraryLegacy:output_type -> peerpolis.v1.ImportLibraryLegacyResponse
-	218, // 394: peerpolis.v1.DaemonService.ConsolidateLibrary:output_type -> peerpolis.v1.ConsolidateLibraryResponse
-	220, // 395: peerpolis.v1.DaemonService.VerifyLibraryRefs:output_type -> peerpolis.v1.VerifyLibraryRefsResponse
-	262, // 396: peerpolis.v1.DaemonService.SearchArchive:output_type -> peerpolis.v1.SearchArchiveResponse
-	264, // 397: peerpolis.v1.DaemonService.GetArchiveItem:output_type -> peerpolis.v1.GetArchiveItemResponse
-	267, // 398: peerpolis.v1.DaemonService.PlanArchiveItem:output_type -> peerpolis.v1.PlanArchiveItemResponse
-	269, // 399: peerpolis.v1.DaemonService.OpenArchiveStream:output_type -> peerpolis.v1.OpenArchiveStreamResponse
-	271, // 400: peerpolis.v1.DaemonService.StartArchiveDownload:output_type -> peerpolis.v1.StartArchiveDownloadResponse
-	275, // 401: peerpolis.v1.DaemonService.GetArchiveJob:output_type -> peerpolis.v1.GetArchiveJobResponse
-	277, // 402: peerpolis.v1.DaemonService.ListArchiveJobs:output_type -> peerpolis.v1.ListArchiveJobsResponse
-	279, // 403: peerpolis.v1.DaemonService.CancelArchiveJob:output_type -> peerpolis.v1.CancelArchiveJobResponse
-	281, // 404: peerpolis.v1.DaemonService.RetryArchiveJob:output_type -> peerpolis.v1.RetryArchiveJobResponse
-	283, // 405: peerpolis.v1.DaemonService.RemoveArchiveDownload:output_type -> peerpolis.v1.RemoveArchiveDownloadResponse
-	290, // 406: peerpolis.v1.DaemonService.WatchArchiveJobs:output_type -> peerpolis.v1.ArchiveJobEvent
-	286, // 407: peerpolis.v1.DaemonService.GetArchiveConfig:output_type -> peerpolis.v1.GetArchiveConfigResponse
-	288, // 408: peerpolis.v1.DaemonService.SetArchiveConfig:output_type -> peerpolis.v1.SetArchiveConfigResponse
-	303, // [303:409] is the sub-list for method output_type
-	197, // [197:303] is the sub-list for method input_type
-	197, // [197:197] is the sub-list for extension type_name
-	197, // [197:197] is the sub-list for extension extendee
-	0,   // [0:197] is the sub-list for field type_name
+	139, // 97: peerpolis.v1.GetDiagnosticsResponse.port_mapping:type_name -> peerpolis.v1.PortMappingStatus
+	142, // 98: peerpolis.v1.GetDiagnosticsResponse.connections:type_name -> peerpolis.v1.PeerConnectionInfo
+	146, // 99: peerpolis.v1.GetDiagnosticsResponse.connection_summary:type_name -> peerpolis.v1.ConnectionSummary
+	147, // 100: peerpolis.v1.GetDiagnosticsResponse.trackers:type_name -> peerpolis.v1.TrackerStatusInfo
+	150, // 101: peerpolis.v1.GetDiagnosticsResponse.last_reachability_test:type_name -> peerpolis.v1.PortReachabilityTestResult
+	153, // 102: peerpolis.v1.GetDiagnosticsResponse.library_promotion:type_name -> peerpolis.v1.LibraryPromotionTelemetry
+	294, // 103: peerpolis.v1.GetDiagnosticsResponse.youtube:type_name -> peerpolis.v1.YouTubeTelemetry
+	343, // 104: peerpolis.v1.JoinGroupSessionResponse.state:type_name -> peerpolis.v1.SessionState
+	344, // 105: peerpolis.v1.SendSessionCommandRequest.command:type_name -> peerpolis.v1.SessionCommand
+	343, // 106: peerpolis.v1.SendSessionCommandResponse.state:type_name -> peerpolis.v1.SessionState
+	343, // 107: peerpolis.v1.GetGroupSessionResponse.state:type_name -> peerpolis.v1.SessionState
+	343, // 108: peerpolis.v1.GetGroupSessionResponse.active_sessions:type_name -> peerpolis.v1.SessionState
+	17,  // 109: peerpolis.v1.WatchGroupSessionEvent.kind:type_name -> peerpolis.v1.SessionEventKind
+	343, // 110: peerpolis.v1.WatchGroupSessionEvent.state:type_name -> peerpolis.v1.SessionState
+	344, // 111: peerpolis.v1.WatchGroupSessionEvent.command:type_name -> peerpolis.v1.SessionCommand
+	19,  // 112: peerpolis.v1.TransferStatus.source_kind:type_name -> peerpolis.v1.TransferSourceKind
+	18,  // 113: peerpolis.v1.TransferStatus.state:type_name -> peerpolis.v1.TransferState
+	330, // 114: peerpolis.v1.OpenDebridPublicStreamRequest.http_headers:type_name -> peerpolis.v1.OpenDebridPublicStreamRequest.HttpHeadersEntry
+	108, // 115: peerpolis.v1.OpenDebridPublicStreamResponse.swarm_stats:type_name -> peerpolis.v1.SwarmStats
+	171, // 116: peerpolis.v1.OpenDebridPublicStreamResponse.transfer:type_name -> peerpolis.v1.TransferStatus
+	171, // 117: peerpolis.v1.GetTransferStatusResponse.transfers:type_name -> peerpolis.v1.TransferStatus
+	20,  // 118: peerpolis.v1.TransferStatusEvent.kind:type_name -> peerpolis.v1.TransferEventKind
+	171, // 119: peerpolis.v1.TransferStatusEvent.status:type_name -> peerpolis.v1.TransferStatus
+	19,  // 120: peerpolis.v1.WatchTransfersRequest.source_kinds:type_name -> peerpolis.v1.TransferSourceKind
+	332, // 121: peerpolis.v1.GlobalShareGroupState.tier:type_name -> peerpolis.v1.GroupTier
+	23,  // 122: peerpolis.v1.GlobalShareGroupState.exclusion_reason:type_name -> peerpolis.v1.GlobalShareExclusionReason
+	22,  // 123: peerpolis.v1.GlobalShareGroupState.state:type_name -> peerpolis.v1.GlobalShareMaterializationState
+	333, // 124: peerpolis.v1.GlobalShareGroupState.effective_visibility:type_name -> peerpolis.v1.SwarmVisibility
+	180, // 125: peerpolis.v1.AddGlobalShareMountResponse.share:type_name -> peerpolis.v1.GlobalShareMountInfo
+	181, // 126: peerpolis.v1.AddGlobalShareMountResponse.groups:type_name -> peerpolis.v1.GlobalShareGroupState
+	180, // 127: peerpolis.v1.ListGlobalShareMountsResponse.shares:type_name -> peerpolis.v1.GlobalShareMountInfo
+	181, // 128: peerpolis.v1.ListGlobalShareMountsResponse.groups:type_name -> peerpolis.v1.GlobalShareGroupState
+	180, // 129: peerpolis.v1.RemoveGlobalShareMountResponse.removed_share:type_name -> peerpolis.v1.GlobalShareMountInfo
+	181, // 130: peerpolis.v1.RemoveGlobalShareMountResponse.groups:type_name -> peerpolis.v1.GlobalShareGroupState
+	24,  // 131: peerpolis.v1.SetGroupShareOverrideRequest.action:type_name -> peerpolis.v1.GroupShareOverrideAction
+	181, // 132: peerpolis.v1.SetGroupShareOverrideResponse.group:type_name -> peerpolis.v1.GlobalShareGroupState
+	25,  // 133: peerpolis.v1.StoragePathInfo.kind:type_name -> peerpolis.v1.StoragePathKind
+	190, // 134: peerpolis.v1.GetStorageConfigResponse.data:type_name -> peerpolis.v1.StoragePathInfo
+	190, // 135: peerpolis.v1.GetStorageConfigResponse.pool:type_name -> peerpolis.v1.StoragePathInfo
+	190, // 136: peerpolis.v1.GetStorageConfigResponse.cache:type_name -> peerpolis.v1.StoragePathInfo
+	190, // 137: peerpolis.v1.GetStorageConfigResponse.manifests:type_name -> peerpolis.v1.StoragePathInfo
+	192, // 138: peerpolis.v1.SetStorageConfigResponse.config:type_name -> peerpolis.v1.GetStorageConfigResponse
+	195, // 139: peerpolis.v1.LibraryPinInfo.item:type_name -> peerpolis.v1.LibraryItemInfo
+	196, // 140: peerpolis.v1.PinLibraryItemsRequest.keys:type_name -> peerpolis.v1.LibraryKey
+	195, // 141: peerpolis.v1.PinLibraryItem.item:type_name -> peerpolis.v1.LibraryItemInfo
+	199, // 142: peerpolis.v1.PinLibraryItemsResponse.results:type_name -> peerpolis.v1.PinLibraryItem
+	197, // 143: peerpolis.v1.ListLibraryPinsResponse.pins:type_name -> peerpolis.v1.LibraryPinInfo
+	196, // 144: peerpolis.v1.ResolveLibraryPathRequest.key:type_name -> peerpolis.v1.LibraryKey
+	195, // 145: peerpolis.v1.ResolveLibraryPathResponse.item:type_name -> peerpolis.v1.LibraryItemInfo
+	209, // 146: peerpolis.v1.GetLibraryConfigResponse.policy:type_name -> peerpolis.v1.LibraryPromotionPolicy
+	209, // 147: peerpolis.v1.SetLibraryConfigRequest.policy:type_name -> peerpolis.v1.LibraryPromotionPolicy
+	211, // 148: peerpolis.v1.SetLibraryConfigResponse.config:type_name -> peerpolis.v1.GetLibraryConfigResponse
+	216, // 149: peerpolis.v1.ImportLibraryLegacyRequest.entries:type_name -> peerpolis.v1.ImportLibraryLegacyEntry
+	195, // 150: peerpolis.v1.ImportLibraryLegacyResult.item:type_name -> peerpolis.v1.LibraryItemInfo
+	218, // 151: peerpolis.v1.ImportLibraryLegacyResponse.results:type_name -> peerpolis.v1.ImportLibraryLegacyResult
+	28,  // 152: peerpolis.v1.DebridSourceFillEvent.metadata_source:type_name -> peerpolis.v1.DebridSourceMetadataSource
+	234, // 153: peerpolis.v1.DebridSourceFillEvent.files:type_name -> peerpolis.v1.DebridSourceFile
+	26,  // 154: peerpolis.v1.RequestDebridSourceResponse.state:type_name -> peerpolis.v1.DebridSourceState
+	26,  // 155: peerpolis.v1.GetDebridSourceStatusResponse.state:type_name -> peerpolis.v1.DebridSourceState
+	27,  // 156: peerpolis.v1.DebridSourceRequestInfo.role:type_name -> peerpolis.v1.DebridSourceRole
+	26,  // 157: peerpolis.v1.DebridSourceRequestInfo.state:type_name -> peerpolis.v1.DebridSourceState
+	27,  // 158: peerpolis.v1.CancelDebridSourceRequest.role:type_name -> peerpolis.v1.DebridSourceRole
+	27,  // 159: peerpolis.v1.DebridSourceCancelOutcome.role:type_name -> peerpolis.v1.DebridSourceRole
+	26,  // 160: peerpolis.v1.DebridSourceCancelOutcome.previous_state:type_name -> peerpolis.v1.DebridSourceState
+	26,  // 161: peerpolis.v1.DebridSourceCancelOutcome.state:type_name -> peerpolis.v1.DebridSourceState
+	237, // 162: peerpolis.v1.CancelDebridSourceResponse.outcomes:type_name -> peerpolis.v1.DebridSourceCancelOutcome
+	27,  // 163: peerpolis.v1.ListDebridSourceRequestsRequest.role:type_name -> peerpolis.v1.DebridSourceRole
+	26,  // 164: peerpolis.v1.ListDebridSourceRequestsRequest.states:type_name -> peerpolis.v1.DebridSourceState
+	235, // 165: peerpolis.v1.ListDebridSourceRequestsResponse.requests:type_name -> peerpolis.v1.DebridSourceRequestInfo
+	241, // 166: peerpolis.v1.GetDebridSourceConfigResponse.config:type_name -> peerpolis.v1.DebridSourceConfig
+	241, // 167: peerpolis.v1.SetDebridSourceConfigRequest.config:type_name -> peerpolis.v1.DebridSourceConfig
+	241, // 168: peerpolis.v1.SetDebridSourceConfigResponse.config:type_name -> peerpolis.v1.DebridSourceConfig
+	29,  // 169: peerpolis.v1.DebridSourceAdvertisement.scope:type_name -> peerpolis.v1.DebridSourceAdScope
+	29,  // 170: peerpolis.v1.DiscoveredSourcePeer.scope:type_name -> peerpolis.v1.DebridSourceAdScope
+	248, // 171: peerpolis.v1.GetDebridSourceDiscoveryConfigResponse.group_channels:type_name -> peerpolis.v1.DebridSourceGroupChannel
+	248, // 172: peerpolis.v1.SetDebridSourceDiscoveryConfigResponse.group_channels:type_name -> peerpolis.v1.DebridSourceGroupChannel
+	247, // 173: peerpolis.v1.ListDiscoveredSourcePeersResponse.peers:type_name -> peerpolis.v1.DiscoveredSourcePeer
+	247, // 174: peerpolis.v1.ImportSourcePeerGrantResponse.peer:type_name -> peerpolis.v1.DiscoveredSourcePeer
+	261, // 175: peerpolis.v1.ArchiveItem.torrent:type_name -> peerpolis.v1.ArchiveTorrentInfo
+	262, // 176: peerpolis.v1.ArchiveItem.zip:type_name -> peerpolis.v1.ArchiveZipInfo
+	259, // 177: peerpolis.v1.SearchArchiveResponse.items:type_name -> peerpolis.v1.ArchiveSearchItem
+	263, // 178: peerpolis.v1.GetArchiveItemResponse.item:type_name -> peerpolis.v1.ArchiveItem
+	260, // 179: peerpolis.v1.GetArchiveItemResponse.files:type_name -> peerpolis.v1.ArchiveFile
+	30,  // 180: peerpolis.v1.ArchiveTransportOption.kind:type_name -> peerpolis.v1.ArchiveTransportKind
+	268, // 181: peerpolis.v1.PlanArchiveItemResponse.options:type_name -> peerpolis.v1.ArchiveTransportOption
+	268, // 182: peerpolis.v1.PlanArchiveItemResponse.recommended:type_name -> peerpolis.v1.ArchiveTransportOption
+	30,  // 183: peerpolis.v1.OpenArchiveStreamRequest.transport:type_name -> peerpolis.v1.ArchiveTransportKind
+	30,  // 184: peerpolis.v1.OpenArchiveStreamResponse.transport:type_name -> peerpolis.v1.ArchiveTransportKind
+	30,  // 185: peerpolis.v1.StartArchiveDownloadRequest.transport:type_name -> peerpolis.v1.ArchiveTransportKind
+	276, // 186: peerpolis.v1.StartArchiveDownloadResponse.job:type_name -> peerpolis.v1.ArchiveJob
+	30,  // 187: peerpolis.v1.ArchiveJob.transport:type_name -> peerpolis.v1.ArchiveTransportKind
+	31,  // 188: peerpolis.v1.ArchiveJob.state:type_name -> peerpolis.v1.ArchiveJobState
+	276, // 189: peerpolis.v1.GetArchiveJobResponse.job:type_name -> peerpolis.v1.ArchiveJob
+	275, // 190: peerpolis.v1.GetArchiveJobResponse.files:type_name -> peerpolis.v1.ArchiveJobFile
+	276, // 191: peerpolis.v1.ListArchiveJobsResponse.jobs:type_name -> peerpolis.v1.ArchiveJob
+	276, // 192: peerpolis.v1.RetryArchiveJobResponse.job:type_name -> peerpolis.v1.ArchiveJob
+	287, // 193: peerpolis.v1.GetArchiveConfigResponse.config:type_name -> peerpolis.v1.ArchiveConfig
+	287, // 194: peerpolis.v1.SetArchiveConfigRequest.config:type_name -> peerpolis.v1.ArchiveConfig
+	287, // 195: peerpolis.v1.SetArchiveConfigResponse.config:type_name -> peerpolis.v1.ArchiveConfig
+	276, // 196: peerpolis.v1.ArchiveJobEvent.job:type_name -> peerpolis.v1.ArchiveJob
+	275, // 197: peerpolis.v1.ArchiveJobEvent.files:type_name -> peerpolis.v1.ArchiveJobFile
+	32,  // 198: peerpolis.v1.ProbeYouTubeResponse.state:type_name -> peerpolis.v1.YouTubeCapabilityState
+	32,  // 199: peerpolis.v1.InstallYouTubeBinaryResponse.state:type_name -> peerpolis.v1.YouTubeCapabilityState
+	299, // 200: peerpolis.v1.YouTubeAlbum.tracks:type_name -> peerpolis.v1.YouTubeCandidate
+	33,  // 201: peerpolis.v1.SearchYouTubeRequest.kind:type_name -> peerpolis.v1.YouTubeSearchKind
+	299, // 202: peerpolis.v1.SearchYouTubeResponse.candidates:type_name -> peerpolis.v1.YouTubeCandidate
+	300, // 203: peerpolis.v1.GetYouTubeAlbumResponse.album:type_name -> peerpolis.v1.YouTubeAlbum
+	301, // 204: peerpolis.v1.OpenYouTubeStreamRequest.metadata_hint:type_name -> peerpolis.v1.YouTubeTrackHint
+	301, // 205: peerpolis.v1.StartYouTubeDownloadRequest.metadata_hints:type_name -> peerpolis.v1.YouTubeTrackHint
+	311, // 206: peerpolis.v1.StartYouTubeDownloadResponse.job:type_name -> peerpolis.v1.YouTubeJob
+	34,  // 207: peerpolis.v1.YouTubeJob.state:type_name -> peerpolis.v1.YouTubeJobState
+	311, // 208: peerpolis.v1.GetYouTubeJobResponse.job:type_name -> peerpolis.v1.YouTubeJob
+	310, // 209: peerpolis.v1.GetYouTubeJobResponse.files:type_name -> peerpolis.v1.YouTubeJobFile
+	311, // 210: peerpolis.v1.ListYouTubeJobsResponse.jobs:type_name -> peerpolis.v1.YouTubeJob
+	311, // 211: peerpolis.v1.RetryYouTubeJobResponse.job:type_name -> peerpolis.v1.YouTubeJob
+	311, // 212: peerpolis.v1.YouTubeJobEvent.job:type_name -> peerpolis.v1.YouTubeJob
+	310, // 213: peerpolis.v1.YouTubeJobEvent.files:type_name -> peerpolis.v1.YouTubeJobFile
+	324, // 214: peerpolis.v1.GetYouTubeConfigResponse.config:type_name -> peerpolis.v1.YouTubeConfig
+	324, // 215: peerpolis.v1.SetYouTubeConfigRequest.config:type_name -> peerpolis.v1.YouTubeConfig
+	324, // 216: peerpolis.v1.SetYouTubeConfigResponse.config:type_name -> peerpolis.v1.YouTubeConfig
+	35,  // 217: peerpolis.v1.DaemonService.Ping:input_type -> peerpolis.v1.PingRequest
+	37,  // 218: peerpolis.v1.DaemonService.GetIdentity:input_type -> peerpolis.v1.GetIdentityRequest
+	42,  // 219: peerpolis.v1.DaemonService.CreateGroup:input_type -> peerpolis.v1.CreateGroupRequest
+	44,  // 220: peerpolis.v1.DaemonService.CreateInvite:input_type -> peerpolis.v1.CreateInviteRequest
+	46,  // 221: peerpolis.v1.DaemonService.JoinGroup:input_type -> peerpolis.v1.JoinGroupRequest
+	48,  // 222: peerpolis.v1.DaemonService.ListGroups:input_type -> peerpolis.v1.ListGroupsRequest
+	50,  // 223: peerpolis.v1.DaemonService.ListGroupEvents:input_type -> peerpolis.v1.ListGroupEventsRequest
+	52,  // 224: peerpolis.v1.DaemonService.PublishGroupEvent:input_type -> peerpolis.v1.PublishGroupEventRequest
+	57,  // 225: peerpolis.v1.DaemonService.AddShare:input_type -> peerpolis.v1.AddShareRequest
+	59,  // 226: peerpolis.v1.DaemonService.ListShares:input_type -> peerpolis.v1.ListSharesRequest
+	61,  // 227: peerpolis.v1.DaemonService.DownloadContent:input_type -> peerpolis.v1.DownloadContentRequest
+	63,  // 228: peerpolis.v1.DaemonService.GetSwarmStatus:input_type -> peerpolis.v1.GetSwarmStatusRequest
+	65,  // 229: peerpolis.v1.DaemonService.Search:input_type -> peerpolis.v1.SearchRequest
+	69,  // 230: peerpolis.v1.DaemonService.CreateChannel:input_type -> peerpolis.v1.CreateChannelRequest
+	71,  // 231: peerpolis.v1.DaemonService.ListChannels:input_type -> peerpolis.v1.ListChannelsRequest
+	73,  // 232: peerpolis.v1.DaemonService.PublishChannelRelease:input_type -> peerpolis.v1.PublishChannelReleaseRequest
+	76,  // 233: peerpolis.v1.DaemonService.ListChannelReleases:input_type -> peerpolis.v1.ListChannelReleasesRequest
+	78,  // 234: peerpolis.v1.DaemonService.SetChannelSubscription:input_type -> peerpolis.v1.SetChannelSubscriptionRequest
+	80,  // 235: peerpolis.v1.DaemonService.SetGroupPoolCap:input_type -> peerpolis.v1.SetGroupPoolCapRequest
+	83,  // 236: peerpolis.v1.DaemonService.GetContractStatus:input_type -> peerpolis.v1.GetContractStatusRequest
+	86,  // 237: peerpolis.v1.DaemonService.ListPoolLeases:input_type -> peerpolis.v1.ListPoolLeasesRequest
+	88,  // 238: peerpolis.v1.DaemonService.TriggerPoolAudit:input_type -> peerpolis.v1.TriggerPoolAuditRequest
+	90,  // 239: peerpolis.v1.DaemonService.GetNodeStatus:input_type -> peerpolis.v1.GetNodeStatusRequest
+	92,  // 240: peerpolis.v1.DaemonService.GetGroup:input_type -> peerpolis.v1.GetGroupRequest
+	95,  // 241: peerpolis.v1.DaemonService.ListGroupMembers:input_type -> peerpolis.v1.ListGroupMembersRequest
+	97,  // 242: peerpolis.v1.DaemonService.RotateGroupKey:input_type -> peerpolis.v1.RotateGroupKeyRequest
+	80,  // 243: peerpolis.v1.DaemonService.UpdateGroupPoolCap:input_type -> peerpolis.v1.SetGroupPoolCapRequest
+	57,  // 244: peerpolis.v1.DaemonService.AddShareMount:input_type -> peerpolis.v1.AddShareRequest
+	59,  // 245: peerpolis.v1.DaemonService.ListShareMounts:input_type -> peerpolis.v1.ListSharesRequest
+	99,  // 246: peerpolis.v1.DaemonService.RemoveShareMount:input_type -> peerpolis.v1.RemoveShareMountRequest
+	86,  // 247: peerpolis.v1.DaemonService.ListStorageLeases:input_type -> peerpolis.v1.ListPoolLeasesRequest
+	63,  // 248: peerpolis.v1.DaemonService.GetSwarmHealth:input_type -> peerpolis.v1.GetSwarmStatusRequest
+	101, // 249: peerpolis.v1.DaemonService.GetPeerAccounting:input_type -> peerpolis.v1.GetPeerAccountingRequest
+	103, // 250: peerpolis.v1.DaemonService.WatchEvents:input_type -> peerpolis.v1.WatchEventsRequest
+	105, // 251: peerpolis.v1.DaemonService.InspectExternalTorrent:input_type -> peerpolis.v1.InspectExternalTorrentRequest
+	109, // 252: peerpolis.v1.DaemonService.OpenExternalPublicStream:input_type -> peerpolis.v1.OpenExternalPublicStreamRequest
+	112, // 253: peerpolis.v1.DaemonService.CreatePairingSession:input_type -> peerpolis.v1.CreatePairingSessionRequest
+	114, // 254: peerpolis.v1.DaemonService.JoinPairingSession:input_type -> peerpolis.v1.JoinPairingSessionRequest
+	116, // 255: peerpolis.v1.DaemonService.ConfirmPairingSAS:input_type -> peerpolis.v1.ConfirmPairingSASRequest
+	118, // 256: peerpolis.v1.DaemonService.GetPairingSession:input_type -> peerpolis.v1.GetPairingSessionRequest
+	120, // 257: peerpolis.v1.DaemonService.ListDevices:input_type -> peerpolis.v1.ListDevicesRequest
+	122, // 258: peerpolis.v1.DaemonService.RevokeDevice:input_type -> peerpolis.v1.RevokeDeviceRequest
+	124, // 259: peerpolis.v1.DaemonService.ExportMnemonic:input_type -> peerpolis.v1.ExportMnemonicRequest
+	126, // 260: peerpolis.v1.DaemonService.RecoverFromMnemonic:input_type -> peerpolis.v1.RecoverFromMnemonicRequest
+	128, // 261: peerpolis.v1.DaemonService.CreateSocialRecoveryShares:input_type -> peerpolis.v1.CreateSocialRecoverySharesRequest
+	130, // 262: peerpolis.v1.DaemonService.RecoverFromSocialShares:input_type -> peerpolis.v1.RecoverFromSocialSharesRequest
+	134, // 263: peerpolis.v1.DaemonService.GetBandwidthPolicy:input_type -> peerpolis.v1.GetBandwidthPolicyRequest
+	136, // 264: peerpolis.v1.DaemonService.SetBandwidthPolicy:input_type -> peerpolis.v1.SetBandwidthPolicyRequest
+	141, // 265: peerpolis.v1.DaemonService.GetDiagnostics:input_type -> peerpolis.v1.GetDiagnosticsRequest
+	155, // 266: peerpolis.v1.DaemonService.RunStorageGC:input_type -> peerpolis.v1.RunStorageGCRequest
+	157, // 267: peerpolis.v1.DaemonService.RunIntegrityAudit:input_type -> peerpolis.v1.RunIntegrityAuditRequest
+	159, // 268: peerpolis.v1.DaemonService.JoinGroupSession:input_type -> peerpolis.v1.JoinGroupSessionRequest
+	161, // 269: peerpolis.v1.DaemonService.LeaveGroupSession:input_type -> peerpolis.v1.LeaveGroupSessionRequest
+	163, // 270: peerpolis.v1.DaemonService.SendSessionCommand:input_type -> peerpolis.v1.SendSessionCommandRequest
+	165, // 271: peerpolis.v1.DaemonService.GetGroupSession:input_type -> peerpolis.v1.GetGroupSessionRequest
+	167, // 272: peerpolis.v1.DaemonService.WatchGroupSession:input_type -> peerpolis.v1.WatchGroupSessionRequest
+	169, // 273: peerpolis.v1.DaemonService.GetStremioBridgeInfo:input_type -> peerpolis.v1.GetStremioBridgeInfoRequest
+	172, // 274: peerpolis.v1.DaemonService.OpenDebridPublicStream:input_type -> peerpolis.v1.OpenDebridPublicStreamRequest
+	174, // 275: peerpolis.v1.DaemonService.GetTransferStatus:input_type -> peerpolis.v1.GetTransferStatusRequest
+	177, // 276: peerpolis.v1.DaemonService.WatchTransfers:input_type -> peerpolis.v1.WatchTransfersRequest
+	225, // 277: peerpolis.v1.DaemonService.WatchDebridSourceFills:input_type -> peerpolis.v1.WatchDebridSourceFillsRequest
+	226, // 278: peerpolis.v1.DaemonService.ReportDebridSourceFill:input_type -> peerpolis.v1.ReportDebridSourceFillRequest
+	228, // 279: peerpolis.v1.DaemonService.RequestDebridSource:input_type -> peerpolis.v1.RequestDebridSourceRequest
+	230, // 280: peerpolis.v1.DaemonService.GetDebridSourceStatus:input_type -> peerpolis.v1.GetDebridSourceStatusRequest
+	232, // 281: peerpolis.v1.DaemonService.GetDebridSourceInfo:input_type -> peerpolis.v1.GetDebridSourceInfoRequest
+	236, // 282: peerpolis.v1.DaemonService.CancelDebridSource:input_type -> peerpolis.v1.CancelDebridSourceRequest
+	239, // 283: peerpolis.v1.DaemonService.ListDebridSourceRequests:input_type -> peerpolis.v1.ListDebridSourceRequestsRequest
+	242, // 284: peerpolis.v1.DaemonService.GetDebridSourceConfig:input_type -> peerpolis.v1.GetDebridSourceConfigRequest
+	244, // 285: peerpolis.v1.DaemonService.SetDebridSourceConfig:input_type -> peerpolis.v1.SetDebridSourceConfigRequest
+	249, // 286: peerpolis.v1.DaemonService.GetDebridSourceDiscoveryConfig:input_type -> peerpolis.v1.GetDebridSourceDiscoveryConfigRequest
+	251, // 287: peerpolis.v1.DaemonService.SetDebridSourceDiscoveryConfig:input_type -> peerpolis.v1.SetDebridSourceDiscoveryConfigRequest
+	253, // 288: peerpolis.v1.DaemonService.ListDiscoveredSourcePeers:input_type -> peerpolis.v1.ListDiscoveredSourcePeersRequest
+	255, // 289: peerpolis.v1.DaemonService.CreateSourcePeerGrant:input_type -> peerpolis.v1.CreateSourcePeerGrantRequest
+	257, // 290: peerpolis.v1.DaemonService.ImportSourcePeerGrant:input_type -> peerpolis.v1.ImportSourcePeerGrantRequest
+	148, // 291: peerpolis.v1.DaemonService.RunPortReachabilityTest:input_type -> peerpolis.v1.RunPortReachabilityTestRequest
+	182, // 292: peerpolis.v1.DaemonService.AddGlobalShareMount:input_type -> peerpolis.v1.AddGlobalShareMountRequest
+	184, // 293: peerpolis.v1.DaemonService.ListGlobalShareMounts:input_type -> peerpolis.v1.ListGlobalShareMountsRequest
+	186, // 294: peerpolis.v1.DaemonService.RemoveGlobalShareMount:input_type -> peerpolis.v1.RemoveGlobalShareMountRequest
+	188, // 295: peerpolis.v1.DaemonService.SetGroupShareOverride:input_type -> peerpolis.v1.SetGroupShareOverrideRequest
+	191, // 296: peerpolis.v1.DaemonService.GetStorageConfig:input_type -> peerpolis.v1.GetStorageConfigRequest
+	193, // 297: peerpolis.v1.DaemonService.SetStorageConfig:input_type -> peerpolis.v1.SetStorageConfigRequest
+	178, // 298: peerpolis.v1.DaemonService.CloseTransfer:input_type -> peerpolis.v1.CloseTransferRequest
+	210, // 299: peerpolis.v1.DaemonService.GetLibraryConfig:input_type -> peerpolis.v1.GetLibraryConfigRequest
+	212, // 300: peerpolis.v1.DaemonService.SetLibraryConfig:input_type -> peerpolis.v1.SetLibraryConfigRequest
+	198, // 301: peerpolis.v1.DaemonService.PinLibraryItems:input_type -> peerpolis.v1.PinLibraryItemsRequest
+	201, // 302: peerpolis.v1.DaemonService.UnpinLibraryItems:input_type -> peerpolis.v1.UnpinLibraryItemsRequest
+	203, // 303: peerpolis.v1.DaemonService.ListLibraryPins:input_type -> peerpolis.v1.ListLibraryPinsRequest
+	205, // 304: peerpolis.v1.DaemonService.ResolveLibraryPath:input_type -> peerpolis.v1.ResolveLibraryPathRequest
+	207, // 305: peerpolis.v1.DaemonService.ScanLibraryRoot:input_type -> peerpolis.v1.ScanLibraryRootRequest
+	214, // 306: peerpolis.v1.DaemonService.GetLibraryStats:input_type -> peerpolis.v1.GetLibraryStatsRequest
+	217, // 307: peerpolis.v1.DaemonService.ImportLibraryLegacy:input_type -> peerpolis.v1.ImportLibraryLegacyRequest
+	220, // 308: peerpolis.v1.DaemonService.ConsolidateLibrary:input_type -> peerpolis.v1.ConsolidateLibraryRequest
+	222, // 309: peerpolis.v1.DaemonService.VerifyLibraryRefs:input_type -> peerpolis.v1.VerifyLibraryRefsRequest
+	264, // 310: peerpolis.v1.DaemonService.SearchArchive:input_type -> peerpolis.v1.SearchArchiveRequest
+	266, // 311: peerpolis.v1.DaemonService.GetArchiveItem:input_type -> peerpolis.v1.GetArchiveItemRequest
+	269, // 312: peerpolis.v1.DaemonService.PlanArchiveItem:input_type -> peerpolis.v1.PlanArchiveItemRequest
+	271, // 313: peerpolis.v1.DaemonService.OpenArchiveStream:input_type -> peerpolis.v1.OpenArchiveStreamRequest
+	273, // 314: peerpolis.v1.DaemonService.StartArchiveDownload:input_type -> peerpolis.v1.StartArchiveDownloadRequest
+	277, // 315: peerpolis.v1.DaemonService.GetArchiveJob:input_type -> peerpolis.v1.GetArchiveJobRequest
+	279, // 316: peerpolis.v1.DaemonService.ListArchiveJobs:input_type -> peerpolis.v1.ListArchiveJobsRequest
+	281, // 317: peerpolis.v1.DaemonService.CancelArchiveJob:input_type -> peerpolis.v1.CancelArchiveJobRequest
+	283, // 318: peerpolis.v1.DaemonService.RetryArchiveJob:input_type -> peerpolis.v1.RetryArchiveJobRequest
+	285, // 319: peerpolis.v1.DaemonService.RemoveArchiveDownload:input_type -> peerpolis.v1.RemoveArchiveDownloadRequest
+	292, // 320: peerpolis.v1.DaemonService.WatchArchiveJobs:input_type -> peerpolis.v1.WatchArchiveJobsRequest
+	288, // 321: peerpolis.v1.DaemonService.GetArchiveConfig:input_type -> peerpolis.v1.GetArchiveConfigRequest
+	290, // 322: peerpolis.v1.DaemonService.SetArchiveConfig:input_type -> peerpolis.v1.SetArchiveConfigRequest
+	295, // 323: peerpolis.v1.DaemonService.ProbeYouTube:input_type -> peerpolis.v1.ProbeYouTubeRequest
+	297, // 324: peerpolis.v1.DaemonService.InstallYouTubeBinary:input_type -> peerpolis.v1.InstallYouTubeBinaryRequest
+	302, // 325: peerpolis.v1.DaemonService.SearchYouTube:input_type -> peerpolis.v1.SearchYouTubeRequest
+	304, // 326: peerpolis.v1.DaemonService.GetYouTubeAlbum:input_type -> peerpolis.v1.GetYouTubeAlbumRequest
+	306, // 327: peerpolis.v1.DaemonService.OpenYouTubeStream:input_type -> peerpolis.v1.OpenYouTubeStreamRequest
+	308, // 328: peerpolis.v1.DaemonService.StartYouTubeDownload:input_type -> peerpolis.v1.StartYouTubeDownloadRequest
+	312, // 329: peerpolis.v1.DaemonService.GetYouTubeJob:input_type -> peerpolis.v1.GetYouTubeJobRequest
+	314, // 330: peerpolis.v1.DaemonService.ListYouTubeJobs:input_type -> peerpolis.v1.ListYouTubeJobsRequest
+	316, // 331: peerpolis.v1.DaemonService.CancelYouTubeJob:input_type -> peerpolis.v1.CancelYouTubeJobRequest
+	318, // 332: peerpolis.v1.DaemonService.RetryYouTubeJob:input_type -> peerpolis.v1.RetryYouTubeJobRequest
+	320, // 333: peerpolis.v1.DaemonService.RemoveYouTubeDownload:input_type -> peerpolis.v1.RemoveYouTubeDownloadRequest
+	322, // 334: peerpolis.v1.DaemonService.WatchYouTubeJobs:input_type -> peerpolis.v1.WatchYouTubeJobsRequest
+	325, // 335: peerpolis.v1.DaemonService.GetYouTubeConfig:input_type -> peerpolis.v1.GetYouTubeConfigRequest
+	327, // 336: peerpolis.v1.DaemonService.SetYouTubeConfig:input_type -> peerpolis.v1.SetYouTubeConfigRequest
+	36,  // 337: peerpolis.v1.DaemonService.Ping:output_type -> peerpolis.v1.PingResponse
+	38,  // 338: peerpolis.v1.DaemonService.GetIdentity:output_type -> peerpolis.v1.GetIdentityResponse
+	43,  // 339: peerpolis.v1.DaemonService.CreateGroup:output_type -> peerpolis.v1.CreateGroupResponse
+	45,  // 340: peerpolis.v1.DaemonService.CreateInvite:output_type -> peerpolis.v1.CreateInviteResponse
+	47,  // 341: peerpolis.v1.DaemonService.JoinGroup:output_type -> peerpolis.v1.JoinGroupResponse
+	49,  // 342: peerpolis.v1.DaemonService.ListGroups:output_type -> peerpolis.v1.ListGroupsResponse
+	51,  // 343: peerpolis.v1.DaemonService.ListGroupEvents:output_type -> peerpolis.v1.ListGroupEventsResponse
+	53,  // 344: peerpolis.v1.DaemonService.PublishGroupEvent:output_type -> peerpolis.v1.PublishGroupEventResponse
+	58,  // 345: peerpolis.v1.DaemonService.AddShare:output_type -> peerpolis.v1.AddShareResponse
+	60,  // 346: peerpolis.v1.DaemonService.ListShares:output_type -> peerpolis.v1.ListSharesResponse
+	62,  // 347: peerpolis.v1.DaemonService.DownloadContent:output_type -> peerpolis.v1.DownloadContentResponse
+	64,  // 348: peerpolis.v1.DaemonService.GetSwarmStatus:output_type -> peerpolis.v1.GetSwarmStatusResponse
+	67,  // 349: peerpolis.v1.DaemonService.Search:output_type -> peerpolis.v1.SearchResponse
+	70,  // 350: peerpolis.v1.DaemonService.CreateChannel:output_type -> peerpolis.v1.CreateChannelResponse
+	72,  // 351: peerpolis.v1.DaemonService.ListChannels:output_type -> peerpolis.v1.ListChannelsResponse
+	74,  // 352: peerpolis.v1.DaemonService.PublishChannelRelease:output_type -> peerpolis.v1.PublishChannelReleaseResponse
+	77,  // 353: peerpolis.v1.DaemonService.ListChannelReleases:output_type -> peerpolis.v1.ListChannelReleasesResponse
+	79,  // 354: peerpolis.v1.DaemonService.SetChannelSubscription:output_type -> peerpolis.v1.SetChannelSubscriptionResponse
+	81,  // 355: peerpolis.v1.DaemonService.SetGroupPoolCap:output_type -> peerpolis.v1.SetGroupPoolCapResponse
+	84,  // 356: peerpolis.v1.DaemonService.GetContractStatus:output_type -> peerpolis.v1.GetContractStatusResponse
+	87,  // 357: peerpolis.v1.DaemonService.ListPoolLeases:output_type -> peerpolis.v1.ListPoolLeasesResponse
+	89,  // 358: peerpolis.v1.DaemonService.TriggerPoolAudit:output_type -> peerpolis.v1.TriggerPoolAuditResponse
+	91,  // 359: peerpolis.v1.DaemonService.GetNodeStatus:output_type -> peerpolis.v1.GetNodeStatusResponse
+	93,  // 360: peerpolis.v1.DaemonService.GetGroup:output_type -> peerpolis.v1.GetGroupResponse
+	96,  // 361: peerpolis.v1.DaemonService.ListGroupMembers:output_type -> peerpolis.v1.ListGroupMembersResponse
+	98,  // 362: peerpolis.v1.DaemonService.RotateGroupKey:output_type -> peerpolis.v1.RotateGroupKeyResponse
+	81,  // 363: peerpolis.v1.DaemonService.UpdateGroupPoolCap:output_type -> peerpolis.v1.SetGroupPoolCapResponse
+	58,  // 364: peerpolis.v1.DaemonService.AddShareMount:output_type -> peerpolis.v1.AddShareResponse
+	60,  // 365: peerpolis.v1.DaemonService.ListShareMounts:output_type -> peerpolis.v1.ListSharesResponse
+	100, // 366: peerpolis.v1.DaemonService.RemoveShareMount:output_type -> peerpolis.v1.RemoveShareMountResponse
+	87,  // 367: peerpolis.v1.DaemonService.ListStorageLeases:output_type -> peerpolis.v1.ListPoolLeasesResponse
+	64,  // 368: peerpolis.v1.DaemonService.GetSwarmHealth:output_type -> peerpolis.v1.GetSwarmStatusResponse
+	102, // 369: peerpolis.v1.DaemonService.GetPeerAccounting:output_type -> peerpolis.v1.GetPeerAccountingResponse
+	104, // 370: peerpolis.v1.DaemonService.WatchEvents:output_type -> peerpolis.v1.WatchEvent
+	107, // 371: peerpolis.v1.DaemonService.InspectExternalTorrent:output_type -> peerpolis.v1.InspectExternalTorrentResponse
+	110, // 372: peerpolis.v1.DaemonService.OpenExternalPublicStream:output_type -> peerpolis.v1.OpenExternalPublicStreamResponse
+	113, // 373: peerpolis.v1.DaemonService.CreatePairingSession:output_type -> peerpolis.v1.CreatePairingSessionResponse
+	115, // 374: peerpolis.v1.DaemonService.JoinPairingSession:output_type -> peerpolis.v1.JoinPairingSessionResponse
+	117, // 375: peerpolis.v1.DaemonService.ConfirmPairingSAS:output_type -> peerpolis.v1.ConfirmPairingSASResponse
+	119, // 376: peerpolis.v1.DaemonService.GetPairingSession:output_type -> peerpolis.v1.GetPairingSessionResponse
+	121, // 377: peerpolis.v1.DaemonService.ListDevices:output_type -> peerpolis.v1.ListDevicesResponse
+	123, // 378: peerpolis.v1.DaemonService.RevokeDevice:output_type -> peerpolis.v1.RevokeDeviceResponse
+	125, // 379: peerpolis.v1.DaemonService.ExportMnemonic:output_type -> peerpolis.v1.ExportMnemonicResponse
+	127, // 380: peerpolis.v1.DaemonService.RecoverFromMnemonic:output_type -> peerpolis.v1.RecoverFromMnemonicResponse
+	129, // 381: peerpolis.v1.DaemonService.CreateSocialRecoveryShares:output_type -> peerpolis.v1.CreateSocialRecoverySharesResponse
+	131, // 382: peerpolis.v1.DaemonService.RecoverFromSocialShares:output_type -> peerpolis.v1.RecoverFromSocialSharesResponse
+	135, // 383: peerpolis.v1.DaemonService.GetBandwidthPolicy:output_type -> peerpolis.v1.GetBandwidthPolicyResponse
+	137, // 384: peerpolis.v1.DaemonService.SetBandwidthPolicy:output_type -> peerpolis.v1.SetBandwidthPolicyResponse
+	154, // 385: peerpolis.v1.DaemonService.GetDiagnostics:output_type -> peerpolis.v1.GetDiagnosticsResponse
+	156, // 386: peerpolis.v1.DaemonService.RunStorageGC:output_type -> peerpolis.v1.RunStorageGCResponse
+	158, // 387: peerpolis.v1.DaemonService.RunIntegrityAudit:output_type -> peerpolis.v1.RunIntegrityAuditResponse
+	160, // 388: peerpolis.v1.DaemonService.JoinGroupSession:output_type -> peerpolis.v1.JoinGroupSessionResponse
+	162, // 389: peerpolis.v1.DaemonService.LeaveGroupSession:output_type -> peerpolis.v1.LeaveGroupSessionResponse
+	164, // 390: peerpolis.v1.DaemonService.SendSessionCommand:output_type -> peerpolis.v1.SendSessionCommandResponse
+	166, // 391: peerpolis.v1.DaemonService.GetGroupSession:output_type -> peerpolis.v1.GetGroupSessionResponse
+	168, // 392: peerpolis.v1.DaemonService.WatchGroupSession:output_type -> peerpolis.v1.WatchGroupSessionEvent
+	170, // 393: peerpolis.v1.DaemonService.GetStremioBridgeInfo:output_type -> peerpolis.v1.GetStremioBridgeInfoResponse
+	173, // 394: peerpolis.v1.DaemonService.OpenDebridPublicStream:output_type -> peerpolis.v1.OpenDebridPublicStreamResponse
+	175, // 395: peerpolis.v1.DaemonService.GetTransferStatus:output_type -> peerpolis.v1.GetTransferStatusResponse
+	176, // 396: peerpolis.v1.DaemonService.WatchTransfers:output_type -> peerpolis.v1.TransferStatusEvent
+	224, // 397: peerpolis.v1.DaemonService.WatchDebridSourceFills:output_type -> peerpolis.v1.DebridSourceFillEvent
+	227, // 398: peerpolis.v1.DaemonService.ReportDebridSourceFill:output_type -> peerpolis.v1.ReportDebridSourceFillResponse
+	229, // 399: peerpolis.v1.DaemonService.RequestDebridSource:output_type -> peerpolis.v1.RequestDebridSourceResponse
+	231, // 400: peerpolis.v1.DaemonService.GetDebridSourceStatus:output_type -> peerpolis.v1.GetDebridSourceStatusResponse
+	233, // 401: peerpolis.v1.DaemonService.GetDebridSourceInfo:output_type -> peerpolis.v1.GetDebridSourceInfoResponse
+	238, // 402: peerpolis.v1.DaemonService.CancelDebridSource:output_type -> peerpolis.v1.CancelDebridSourceResponse
+	240, // 403: peerpolis.v1.DaemonService.ListDebridSourceRequests:output_type -> peerpolis.v1.ListDebridSourceRequestsResponse
+	243, // 404: peerpolis.v1.DaemonService.GetDebridSourceConfig:output_type -> peerpolis.v1.GetDebridSourceConfigResponse
+	245, // 405: peerpolis.v1.DaemonService.SetDebridSourceConfig:output_type -> peerpolis.v1.SetDebridSourceConfigResponse
+	250, // 406: peerpolis.v1.DaemonService.GetDebridSourceDiscoveryConfig:output_type -> peerpolis.v1.GetDebridSourceDiscoveryConfigResponse
+	252, // 407: peerpolis.v1.DaemonService.SetDebridSourceDiscoveryConfig:output_type -> peerpolis.v1.SetDebridSourceDiscoveryConfigResponse
+	254, // 408: peerpolis.v1.DaemonService.ListDiscoveredSourcePeers:output_type -> peerpolis.v1.ListDiscoveredSourcePeersResponse
+	256, // 409: peerpolis.v1.DaemonService.CreateSourcePeerGrant:output_type -> peerpolis.v1.CreateSourcePeerGrantResponse
+	258, // 410: peerpolis.v1.DaemonService.ImportSourcePeerGrant:output_type -> peerpolis.v1.ImportSourcePeerGrantResponse
+	151, // 411: peerpolis.v1.DaemonService.RunPortReachabilityTest:output_type -> peerpolis.v1.RunPortReachabilityTestResponse
+	183, // 412: peerpolis.v1.DaemonService.AddGlobalShareMount:output_type -> peerpolis.v1.AddGlobalShareMountResponse
+	185, // 413: peerpolis.v1.DaemonService.ListGlobalShareMounts:output_type -> peerpolis.v1.ListGlobalShareMountsResponse
+	187, // 414: peerpolis.v1.DaemonService.RemoveGlobalShareMount:output_type -> peerpolis.v1.RemoveGlobalShareMountResponse
+	189, // 415: peerpolis.v1.DaemonService.SetGroupShareOverride:output_type -> peerpolis.v1.SetGroupShareOverrideResponse
+	192, // 416: peerpolis.v1.DaemonService.GetStorageConfig:output_type -> peerpolis.v1.GetStorageConfigResponse
+	194, // 417: peerpolis.v1.DaemonService.SetStorageConfig:output_type -> peerpolis.v1.SetStorageConfigResponse
+	179, // 418: peerpolis.v1.DaemonService.CloseTransfer:output_type -> peerpolis.v1.CloseTransferResponse
+	211, // 419: peerpolis.v1.DaemonService.GetLibraryConfig:output_type -> peerpolis.v1.GetLibraryConfigResponse
+	213, // 420: peerpolis.v1.DaemonService.SetLibraryConfig:output_type -> peerpolis.v1.SetLibraryConfigResponse
+	200, // 421: peerpolis.v1.DaemonService.PinLibraryItems:output_type -> peerpolis.v1.PinLibraryItemsResponse
+	202, // 422: peerpolis.v1.DaemonService.UnpinLibraryItems:output_type -> peerpolis.v1.UnpinLibraryItemsResponse
+	204, // 423: peerpolis.v1.DaemonService.ListLibraryPins:output_type -> peerpolis.v1.ListLibraryPinsResponse
+	206, // 424: peerpolis.v1.DaemonService.ResolveLibraryPath:output_type -> peerpolis.v1.ResolveLibraryPathResponse
+	208, // 425: peerpolis.v1.DaemonService.ScanLibraryRoot:output_type -> peerpolis.v1.ScanLibraryRootResponse
+	215, // 426: peerpolis.v1.DaemonService.GetLibraryStats:output_type -> peerpolis.v1.GetLibraryStatsResponse
+	219, // 427: peerpolis.v1.DaemonService.ImportLibraryLegacy:output_type -> peerpolis.v1.ImportLibraryLegacyResponse
+	221, // 428: peerpolis.v1.DaemonService.ConsolidateLibrary:output_type -> peerpolis.v1.ConsolidateLibraryResponse
+	223, // 429: peerpolis.v1.DaemonService.VerifyLibraryRefs:output_type -> peerpolis.v1.VerifyLibraryRefsResponse
+	265, // 430: peerpolis.v1.DaemonService.SearchArchive:output_type -> peerpolis.v1.SearchArchiveResponse
+	267, // 431: peerpolis.v1.DaemonService.GetArchiveItem:output_type -> peerpolis.v1.GetArchiveItemResponse
+	270, // 432: peerpolis.v1.DaemonService.PlanArchiveItem:output_type -> peerpolis.v1.PlanArchiveItemResponse
+	272, // 433: peerpolis.v1.DaemonService.OpenArchiveStream:output_type -> peerpolis.v1.OpenArchiveStreamResponse
+	274, // 434: peerpolis.v1.DaemonService.StartArchiveDownload:output_type -> peerpolis.v1.StartArchiveDownloadResponse
+	278, // 435: peerpolis.v1.DaemonService.GetArchiveJob:output_type -> peerpolis.v1.GetArchiveJobResponse
+	280, // 436: peerpolis.v1.DaemonService.ListArchiveJobs:output_type -> peerpolis.v1.ListArchiveJobsResponse
+	282, // 437: peerpolis.v1.DaemonService.CancelArchiveJob:output_type -> peerpolis.v1.CancelArchiveJobResponse
+	284, // 438: peerpolis.v1.DaemonService.RetryArchiveJob:output_type -> peerpolis.v1.RetryArchiveJobResponse
+	286, // 439: peerpolis.v1.DaemonService.RemoveArchiveDownload:output_type -> peerpolis.v1.RemoveArchiveDownloadResponse
+	293, // 440: peerpolis.v1.DaemonService.WatchArchiveJobs:output_type -> peerpolis.v1.ArchiveJobEvent
+	289, // 441: peerpolis.v1.DaemonService.GetArchiveConfig:output_type -> peerpolis.v1.GetArchiveConfigResponse
+	291, // 442: peerpolis.v1.DaemonService.SetArchiveConfig:output_type -> peerpolis.v1.SetArchiveConfigResponse
+	296, // 443: peerpolis.v1.DaemonService.ProbeYouTube:output_type -> peerpolis.v1.ProbeYouTubeResponse
+	298, // 444: peerpolis.v1.DaemonService.InstallYouTubeBinary:output_type -> peerpolis.v1.InstallYouTubeBinaryResponse
+	303, // 445: peerpolis.v1.DaemonService.SearchYouTube:output_type -> peerpolis.v1.SearchYouTubeResponse
+	305, // 446: peerpolis.v1.DaemonService.GetYouTubeAlbum:output_type -> peerpolis.v1.GetYouTubeAlbumResponse
+	307, // 447: peerpolis.v1.DaemonService.OpenYouTubeStream:output_type -> peerpolis.v1.OpenYouTubeStreamResponse
+	309, // 448: peerpolis.v1.DaemonService.StartYouTubeDownload:output_type -> peerpolis.v1.StartYouTubeDownloadResponse
+	313, // 449: peerpolis.v1.DaemonService.GetYouTubeJob:output_type -> peerpolis.v1.GetYouTubeJobResponse
+	315, // 450: peerpolis.v1.DaemonService.ListYouTubeJobs:output_type -> peerpolis.v1.ListYouTubeJobsResponse
+	317, // 451: peerpolis.v1.DaemonService.CancelYouTubeJob:output_type -> peerpolis.v1.CancelYouTubeJobResponse
+	319, // 452: peerpolis.v1.DaemonService.RetryYouTubeJob:output_type -> peerpolis.v1.RetryYouTubeJobResponse
+	321, // 453: peerpolis.v1.DaemonService.RemoveYouTubeDownload:output_type -> peerpolis.v1.RemoveYouTubeDownloadResponse
+	323, // 454: peerpolis.v1.DaemonService.WatchYouTubeJobs:output_type -> peerpolis.v1.YouTubeJobEvent
+	326, // 455: peerpolis.v1.DaemonService.GetYouTubeConfig:output_type -> peerpolis.v1.GetYouTubeConfigResponse
+	328, // 456: peerpolis.v1.DaemonService.SetYouTubeConfig:output_type -> peerpolis.v1.SetYouTubeConfigResponse
+	337, // [337:457] is the sub-list for method output_type
+	217, // [217:337] is the sub-list for method input_type
+	217, // [217:217] is the sub-list for extension type_name
+	217, // [217:217] is the sub-list for extension extendee
+	0,   // [0:217] is the sub-list for field type_name
 }
 
 func init() { file_peerpolis_v1_api_proto_init() }
@@ -23917,8 +27164,8 @@ func file_peerpolis_v1_api_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_peerpolis_v1_api_proto_rawDesc), len(file_peerpolis_v1_api_proto_rawDesc)),
-			NumEnums:      32,
-			NumMessages:   261,
+			NumEnums:      35,
+			NumMessages:   296,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
