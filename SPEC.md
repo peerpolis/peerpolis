@@ -1253,3 +1253,15 @@ Development is structured into seven incremental milestones. Each milestone prod
   * **Total auto-cache budget:** `auto_cache_max_total_bytes` is enforced before an auto-cache job is created. Oldest `auto_cache` pins are evicted (unpinned; content deleted only when unreferenced) until the estimate fits, while active readers/paths are skipped; if no safe eviction is possible the job fails with `ResourceExhausted` instead of exceeding the owner limit.
   * **Diagnostics/testability:** seed rows expose state/error for resume; hermetic tests cover persistence/state transitions/cleanup and oldest-first auto-cache eviction with and without active candidates.
 * **Verification:** `go test ./internal/archive ./internal/storage ./pkg/node` and full `make verify` pass under `CGO_ENABLED=0`/`-race`; no live archive.org calls.
+
+### Milestone 20.3 (Core Repo): YouTube Music Source Engine
+* **Goal:** Provide a core-side YouTube Music source engine so the client can order it like any other source and get the same download/ingest/pin/seed behavior. Extraction and downloading are hard and need continuous maintenance, so the engine wraps the maintained `github.com/lrstanley/go-ytdlp` library (MIT, yt-dlp CLI bindings) instead of hand-rolled extraction.
+* **Packages:** `go.mod` (`go-ytdlp` pinned), `internal/youtubesource/`, `internal/api/`, `proto/peerpolis/v1/api.proto`, `internal/storage/migrations/` (job ledger), `pkg/node/`, tests.
+* **Deliverables:**
+  * **Binary lifecycle:** config path → `PATH` → optional checksum-verified managed install; capability probe (version/ready/missing) exposed to the client; explicit failure copy.
+  * **Search:** per-track and per-album queries via `ytsearch`, with bounded extraction, title/artist/album/duration matching tolerances and stable candidate identity.
+  * **Job ledger and pipeline:** queued/running/ready/error/canceled jobs with dedupe, bounded concurrency, timeout, cancellation, staging/atomic finalize and partial-file cleanup.
+  * **Download:** allow-listed yt-dlp flags only (never `RunRaw` with untrusted input), audio format fallback, optional ffmpeg detection, no shell.
+  * **Parity:** every download enters the existing library ingest, creates the same offline pin and participates in seeding/availability exactly like archive HTTP-origin content.
+  * **RPCs:** additive probe/search/start/get/list/cancel messages with a precise error taxonomy; no queries, URLs or cookies in logs or diagnostics.
+* **Verification:** hermetic fake `yt-dlp` executable tests (search parsing, matching, job lifecycle, cancel, ingest/pin/seed), `CGO_ENABLED=0` build, `-race` where applicable, full `make verify`; no live network.
