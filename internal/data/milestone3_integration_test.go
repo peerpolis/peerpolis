@@ -476,12 +476,21 @@ func TestMilestone3MultiAuthorChannelAutoSeed(t *testing.T) {
 		t.Fatalf("Node A CreateChannel: %v", err)
 	}
 
-	// Propagate CHANNEL_UPSERT to Nodes B and C.
+	// Propagate CHANNEL_UPSERT to Nodes B and C. Wait until Node C's storage reflects
+	// the replicated channel record cleanly even if an automatic join-time sync was
+	// in-flight when SyncGroupWithPeer ran.
 	if err := nodeB.groups.SyncGroupWithPeer(ctx, grp.GroupId, nodeA.host.PeerID()); err != nil {
 		t.Fatalf("Node B sync channel upsert: %v", err)
 	}
-	if err := nodeC.groups.SyncGroupWithPeer(ctx, grp.GroupId, nodeA.host.PeerID()); err != nil {
-		t.Fatalf("Node C sync channel upsert: %v", err)
+	syncDeadline := time.Now().Add(15 * time.Second)
+	for {
+		_ = nodeC.groups.SyncGroupWithPeer(ctx, grp.GroupId, nodeA.host.PeerID())
+		if _, gerr := nodeC.channels.GetChannel(ctx, ch.ChannelId); gerr == nil {
+			break
+		} else if time.Now().After(syncDeadline) {
+			t.Fatalf("Node C channel %s not visible after sync: %v", ch.ChannelId, gerr)
+		}
+		time.Sleep(35 * time.Millisecond)
 	}
 
 	// Node C subscribes with auto_seed=true before Node B publishes.

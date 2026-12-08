@@ -449,10 +449,29 @@ func TestWatchTransfersGRPCLifecycle(t *testing.T) {
 		}
 	}()
 
+	var kinds = map[pbv1.TransferEventKind]int{}
+	terminalComplete := false
+	// Wait for the server-side WatchTransfers subscription SNAPSHOT before starting
+	// the HTTP read so fast under-load transfers never complete before Subscribe runs.
+	snapDeadline := time.After(15 * time.Second)
+	for kinds[pbv1.TransferEventKind_TRANSFER_EVENT_KIND_SNAPSHOT] == 0 {
+		select {
+		case <-snapDeadline:
+			t.Fatalf("timed out waiting for initial WatchTransfers snapshot")
+		case err := <-recvErr:
+			t.Fatalf("WatchTransfers recv before snapshot: %v", err)
+		case ev := <-events:
+			if ev.GetStatus() == nil {
+				continue
+			}
+			kinds[ev.GetKind()]++
+		}
+	}
+
 	// Drive playback so the transfer enters STREAMING and emits progress.
 	getDone := make(chan error, 1)
 	go func() {
-		resp, gerr := (&http.Client{Timeout: 20 * time.Second}).Get(openResp.GetStreamUrl())
+		resp, gerr := (&http.Client{Timeout: 30 * time.Second}).Get(openResp.GetStreamUrl())
 		if gerr != nil {
 			getDone <- gerr
 			return
@@ -461,13 +480,11 @@ func TestWatchTransfersGRPCLifecycle(t *testing.T) {
 		getDone <- resp.Body.Close()
 	}()
 
-	var kinds = map[pbv1.TransferEventKind]int{}
 	// The tracker coalesces progress notifications per min-interval; a transfer that
 	// finishes faster than the interval legitimately delivers SNAPSHOT + terminal
 	// STATE_CHANGED without any PROGRESS event. Accept that case only when the
 	// terminal status proves every byte arrived.
-	terminalComplete := false
-	deadline := time.After(20 * time.Second)
+	deadline := time.After(30 * time.Second)
 	for kinds[pbv1.TransferEventKind_TRANSFER_EVENT_KIND_SNAPSHOT] == 0 ||
 		kinds[pbv1.TransferEventKind_TRANSFER_EVENT_KIND_STATE_CHANGED] == 0 ||
 		(kinds[pbv1.TransferEventKind_TRANSFER_EVENT_KIND_PROGRESS] == 0 && !terminalComplete) {
