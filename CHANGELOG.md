@@ -19,6 +19,18 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 
 
+## [0.35.1] - 2026-12-08
+
+### Fixed
+
+- Core M20.3 YouTube Music matching & search (`internal/youtubesource/match.go`, `search.go`): fold combining diacritics via `NFD` in `normalizeToken` (matching accented tracks/artists reliably), expand `noiseTagRe` for localized/music-video brackets, normalize `VEVO`/`Official` compact artist tokens, allow non-`IsOfficialMusic` uploader/label channels through when title and duration match cleanly (ranking them below official artist/`- Topic` hits while still rejecting conflicting official artists), widen track duration delta tolerance to 45s / 25% capped at 90s for music video intros/outros, skip Stage-2 `watch?v=` shortlist hydration for off-topic flat hits, and remove the duplicate `waitRateLimit` call inside `hydrateShortlist`.
+
+### Verification
+
+- `make version-check`, `CGO_ENABLED=0 go test -v ./internal/youtubesource/...`, `go test -race ./internal/youtubesource/...`, and `make verify` pass.
+
+
+
 ## [0.35.0] - 2026-12-08
 
 ### Milestone

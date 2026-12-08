@@ -552,6 +552,99 @@ func TestYouTubeLogsAndDiagnosticsRedactQueriesAndURLs(t *testing.T) {
 	}
 }
 
+func TestScoreCandidateRealWorldYouTubeResults(t *testing.T) {
+	req := SearchRequest{
+		Artist:     "Daft Punk",
+		Title:      "Instant Crush",
+		DurationMS: 337_000,
+	}
+
+	// 1. VEVO channel without spaces matches compact artist token cleanly.
+	vevoScore, ok := ScoreCandidate(req, Candidate{
+		VideoID:    "a5uQMwRMHcs",
+		Title:      "Instant Crush (Official Video)",
+		Artist:     "DaftPunkVEVO",
+		DurationMS: 340_000,
+	})
+	if !ok || vevoScore < 75 {
+		t.Fatalf("expected VEVO match, got ok=%v score=%v", ok, vevoScore)
+	}
+
+	// 2. Non-Topic label/lyric uploader passes when title & duration match cleanly,
+	//    scoring lower than an artist/Topic upload.
+	labelScore, ok := ScoreCandidate(req, Candidate{
+		VideoID:    "lbl12345678",
+		Title:      "Instant Crush (Audio Only)",
+		Artist:     "Columbia Records",
+		DurationMS: 337_000,
+	})
+	if !ok {
+		t.Fatalf("expected label uploader candidate to be accepted")
+	}
+	topicScore, ok := ScoreCandidate(req, Candidate{
+		VideoID:         "tpc12345678",
+		Title:           "Instant Crush",
+		Artist:          "Daft Punk",
+		DurationMS:      337_000,
+		IsOfficialMusic: true,
+	})
+	if !ok || topicScore <= labelScore {
+		t.Fatalf("expected official topic (%v) > label upload (%v)", topicScore, labelScore)
+	}
+
+	// 3. Conflicting official/Topic artist must still be rejected.
+	if _, ok := ScoreCandidate(req, Candidate{
+		VideoID:         "bad12345678",
+		Title:           "Instant Crush",
+		Artist:          "Other Artist",
+		DurationMS:      337_000,
+		IsOfficialMusic: true,
+	}); ok {
+		t.Fatalf("expected conflicting official artist to be rejected")
+	}
+
+	// 4. Diacritics / accents fold cleanly (NFD -> ASCII letters).
+	accentScore, ok := ScoreCandidate(SearchRequest{
+		Artist:     "Jose Gonzalez",
+		Title:      "Sao Paulo",
+		DurationMS: 200_000,
+	}, Candidate{
+		VideoID:    "acc12345678",
+		Title:      "São Paulo (Vídeo Oficial)",
+		Artist:     "José González",
+		DurationMS: 202_000,
+	})
+	if !ok || accentScore < 80 {
+		t.Fatalf("expected accented title/artist to match, got ok=%v score=%v", ok, accentScore)
+	}
+
+	// 5. Music video intro/outro delta (~38s on a 220s track) passes, while 200s fails.
+	if _, ok := ScoreCandidate(SearchRequest{
+		Artist:     "The Nighthawks",
+		Title:      "Midnight Echoes",
+		DurationMS: 220_000,
+	}, Candidate{
+		VideoID:    "vid12345678",
+		Title:      "Midnight Echoes (Music Video)",
+		Artist:     "The Nighthawks",
+		DurationMS: 258_000,
+	}); !ok {
+		t.Fatalf("expected 38s music video intro delta to be accepted")
+	}
+	if _, ok := ScoreCandidate(SearchRequest{
+		Artist:     "The Nighthawks",
+		Title:      "Midnight Echoes",
+		DurationMS: 220_000,
+	}, Candidate{
+		VideoID:    "lng12345678",
+		Title:      "Midnight Echoes",
+		Artist:     "The Nighthawks",
+		DurationMS: 420_000,
+	}); ok {
+		t.Fatalf("expected 200s duration mismatch to be rejected")
+	}
+}
+
 func waitForJobTerminal(t *testing.T, svc *Service, jobID string) Job {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)

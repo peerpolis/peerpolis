@@ -16,14 +16,14 @@ var (
 	videoIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
 	albumIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{2,64}$`)
 
-	noiseTagRe = regexp.MustCompile(`(?i)[\(\[](?:official\s+(?:music\s+)?(?:audio|video|visualizer|lyric\s*video)|lyrics?|audio|hd|4k|hq|explicit|remastered(?:\s+\d{4})?|topic)[\)\]]`)
+	noiseTagRe = regexp.MustCompile(`(?i)[\(\[](?:official\s+(?:music\s+|hd\s+|4k\s+)?(?:audio|video|visualizer|lyric\s*video)|(?:music|lyric)\s+video|(?:v[íi]deo|clipe|[áa]udio)\s+oficial|lyrics?|audio(?:\s+only)?|hd|4k|hq|explicit|remaster(?:ed)?(?:\s+\d{4})?|topic)[\)\]]`)
 )
 
 const (
 	maxSearchQueryBytes      = 256
 	minTrackDurationMS       = int64(15_000)
 	maxSingleTrackDurationMS = int64(20 * 60_000)
-	maxDurationDeltaMS       = int64(30_000)
+	maxDurationDeltaMS       = int64(45_000)
 )
 
 // ValidateVideoID enforces YouTube's canonical 11-character video identifier.
@@ -117,11 +117,16 @@ func NormalizeTitle(raw string) string {
 }
 
 func normalizeToken(raw string) string {
-	s := norm.NFC.String(strings.ToLower(NormalizeTitle(raw)))
+	// Decompose via NFD and drop combining marks so accented titles/artists
+	// (e.g., "José" vs "Jose") match ASCII queries consistently.
+	s := norm.NFD.String(strings.ToLower(NormalizeTitle(raw)))
 	var b strings.Builder
 	b.Grow(len(s))
 	lastSpace := true
 	for _, r := range s {
+		if unicode.Is(unicode.Mn, r) {
+			continue
+		}
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			b.WriteRune(r)
 			lastSpace = false
@@ -131,6 +136,39 @@ func normalizeToken(raw string) string {
 		}
 	}
 	return strings.TrimSpace(b.String())
+}
+
+func compactArtistToken(raw string) string {
+	s := normalizeToken(raw)
+	if s == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, " ", "")
+	if len(s) > 4 && strings.HasSuffix(s, "vevo") {
+		s = strings.TrimSuffix(s, "vevo")
+	}
+	if len(s) > 8 && strings.HasSuffix(s, "official") {
+		s = strings.TrimSuffix(s, "official")
+	}
+	return s
+}
+
+func compactAlphaNum(raw string) string {
+	return strings.ReplaceAll(normalizeToken(raw), " ", "")
+}
+
+func allowedDurationDeltaMS(wantDurationMS int64) int64 {
+	if wantDurationMS <= 0 {
+		return maxDurationDeltaMS
+	}
+	prop := wantDurationMS / 4 // 25% margin for intros/outros on longer tracks
+	if prop < maxDurationDeltaMS {
+		return maxDurationDeltaMS
+	}
+	if prop > 90_000 {
+		return 90_000
+	}
+	return prop
 }
 
 // candidateFromExtracted converts yt-dlp ExtractedInfo into a sanitized Candidate
@@ -300,7 +338,7 @@ func ScoreCandidate(req SearchRequest, cand Candidate) (float64, bool) {
 			if delta < 0 {
 				delta = -delta
 			}
-			if delta > maxDurationDeltaMS {
+			if delta > allowedDurationDeltaMS(req.DurationMS) {
 				return 0, false
 			}
 		}
@@ -319,40 +357,55 @@ func ScoreCandidate(req SearchRequest, cand Candidate) (float64, bool) {
 	candArtist := normalizeToken(cand.Artist)
 
 	var score float64
+	strongTitleMatch := wantTitle == ""
 
 	// Title scoring (up to 45 pts).
 	if wantTitle != "" {
 		switch {
 		case candTitle == wantTitle:
 			score += 45
+			strongTitleMatch = true
 		case strings.Contains(candTitle, wantTitle) || strings.Contains(wantTitle, candTitle):
 			score += 32
+			strongTitleMatch = true
 		default:
 			overlap := tokenOverlapRatio(wantTitle, candTitle)
 			if overlap < 0.45 {
 				return 0, false
 			}
 			score += 30 * overlap
+			strongTitleMatch = overlap >= 0.75
 		}
 	} else {
 		score += 20
 	}
 
 	// Artist scoring (up to 25 pts).
+	// Note: flat ytsearch results frequently fall back cand.Artist to the uploader/channel
+	// name (e.g. a label, VEVO, or fan upload). Only hard-reject an artist mismatch when
+	// official music signals conflict with wantArtist or the title match is ambiguous.
 	if wantArtist != "" {
+		wantArtistCompact := compactArtistToken(req.Artist)
+		candArtistCompact := compactArtistToken(cand.Artist)
+		candTitleCompact := compactAlphaNum(cand.Title)
 		switch {
-		case candArtist == wantArtist:
+		case candArtist == wantArtist || (wantArtistCompact != "" && candArtistCompact == wantArtistCompact):
 			score += 25
 		case strings.Contains(candArtist, wantArtist) || strings.Contains(wantArtist, candArtist) ||
-			strings.Contains(candTitle, wantArtist):
+			strings.Contains(candTitle, wantArtist) ||
+			(wantArtistCompact != "" && (strings.Contains(candArtistCompact, wantArtistCompact) || strings.Contains(candTitleCompact, wantArtistCompact))):
 			score += 18
 		default:
 			overlap := tokenOverlapRatio(wantArtist, candArtist)
 			if overlap >= 0.5 {
 				score += 15 * overlap
 			} else if candArtist != "" {
-				// Hard artist mismatch when both target and candidate declare artists.
-				return 0, false
+				if cand.IsOfficialMusic || !strongTitleMatch {
+					return 0, false
+				}
+				// Allow non-Topic uploader uploads (record labels, lyric channels) when
+				// title matches cleanly, ranking them behind artist-confirmed results.
+				score -= 5
 			}
 		}
 	} else {

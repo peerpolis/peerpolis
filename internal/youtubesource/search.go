@@ -83,6 +83,14 @@ func (s *Service) Search(ctx context.Context, req SearchRequest) (SearchResult, 
 		seen[cand.VideoID] = struct{}{}
 		candidates = append(candidates, cand)
 		if req.Kind != SearchKindAlbum && (cand.DurationMS == 0 || (cand.Artist == "" && cand.Album == "")) {
+			// Skip expensive watch?v= hydration for entries whose title does not plausibly match.
+			if wantTitle := normalizeToken(req.Title); wantTitle != "" {
+				candTitle := normalizeToken(cand.Title)
+				if candTitle != wantTitle && !strings.Contains(candTitle, wantTitle) &&
+					!strings.Contains(wantTitle, candTitle) && tokenOverlapRatio(wantTitle, candTitle) < 0.4 {
+					continue
+				}
+			}
 			if len(needsHydration) < maxShortlistHydrations {
 				needsHydration = append(needsHydration, cand.VideoID)
 			}
@@ -267,9 +275,6 @@ func (s *Service) hydrateShortlist(ctx context.Context, ytPath string, videoIDs 
 		wg.Add(1)
 		go func(id string) {
 			defer wg.Done()
-			if err := s.waitRateLimit(ctx); err != nil {
-				return
-			}
 			watchURL := "https://www.youtube.com/watch?v=" + id
 			infos, err := s.runMetadataQuery(ctx, ytPath, watchURL, false, 1)
 			if err != nil {
