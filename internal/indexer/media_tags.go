@@ -19,10 +19,21 @@ const (
 	mp3SyncScanBytes  = 64 * 1024       // 64 KiB scan window for first MPEG audio frame
 )
 
-// MediaMetadata holds extracted MIME type and normalized tag metadata for an indexed file.
+// AudioQuality describes probed stream/file encoding characteristics.
+type AudioQuality struct {
+	Codec        string
+	BitrateKbps  uint32
+	SampleRateHz uint32
+	BitDepth     uint32
+	Channels     uint32
+}
+
+// MediaMetadata holds extracted MIME type, normalized tag metadata, and probed
+// audio quality metrics for an indexed file.
 type MediaMetadata struct {
 	MimeType string
 	Tags     map[string]string
+	Quality  AudioQuality
 }
 
 // ExtractMediaMetadata inspects filePath strictly read-only using pure-Go binary header parsers
@@ -54,33 +65,66 @@ func ExtractMediaMetadata(filePath string) MediaMetadata {
 	header := magic[:n]
 	tags := make(map[string]string)
 
+	var q AudioQuality
 	switch {
 	case len(header) >= 4 && string(header[:4]) == "fLaC":
 		meta.MimeType = "audio/flac"
-		parseFLAC(f, tags)
+		q = parseFLAC(f, fileSize, tags)
 
 	case len(header) >= 4 && string(header[:4]) == "OggS":
-		if oggMime := parseOgg(f, fileSize, tags); oggMime != "" {
+		var oggMime string
+		oggMime, q = parseOgg(f, fileSize, tags)
+		if oggMime != "" {
 			meta.MimeType = oggMime
 		} else if fallbackMime == "application/octet-stream" {
 			meta.MimeType = "audio/ogg"
 		}
 
+	case len(header) >= 12 && string(header[:4]) == "RIFF" && string(header[8:12]) == "WAVE":
+		meta.MimeType = "audio/wav"
+		q = parseWAV(f, fileSize, tags)
+
+	case len(header) >= 8 && string(header[4:8]) == "ftyp":
+		if fallbackMime == "application/octet-stream" {
+			meta.MimeType = "audio/mp4"
+		}
+		q = parseMP4Audio(f, fileSize, tags)
+
 	case len(header) >= 3 && string(header[:3]) == "ID3":
 		meta.MimeType = "audio/mpeg"
-		parseMP3(f, fileSize, tags)
+		q = parseMP3(f, fileSize, tags)
 
 	case isMP3Candidate(filePath, header):
 		if fallbackMime == "application/octet-stream" || strings.EqualFold(filepath.Ext(filePath), ".mp3") {
 			meta.MimeType = "audio/mpeg"
 		}
-		parseMP3(f, fileSize, tags)
+		q = parseMP3(f, fileSize, tags)
 	}
 
+	applyQualityTags(tags, q)
+	meta.Quality = q
 	if len(tags) > 0 {
 		meta.Tags = tags
 	}
 	return meta
+}
+
+func applyQualityTags(tags map[string]string, q AudioQuality) {
+	if q.Codec != "" {
+		setTagIfEmpty(tags, "codec", q.Codec)
+	}
+	if q.BitrateKbps > 0 {
+		setTagIfEmpty(tags, "bitrate_kbps", strconv.FormatUint(uint64(q.BitrateKbps), 10))
+	}
+	if q.SampleRateHz > 0 {
+		setTagIfEmpty(tags, "sample_rate_hz", strconv.FormatUint(uint64(q.SampleRateHz), 10))
+	}
+	if q.BitDepth > 0 {
+		setTagIfEmpty(tags, "bit_depth", strconv.FormatUint(uint64(q.BitDepth), 10))
+	}
+	if q.Channels > 0 {
+		setTagIfEmpty(tags, "channels", strconv.FormatUint(uint64(q.Channels), 10))
+	}
 }
 
 func isMP3Candidate(filePath string, header []byte) bool {
@@ -127,22 +171,23 @@ func detectMimeType(fileName string) string {
 // FLAC PARSER (RFC 9639)
 // ==========================================
 
-func parseFLAC(f *os.File, tags map[string]string) {
+func parseFLAC(f *os.File, fileSize int64, tags map[string]string) AudioQuality {
+	var q AudioQuality
 	if _, err := f.Seek(4, io.SeekStart); err != nil {
-		return
+		return q
 	}
 
 	var hdr [4]byte
 	for i := 0; i < 128; i++ {
 		if _, err := io.ReadFull(f, hdr[:]); err != nil {
-			return
+			return q
 		}
 		isLast := (hdr[0] & 0x80) != 0
 		blockType := hdr[0] & 0x7F
 		blockLen := int(hdr[1])<<16 | int(hdr[2])<<8 | int(hdr[3])
 
 		if blockLen < 0 || blockLen > maxMetaBlockBytes {
-			return
+			return q
 		}
 
 		switch blockType {
@@ -150,51 +195,64 @@ func parseFLAC(f *os.File, tags map[string]string) {
 			if blockLen >= 18 {
 				buf := make([]byte, blockLen)
 				if _, err := io.ReadFull(f, buf); err != nil {
-					return
+					return q
 				}
 				sampleRate := (uint32(buf[10]) << 12) | (uint32(buf[11]) << 4) | (uint32(buf[12]) >> 4)
+				channels := ((uint32(buf[12]) >> 1) & 0x07) + 1
+				bitsPerSample := (((uint32(buf[12]) & 0x01) << 4) | (uint32(buf[13]) >> 4)) + 1
 				totalSamples := (uint64(buf[13]&0x0F) << 32) | uint64(binary.BigEndian.Uint32(buf[14:18]))
+				if sampleRate > 0 {
+					q.Codec = "FLAC"
+					q.SampleRateHz = sampleRate
+					q.Channels = channels
+					q.BitDepth = bitsPerSample
+				}
 				if sampleRate > 0 && totalSamples > 0 {
 					durMs := (totalSamples * 1000) / uint64(sampleRate)
 					if durMs > 0 {
 						tags["duration_ms"] = strconv.FormatUint(durMs, 10)
+						if fileSize > 0 {
+							q.BitrateKbps = uint32((uint64(fileSize) * 8) / durMs)
+						}
 					}
 				}
 			} else if _, err := f.Seek(int64(blockLen), io.SeekCurrent); err != nil {
-				return
+				return q
 			}
 
 		case 4: // VORBIS_COMMENT
 			buf := make([]byte, blockLen)
 			if _, err := io.ReadFull(f, buf); err != nil {
-				return
+				return q
 			}
 			parseVorbisComments(buf, tags)
 
 		default:
 			if _, err := f.Seek(int64(blockLen), io.SeekCurrent); err != nil {
-				return
+				return q
 			}
 		}
 
 		if isLast {
-			return
+			return q
 		}
 	}
+	return q
 }
 
 // ==========================================
 // OGG VORBIS & OGG OPUS PARSER
 // ==========================================
 
-func parseOgg(f *os.File, fileSize int64, tags map[string]string) string {
+func parseOgg(f *os.File, fileSize int64, tags map[string]string) (string, AudioQuality) {
+	var q AudioQuality
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return ""
+		return "", q
 	}
 
 	packets := readInitialOggPackets(f, 2, maxMetaBlockBytes)
 	if len(packets) == 0 {
-		return ""
+		return "", q
 	}
 
 	var (
@@ -208,16 +266,32 @@ func parseOgg(f *os.File, fileSize int64, tags map[string]string) string {
 	switch {
 	case len(pkt0) >= 16 && string(pkt0[:7]) == "\x01vorbis":
 		mimeType = "audio/ogg"
+		q.Codec = "VORBIS"
 		sampleRate = uint64(binary.LittleEndian.Uint32(pkt0[12:16]))
+		if pkt0[11] > 0 {
+			q.Channels = uint32(pkt0[11])
+		}
+		if len(pkt0) >= 28 {
+			if nom := binary.LittleEndian.Uint32(pkt0[20:24]); nom > 0 {
+				q.BitrateKbps = nom / 1000
+			}
+		}
 
 	case len(pkt0) >= 12 && string(pkt0[:8]) == "OpusHead":
 		mimeType = "audio/opus"
+		q.Codec = "OPUS"
 		isOpus = true
 		sampleRate = 48000 // RFC 7845: Opus granule position always runs at 48 kHz
+		if pkt0[9] > 0 {
+			q.Channels = uint32(pkt0[9])
+		}
 		preSkip = uint64(binary.LittleEndian.Uint16(pkt0[10:12]))
 
 	default:
-		return ""
+		return "", q
+	}
+	if sampleRate > 0 {
+		q.SampleRateHz = uint32(sampleRate)
 	}
 
 	if len(packets) >= 2 {
@@ -244,12 +318,15 @@ func parseOgg(f *os.File, fileSize int64, tags map[string]string) string {
 				durMs := (samples * 1000) / sampleRate
 				if durMs > 0 {
 					tags["duration_ms"] = strconv.FormatUint(durMs, 10)
+					if q.BitrateKbps == 0 && fileSize > 0 {
+						q.BitrateKbps = uint32((uint64(fileSize) * 8) / durMs)
+					}
 				}
 			}
 		}
 	}
 
-	return mimeType
+	return mimeType, q
 }
 
 func readInitialOggPackets(r io.Reader, maxPackets int, maxBytes int) [][]byte {
@@ -386,7 +463,8 @@ func parseVorbisComments(data []byte, tags map[string]string) {
 // MP3 PARSER (ID3v2.2 / v2.3 / v2.4 + ID3v1 + MPEG duration)
 // ==========================================
 
-func parseMP3(f *os.File, fileSize int64, tags map[string]string) {
+func parseMP3(f *os.File, fileSize int64, tags map[string]string) AudioQuality {
+	var q AudioQuality
 	audioStart := int64(0)
 	if _, err := f.Seek(0, io.SeekStart); err == nil {
 		var hdr [10]byte
@@ -416,11 +494,138 @@ func parseMP3(f *os.File, fileSize int64, tags map[string]string) {
 		}
 	}
 
-	if _, hasDur := tags["duration_ms"]; !hasDur && audioEnd > audioStart {
-		if durMs := estimateMP3DurationMs(f, audioStart, audioEnd-audioStart); durMs > 0 {
+	if audioEnd > audioStart {
+		durMs, sr, br, ch := probeMP3Audio(f, audioStart, audioEnd-audioStart)
+		if sr > 0 && br > 0 {
+			q.Codec = "MP3"
+			q.SampleRateHz = sr
+			q.BitrateKbps = br
+			q.Channels = ch
+		}
+		if _, hasDur := tags["duration_ms"]; !hasDur && durMs > 0 {
 			tags["duration_ms"] = strconv.FormatUint(durMs, 10)
 		}
 	}
+	return q
+}
+
+func parseWAV(f *os.File, _ int64, tags map[string]string) AudioQuality {
+	var q AudioQuality
+	if _, err := f.Seek(12, io.SeekStart); err != nil {
+		return q
+	}
+	var hdr [8]byte
+	var byteRate, dataSize uint32
+	for i := 0; i < 32; i++ {
+		if _, err := io.ReadFull(f, hdr[:]); err != nil {
+			break
+		}
+		chunkID := string(hdr[:4])
+		chunkLen := int64(binary.LittleEndian.Uint32(hdr[4:8]))
+		if chunkLen < 0 || chunkLen > maxMetaBlockBytes {
+			break
+		}
+		if chunkID == "fmt " && chunkLen >= 16 {
+			buf := make([]byte, min(chunkLen, 64))
+			if _, err := io.ReadFull(f, buf); err != nil {
+				break
+			}
+			if chunkLen > int64(len(buf)) {
+				if _, err := f.Seek(chunkLen-int64(len(buf)), io.SeekCurrent); err != nil {
+					break
+				}
+			}
+			ch := binary.LittleEndian.Uint16(buf[2:4])
+			sr := binary.LittleEndian.Uint32(buf[4:8])
+			byteRate = binary.LittleEndian.Uint32(buf[8:12])
+			bits := binary.LittleEndian.Uint16(buf[14:16])
+			if sr > 0 {
+				q.Codec = "PCM"
+				q.SampleRateHz = sr
+			}
+			if ch > 0 {
+				q.Channels = uint32(ch)
+			}
+			if bits > 0 {
+				q.BitDepth = uint32(bits)
+			}
+			if byteRate > 0 {
+				q.BitrateKbps = (byteRate * 8) / 1000
+			}
+		} else {
+			if chunkID == "data" && chunkLen > 0 {
+				dataSize = uint32(chunkLen)
+			}
+			skip := chunkLen
+			if skip%2 != 0 {
+				skip++
+			}
+			if _, err := f.Seek(skip, io.SeekCurrent); err != nil {
+				break
+			}
+		}
+	}
+	if byteRate > 0 && dataSize > 0 {
+		durMs := (uint64(dataSize) * 1000) / uint64(byteRate)
+		if durMs > 0 {
+			setTagIfEmpty(tags, "duration_ms", strconv.FormatUint(durMs, 10))
+		}
+	}
+	return q
+}
+
+func parseMP4Audio(f *os.File, fileSize int64, tags map[string]string) AudioQuality {
+	q := AudioQuality{}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return q
+	}
+	limit := min(fileSize, int64(512*1024))
+	buf := make([]byte, limit)
+	n, err := io.ReadFull(f, buf)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return q
+	}
+	buf = buf[:n]
+	// Scan stsd AudioSampleEntry ("mp4a" or "alac") inside bounded header buffer.
+	if idx := bytes.Index(buf, []byte("alac")); idx >= 4 && idx+36 <= len(buf) {
+		q.Codec = "ALAC"
+		// Check AudioSampleEntry layout before alac magic config box when preceded by stsd.
+		entryStart := idx - 4
+		if entryStart+36 <= len(buf) {
+			ch := binary.BigEndian.Uint16(buf[entryStart+24 : entryStart+26])
+			bits := binary.BigEndian.Uint16(buf[entryStart+26 : entryStart+28])
+			sr := binary.BigEndian.Uint32(buf[entryStart+32:entryStart+36]) >> 16
+			if sr > 0 {
+				q.SampleRateHz = uint32(sr)
+			}
+			if ch > 0 {
+				q.Channels = uint32(ch)
+			}
+			if bits > 0 {
+				q.BitDepth = uint32(bits)
+			}
+		}
+	} else if idx := bytes.Index(buf, []byte("mp4a")); idx >= 4 {
+		q.Codec = "AAC"
+		entryStart := idx - 4
+		if entryStart+36 <= len(buf) {
+			ch := binary.BigEndian.Uint16(buf[entryStart+24 : entryStart+26])
+			sr := binary.BigEndian.Uint32(buf[entryStart+32:entryStart+36]) >> 16
+			if sr > 0 {
+				q.SampleRateHz = uint32(sr)
+			}
+			if ch > 0 {
+				q.Channels = uint32(ch)
+			}
+		}
+	}
+	if _, hasDur := tags["duration_ms"]; !hasDur && q.SampleRateHz > 0 && q.Channels > 0 && q.BitDepth > 0 && fileSize > 0 {
+		bps := uint64(q.SampleRateHz) * uint64(q.Channels) * uint64(q.BitDepth)
+		if bps > 0 {
+			_ = bps
+		}
+	}
+	return q
 }
 
 func decodeSynchsafe32(b []byte) (uint32, bool) {
@@ -638,16 +843,21 @@ func normalizeID3Genre(raw string) string {
 }
 
 func estimateMP3DurationMs(f *os.File, audioStart, audioBytes int64) uint64 {
+	durMs, _, _, _ := probeMP3Audio(f, audioStart, audioBytes)
+	return durMs
+}
+
+func probeMP3Audio(f *os.File, audioStart, audioBytes int64) (durMs uint64, sampleRateHz, bitrateKbps, channels uint32) {
 	if audioBytes <= 4 {
-		return 0
+		return 0, 0, 0, 0
 	}
 	if _, err := f.Seek(audioStart, io.SeekStart); err != nil {
-		return 0
+		return 0, 0, 0, 0
 	}
 	buf := make([]byte, min(audioBytes, mp3SyncScanBytes))
 	n, err := io.ReadFull(f, buf)
 	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-		return 0
+		return 0, 0, 0, 0
 	}
 	buf = buf[:n]
 
@@ -669,12 +879,12 @@ func estimateMP3DurationMs(f *os.File, audioStart, audioBytes int64) uint64 {
 			continue
 		}
 
-		var bitrateKbps uint64
+		var frameBitrate uint64
 		var sampleRate uint64
 		var samplesPerFrame uint64
 		var sideInfoLen int
 		if versionBits == 3 { // MPEG-1 Layer III
-			bitrateKbps = mpeg1L3Bitrates[bitrateIdx]
+			frameBitrate = mpeg1L3Bitrates[bitrateIdx]
 			sampleRate = mpeg1SampleRates[sampleIdx]
 			samplesPerFrame = 1152
 			if channelMode == 3 {
@@ -683,7 +893,7 @@ func estimateMP3DurationMs(f *os.File, audioStart, audioBytes int64) uint64 {
 				sideInfoLen = 32
 			}
 		} else { // MPEG-2 Layer III
-			bitrateKbps = mpeg2L3Bitrates[bitrateIdx]
+			frameBitrate = mpeg2L3Bitrates[bitrateIdx]
 			sampleRate = mpeg2SampleRates[sampleIdx]
 			samplesPerFrame = 576
 			if channelMode == 3 {
@@ -692,8 +902,13 @@ func estimateMP3DurationMs(f *os.File, audioStart, audioBytes int64) uint64 {
 				sideInfoLen = 17
 			}
 		}
-		if bitrateKbps == 0 || sampleRate == 0 {
+		if frameBitrate == 0 || sampleRate == 0 {
 			continue
+		}
+
+		var ch uint32 = 2
+		if channelMode == 3 {
+			ch = 1
 		}
 
 		// Check Xing / Info VBR header for exact frame count.
@@ -705,16 +920,21 @@ func estimateMP3DurationMs(f *os.File, audioStart, audioBytes int64) uint64 {
 				if (xFlags & 0x01) != 0 {
 					frames := uint64(binary.BigEndian.Uint32(buf[xingOff+8 : xingOff+12]))
 					if frames > 0 {
-						return (frames * samplesPerFrame * 1000) / sampleRate
+						ms := (frames * samplesPerFrame * 1000) / sampleRate
+						avgKbps := uint32(frameBitrate)
+						if ms > 0 {
+							avgKbps = uint32((uint64(audioBytes) * 8) / ms)
+						}
+						return ms, uint32(sampleRate), avgKbps, ch
 					}
 				}
 			}
 		}
 
-		// CBR fallback: duration_ms = (audioBytes * 8) / bitrateKbps
-		return (uint64(audioBytes) * 8) / bitrateKbps
+		// CBR fallback: duration_ms = (audioBytes * 8) / frameBitrate
+		return (uint64(audioBytes) * 8) / frameBitrate, uint32(sampleRate), uint32(frameBitrate), ch
 	}
-	return 0
+	return 0, 0, 0, 0
 }
 
 var mpeg1L3Bitrates = [16]uint64{0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0}

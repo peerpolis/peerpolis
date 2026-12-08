@@ -1265,3 +1265,12 @@ Development is structured into seven incremental milestones. Each milestone prod
   * **Parity:** every download enters the existing library ingest, creates the same offline pin and participates in seeding/availability exactly like archive HTTP-origin content.
   * **RPCs:** additive probe/search/start/get/list/cancel messages with a precise error taxonomy; no queries, URLs or cookies in logs or diagnostics.
 * **Verification:** hermetic fake `yt-dlp` executable tests (search parsing, matching, job lifecycle, cancel, ingest/pin/seed), `CGO_ENABLED=0` build, `-race` where applicable, full `make verify`; no live network.
+
+### Milestone 21 (Core Repo): Audio Quality Metadata Telemetry
+* **Goal:** Probe, persist, and expose audio encoding quality (`codec`, `bitrate_kbps`, `sample_rate_hz`, `bit_depth`, `channels`) cleanly across local library files, group swarm search hits, Internet Archive streams, and YouTube Music streams/candidates so clients can surface lossless/hi-res/lossy details truthfully.
+* **Packages:** `proto/peerpolis/v1/api.proto`, `internal/indexer/media_tags.go`, `internal/storage/migrations/013_audio_quality.sql`, `internal/library/`, `internal/archive/`, `internal/youtubesource/`, `internal/api/`.
+* **Deliverables:**
+  * Pure-Go container header probing for FLAC (`STREAMINFO` rate/depth/channels), WAV/PCM (`fmt ` chunk), MP3 (`Xing`/`CBR`), Ogg Vorbis/Opus, and MP4/M4A (`alac`/`mp4a`), with graceful zero-value fallback for corrupt/unknown payloads.
+  * Additive SQLite columns on `library_items` populated automatically on `Promote` and `ScanRoot`.
+  * Additive proto fields on `SearchHit`, `LibraryItemInfo`, `OpenArchiveStreamResponse`, `YouTubeCandidate`, and `OpenYouTubeStreamResponse`.
+* **Verification:** hermetic unit and gRPC tests across `internal/indexer`, `internal/library`, `internal/api`, `internal/archive`, and `internal/youtubesource`; `CGO_ENABLED=0` build, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.

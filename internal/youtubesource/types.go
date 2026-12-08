@@ -132,6 +132,11 @@ type Candidate struct {
 	AvailableFormats []string
 	InLibrary        bool
 	LibraryContentID string
+	Codec            string
+	BitrateKbps      uint32
+	SampleRateHz     uint32
+	BitDepth         uint32
+	Channels         uint32
 }
 
 // Album is a YouTube Music album/playlist tracklist.
@@ -206,6 +211,11 @@ type OpenStreamResult struct {
 	ServedFromLibrary bool
 	LibraryContentID  string
 	LibraryPath       string
+	Codec             string
+	BitrateKbps       uint32
+	SampleRateHz      uint32
+	BitDepth          uint32
+	Channels          uint32
 }
 
 // JobFile is one durable per-track row inside a download job.

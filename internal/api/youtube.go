@@ -168,6 +168,11 @@ func (s *GRPCServer) OpenYouTubeStream(ctx context.Context, req *pbv1.OpenYouTub
 		ServedFromLibrary: res.ServedFromLibrary,
 		LibraryContentId:  res.LibraryContentID,
 		LibraryPath:       res.LibraryPath,
+		Codec:             res.Codec,
+		BitrateKbps:       res.BitrateKbps,
+		SampleRateHz:      res.SampleRateHz,
+		BitDepth:          res.BitDepth,
+		Channels:          res.Channels,
 	}, nil
 }
 
@@ -420,6 +425,11 @@ func youtubeCandidateToProto(c youtubesource.Candidate) *pbv1.YouTubeCandidate {
 		AvailableFormats: append([]string(nil), c.AvailableFormats...),
 		InLibrary:        c.InLibrary,
 		LibraryContentId: c.LibraryContentID,
+		Codec:            c.Codec,
+		BitrateKbps:      c.BitrateKbps,
+		SampleRateHz:     c.SampleRateHz,
+		BitDepth:         c.BitDepth,
+		Channels:         c.Channels,
 	}
 }
 

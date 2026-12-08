@@ -20,6 +20,25 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 
 
+## [0.36.0] - 2026-12-08
+
+### Milestone
+
+Milestone 21 — Audio Quality Metadata Telemetry
+([SPEC.md §8 M21](SPEC.md#milestone-21-core-repo-audio-quality-metadata-telemetry)).
+
+### Added
+
+- Pure-Go audio stream quality extraction (`internal/indexer/media_tags.go`): `AudioQuality` (`Codec`, `BitrateKbps`, `SampleRateHz`, `BitDepth`, `Channels`) probed across FLAC (`STREAMINFO`), Ogg Vorbis/Opus, MP3 (`Xing`/`CBR`), WAV (`RIFF`/`WAVE` `fmt `), and MP4/M4A (`alac`/`mp4a`), emitted in both typed metadata and normalized search tags (`codec`, `bitrate_kbps`, `sample_rate_hz`, `bit_depth`, `channels`).
+- Additive schema & storage persistence (`internal/storage/migrations/013_audio_quality.sql`, `internal/library/{api,store,service,scan}.go`): persist and surface quality metrics during `Promote` and `ScanRoot`.
+- Additive Protobuf fields (`proto/peerpolis/v1/api.proto`) on `SearchHit` (`19..23`), `LibraryItemInfo` (`19..23`), `OpenArchiveStreamResponse` (`9..13`), `YouTubeCandidate` (`16..20`), and `OpenYouTubeStreamResponse` (`10..14`), populated by `internal/api/`, `internal/archive/`, and `internal/youtubesource/`.
+
+### Verification
+
+- `make proto-check`, `make version-check`, `CGO_ENABLED=0 go test ./internal/indexer/...`, `go test -race ./...`, and `make verify` pass.
+
+
+
 ## [0.35.1] - 2026-12-08
 
 ### Fixed

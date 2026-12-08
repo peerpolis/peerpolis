@@ -388,6 +388,23 @@ func (s *Service) annotateLibraryPresence(ctx context.Context, cand *Candidate) 
 	}
 	cand.InLibrary = true
 	cand.LibraryContentID = cid
+	if it, _, present, rerr := s.library.Resolve(ctx, libraryKeyContent(cid)); rerr == nil && it != nil && present {
+		if it.Codec != "" {
+			cand.Codec = it.Codec
+		}
+		if it.BitrateKbps > 0 {
+			cand.BitrateKbps = it.BitrateKbps
+		}
+		if it.SampleRateHz > 0 {
+			cand.SampleRateHz = it.SampleRateHz
+		}
+		if it.BitDepth > 0 {
+			cand.BitDepth = it.BitDepth
+		}
+		if it.Channels > 0 {
+			cand.Channels = it.Channels
+		}
+	}
 }
 
 func absInt64(v int64) int64 {

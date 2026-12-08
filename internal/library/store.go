@@ -43,7 +43,8 @@ func ItemID(contentID string) string {
 
 const itemColumns = `item_id, content_id, pieces_root, rel_path, size_bytes, mime_type,
 	artist, album_artist, album, title, track_no, disc_no, year,
-	origin, origin_ref, state, created_at, last_verified_at`
+	origin, origin_ref, state, created_at, last_verified_at,
+	codec, bitrate_kbps, sample_rate_hz, bit_depth, channels`
 
 func scanItem(scanner interface{ Scan(dest ...any) error }) (*Item, error) {
 	var (
@@ -55,6 +56,7 @@ func scanItem(scanner interface{ Scan(dest ...any) error }) (*Item, error) {
 		&it.ItemID, &it.ContentID, &it.PiecesRoot, &it.RelPath, &it.SizeBytes, &it.MIMEType,
 		&it.Artist, &it.AlbumArtist, &it.Album, &it.Title, &it.TrackNo, &it.DiscNo, &it.Year,
 		&org, &it.OriginRef, &st, &it.CreatedAt, &it.LastVerifiedAt,
+		&it.Codec, &it.BitrateKbps, &it.SampleRateHz, &it.BitDepth, &it.Channels,
 	); err != nil {
 		return nil, err
 	}
@@ -83,7 +85,7 @@ func (s *Store) UpsertItem(ctx context.Context, it Item) error {
 	}
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO library_items (`+itemColumns+`)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(content_id) DO UPDATE SET
 		     pieces_root = COALESCE(excluded.pieces_root, library_items.pieces_root),
 		     rel_path = excluded.rel_path,
@@ -99,10 +101,16 @@ func (s *Store) UpsertItem(ctx context.Context, it Item) error {
 		     origin = excluded.origin,
 		     origin_ref = excluded.origin_ref,
 		     state = excluded.state,
-		     last_verified_at = excluded.last_verified_at`,
+		     last_verified_at = excluded.last_verified_at,
+		     codec = CASE WHEN excluded.codec != '' THEN excluded.codec ELSE library_items.codec END,
+		     bitrate_kbps = CASE WHEN excluded.bitrate_kbps > 0 THEN excluded.bitrate_kbps ELSE library_items.bitrate_kbps END,
+		     sample_rate_hz = CASE WHEN excluded.sample_rate_hz > 0 THEN excluded.sample_rate_hz ELSE library_items.sample_rate_hz END,
+		     bit_depth = CASE WHEN excluded.bit_depth > 0 THEN excluded.bit_depth ELSE library_items.bit_depth END,
+		     channels = CASE WHEN excluded.channels > 0 THEN excluded.channels ELSE library_items.channels END`,
 		it.ItemID, it.ContentID, pieces, it.RelPath, it.SizeBytes, it.MIMEType,
 		it.Artist, it.AlbumArtist, it.Album, it.Title, it.TrackNo, it.DiscNo, it.Year,
 		string(it.Origin), it.OriginRef, string(it.State), it.CreatedAt, it.LastVerifiedAt,
+		it.Codec, it.BitrateKbps, it.SampleRateHz, it.BitDepth, it.Channels,
 	)
 	if err != nil {
 		return fmt.Errorf("library store: upsert item %s: %w", it.ContentID, err)

@@ -4042,6 +4042,11 @@ type SearchHit struct {
 	StreamUrl       string                 `protobuf:"bytes,16,opt,name=stream_url,json=streamUrl,proto3" json:"stream_url,omitempty"`            // Local HTTP Range streaming URL (e.g. http://127.0.0.1:17420/stream/{group_id}/{pieces_root_hex})
 	Remote          bool                   `protobuf:"varint,17,opt,name=remote,proto3" json:"remote,omitempty"`                                  // True when returned via federated Ultrapeer search
 	SourcePeerId    string                 `protobuf:"bytes,18,opt,name=source_peer_id,json=sourcePeerId,proto3" json:"source_peer_id,omitempty"` // Originating/responding peer ID for federated hits
+	Codec           string                 `protobuf:"bytes,19,opt,name=codec,proto3" json:"codec,omitempty"`
+	BitrateKbps     uint32                 `protobuf:"varint,20,opt,name=bitrate_kbps,json=bitrateKbps,proto3" json:"bitrate_kbps,omitempty"`
+	SampleRateHz    uint32                 `protobuf:"varint,21,opt,name=sample_rate_hz,json=sampleRateHz,proto3" json:"sample_rate_hz,omitempty"`
+	BitDepth        uint32                 `protobuf:"varint,22,opt,name=bit_depth,json=bitDepth,proto3" json:"bit_depth,omitempty"`
+	Channels        uint32                 `protobuf:"varint,23,opt,name=channels,proto3" json:"channels,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -4200,6 +4205,41 @@ func (x *SearchHit) GetSourcePeerId() string {
 		return x.SourcePeerId
 	}
 	return ""
+}
+
+func (x *SearchHit) GetCodec() string {
+	if x != nil {
+		return x.Codec
+	}
+	return ""
+}
+
+func (x *SearchHit) GetBitrateKbps() uint32 {
+	if x != nil {
+		return x.BitrateKbps
+	}
+	return 0
+}
+
+func (x *SearchHit) GetSampleRateHz() uint32 {
+	if x != nil {
+		return x.SampleRateHz
+	}
+	return 0
+}
+
+func (x *SearchHit) GetBitDepth() uint32 {
+	if x != nil {
+		return x.BitDepth
+	}
+	return 0
+}
+
+func (x *SearchHit) GetChannels() uint32 {
+	if x != nil {
+		return x.Channels
+	}
+	return 0
 }
 
 type SearchResponse struct {
@@ -13604,6 +13644,11 @@ type LibraryItemInfo struct {
 	CreatedAt      int64                  `protobuf:"varint,16,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	LastVerifiedAt int64                  `protobuf:"varint,17,opt,name=last_verified_at,json=lastVerifiedAt,proto3" json:"last_verified_at,omitempty"`
 	Shared         bool                   `protobuf:"varint,18,opt,name=shared,proto3" json:"shared,omitempty"` // at least one ref/lease beyond the requester
+	Codec          string                 `protobuf:"bytes,19,opt,name=codec,proto3" json:"codec,omitempty"`
+	BitrateKbps    uint32                 `protobuf:"varint,20,opt,name=bitrate_kbps,json=bitrateKbps,proto3" json:"bitrate_kbps,omitempty"`
+	SampleRateHz   uint32                 `protobuf:"varint,21,opt,name=sample_rate_hz,json=sampleRateHz,proto3" json:"sample_rate_hz,omitempty"`
+	BitDepth       uint32                 `protobuf:"varint,22,opt,name=bit_depth,json=bitDepth,proto3" json:"bit_depth,omitempty"`
+	Channels       uint32                 `protobuf:"varint,23,opt,name=channels,proto3" json:"channels,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -13762,6 +13807,41 @@ func (x *LibraryItemInfo) GetShared() bool {
 		return x.Shared
 	}
 	return false
+}
+
+func (x *LibraryItemInfo) GetCodec() string {
+	if x != nil {
+		return x.Codec
+	}
+	return ""
+}
+
+func (x *LibraryItemInfo) GetBitrateKbps() uint32 {
+	if x != nil {
+		return x.BitrateKbps
+	}
+	return 0
+}
+
+func (x *LibraryItemInfo) GetSampleRateHz() uint32 {
+	if x != nil {
+		return x.SampleRateHz
+	}
+	return 0
+}
+
+func (x *LibraryItemInfo) GetBitDepth() uint32 {
+	if x != nil {
+		return x.BitDepth
+	}
+	return 0
+}
+
+func (x *LibraryItemInfo) GetChannels() uint32 {
+	if x != nil {
+		return x.Channels
+	}
+	return 0
 }
 
 type LibraryKey struct {
@@ -19614,6 +19694,11 @@ type OpenArchiveStreamResponse struct {
 	MimeType      string                 `protobuf:"bytes,6,opt,name=mime_type,json=mimeType,proto3" json:"mime_type,omitempty"`
 	FileName      string                 `protobuf:"bytes,7,opt,name=file_name,json=fileName,proto3" json:"file_name,omitempty"`
 	Seedable      bool                   `protobuf:"varint,8,opt,name=seedable,proto3" json:"seedable,omitempty"`
+	Codec         string                 `protobuf:"bytes,9,opt,name=codec,proto3" json:"codec,omitempty"`
+	BitrateKbps   uint32                 `protobuf:"varint,10,opt,name=bitrate_kbps,json=bitrateKbps,proto3" json:"bitrate_kbps,omitempty"`
+	SampleRateHz  uint32                 `protobuf:"varint,11,opt,name=sample_rate_hz,json=sampleRateHz,proto3" json:"sample_rate_hz,omitempty"`
+	BitDepth      uint32                 `protobuf:"varint,12,opt,name=bit_depth,json=bitDepth,proto3" json:"bit_depth,omitempty"`
+	Channels      uint32                 `protobuf:"varint,13,opt,name=channels,proto3" json:"channels,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -19702,6 +19787,41 @@ func (x *OpenArchiveStreamResponse) GetSeedable() bool {
 		return x.Seedable
 	}
 	return false
+}
+
+func (x *OpenArchiveStreamResponse) GetCodec() string {
+	if x != nil {
+		return x.Codec
+	}
+	return ""
+}
+
+func (x *OpenArchiveStreamResponse) GetBitrateKbps() uint32 {
+	if x != nil {
+		return x.BitrateKbps
+	}
+	return 0
+}
+
+func (x *OpenArchiveStreamResponse) GetSampleRateHz() uint32 {
+	if x != nil {
+		return x.SampleRateHz
+	}
+	return 0
+}
+
+func (x *OpenArchiveStreamResponse) GetBitDepth() uint32 {
+	if x != nil {
+		return x.BitDepth
+	}
+	return 0
+}
+
+func (x *OpenArchiveStreamResponse) GetChannels() uint32 {
+	if x != nil {
+		return x.Channels
+	}
+	return 0
 }
 
 type StartArchiveDownloadRequest struct {
@@ -21658,6 +21778,11 @@ type YouTubeCandidate struct {
 	AvailableFormats []string               `protobuf:"bytes,13,rep,name=available_formats,json=availableFormats,proto3" json:"available_formats,omitempty"`
 	InLibrary        bool                   `protobuf:"varint,14,opt,name=in_library,json=inLibrary,proto3" json:"in_library,omitempty"`
 	LibraryContentId string                 `protobuf:"bytes,15,opt,name=library_content_id,json=libraryContentId,proto3" json:"library_content_id,omitempty"`
+	Codec            string                 `protobuf:"bytes,16,opt,name=codec,proto3" json:"codec,omitempty"`
+	BitrateKbps      uint32                 `protobuf:"varint,17,opt,name=bitrate_kbps,json=bitrateKbps,proto3" json:"bitrate_kbps,omitempty"`
+	SampleRateHz     uint32                 `protobuf:"varint,18,opt,name=sample_rate_hz,json=sampleRateHz,proto3" json:"sample_rate_hz,omitempty"`
+	BitDepth         uint32                 `protobuf:"varint,19,opt,name=bit_depth,json=bitDepth,proto3" json:"bit_depth,omitempty"`
+	Channels         uint32                 `protobuf:"varint,20,opt,name=channels,proto3" json:"channels,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -21795,6 +21920,41 @@ func (x *YouTubeCandidate) GetLibraryContentId() string {
 		return x.LibraryContentId
 	}
 	return ""
+}
+
+func (x *YouTubeCandidate) GetCodec() string {
+	if x != nil {
+		return x.Codec
+	}
+	return ""
+}
+
+func (x *YouTubeCandidate) GetBitrateKbps() uint32 {
+	if x != nil {
+		return x.BitrateKbps
+	}
+	return 0
+}
+
+func (x *YouTubeCandidate) GetSampleRateHz() uint32 {
+	if x != nil {
+		return x.SampleRateHz
+	}
+	return 0
+}
+
+func (x *YouTubeCandidate) GetBitDepth() uint32 {
+	if x != nil {
+		return x.BitDepth
+	}
+	return 0
+}
+
+func (x *YouTubeCandidate) GetChannels() uint32 {
+	if x != nil {
+		return x.Channels
+	}
+	return 0
 }
 
 type YouTubeAlbum struct {
@@ -22308,6 +22468,11 @@ type OpenYouTubeStreamResponse struct {
 	ServedFromLibrary bool                   `protobuf:"varint,7,opt,name=served_from_library,json=servedFromLibrary,proto3" json:"served_from_library,omitempty"`
 	LibraryContentId  string                 `protobuf:"bytes,8,opt,name=library_content_id,json=libraryContentId,proto3" json:"library_content_id,omitempty"`
 	LibraryPath       string                 `protobuf:"bytes,9,opt,name=library_path,json=libraryPath,proto3" json:"library_path,omitempty"`
+	Codec             string                 `protobuf:"bytes,10,opt,name=codec,proto3" json:"codec,omitempty"`
+	BitrateKbps       uint32                 `protobuf:"varint,11,opt,name=bitrate_kbps,json=bitrateKbps,proto3" json:"bitrate_kbps,omitempty"`
+	SampleRateHz      uint32                 `protobuf:"varint,12,opt,name=sample_rate_hz,json=sampleRateHz,proto3" json:"sample_rate_hz,omitempty"`
+	BitDepth          uint32                 `protobuf:"varint,13,opt,name=bit_depth,json=bitDepth,proto3" json:"bit_depth,omitempty"`
+	Channels          uint32                 `protobuf:"varint,14,opt,name=channels,proto3" json:"channels,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -22403,6 +22568,41 @@ func (x *OpenYouTubeStreamResponse) GetLibraryPath() string {
 		return x.LibraryPath
 	}
 	return ""
+}
+
+func (x *OpenYouTubeStreamResponse) GetCodec() string {
+	if x != nil {
+		return x.Codec
+	}
+	return ""
+}
+
+func (x *OpenYouTubeStreamResponse) GetBitrateKbps() uint32 {
+	if x != nil {
+		return x.BitrateKbps
+	}
+	return 0
+}
+
+func (x *OpenYouTubeStreamResponse) GetSampleRateHz() uint32 {
+	if x != nil {
+		return x.SampleRateHz
+	}
+	return 0
+}
+
+func (x *OpenYouTubeStreamResponse) GetBitDepth() uint32 {
+	if x != nil {
+		return x.BitDepth
+	}
+	return 0
+}
+
+func (x *OpenYouTubeStreamResponse) GetChannels() uint32 {
+	if x != nil {
+		return x.Channels
+	}
+	return 0
 }
 
 type StartYouTubeDownloadRequest struct {
@@ -24088,7 +24288,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\tgroup_ids\x18\x02 \x03(\tR\bgroupIds\x12(\n" +
 	"\x10mime_type_prefix\x18\x03 \x01(\tR\x0emimeTypePrefix\x12\x14\n" +
 	"\x05limit\x18\x04 \x01(\rR\x05limit\x12\x16\n" +
-	"\x06offset\x18\x05 \x01(\rR\x06offset\"\xcc\x05\n" +
+	"\x06offset\x18\x05 \x01(\rR\x06offset\"\xe4\x06\n" +
 	"\tSearchHit\x12\x19\n" +
 	"\bgroup_id\x18\x01 \x01(\tR\agroupId\x12\x1d\n" +
 	"\n" +
@@ -24113,7 +24313,12 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\n" +
 	"stream_url\x18\x10 \x01(\tR\tstreamUrl\x12\x16\n" +
 	"\x06remote\x18\x11 \x01(\bR\x06remote\x12$\n" +
-	"\x0esource_peer_id\x18\x12 \x01(\tR\fsourcePeerId\x1a7\n" +
+	"\x0esource_peer_id\x18\x12 \x01(\tR\fsourcePeerId\x12\x14\n" +
+	"\x05codec\x18\x13 \x01(\tR\x05codec\x12!\n" +
+	"\fbitrate_kbps\x18\x14 \x01(\rR\vbitrateKbps\x12$\n" +
+	"\x0esample_rate_hz\x18\x15 \x01(\rR\fsampleRateHz\x12\x1b\n" +
+	"\tbit_depth\x18\x16 \x01(\rR\bbitDepth\x12\x1a\n" +
+	"\bchannels\x18\x17 \x01(\rR\bchannels\x1a7\n" +
 	"\tTagsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"=\n" +
@@ -24983,7 +25188,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\x18SetStorageConfigResponse\x12>\n" +
 	"\x06config\x18\x01 \x01(\v2&.peerpolis.v1.GetStorageConfigResponseR\x06config\x12\x1c\n" +
 	"\tpersisted\x18\x02 \x01(\bR\tpersisted\x12\x1a\n" +
-	"\bwarnings\x18\x03 \x03(\tR\bwarnings\"\xff\x03\n" +
+	"\bwarnings\x18\x03 \x03(\tR\bwarnings\"\x97\x05\n" +
 	"\x0fLibraryItemInfo\x12\x17\n" +
 	"\aitem_id\x18\x01 \x01(\tR\x06itemId\x12\x1d\n" +
 	"\n" +
@@ -25007,7 +25212,12 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x10 \x01(\x03R\tcreatedAt\x12(\n" +
 	"\x10last_verified_at\x18\x11 \x01(\x03R\x0elastVerifiedAt\x12\x16\n" +
-	"\x06shared\x18\x12 \x01(\bR\x06shared\"\x88\x01\n" +
+	"\x06shared\x18\x12 \x01(\bR\x06shared\x12\x14\n" +
+	"\x05codec\x18\x13 \x01(\tR\x05codec\x12!\n" +
+	"\fbitrate_kbps\x18\x14 \x01(\rR\vbitrateKbps\x12$\n" +
+	"\x0esample_rate_hz\x18\x15 \x01(\rR\fsampleRateHz\x12\x1b\n" +
+	"\tbit_depth\x18\x16 \x01(\rR\bbitDepth\x12\x1a\n" +
+	"\bchannels\x18\x17 \x01(\rR\bchannels\"\x88\x01\n" +
 	"\n" +
 	"LibraryKey\x12\x1d\n" +
 	"\n" +
@@ -25558,7 +25768,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"identifier\x12\x1b\n" +
 	"\tfile_name\x18\x02 \x01(\tR\bfileName\x12@\n" +
 	"\ttransport\x18\x03 \x01(\x0e2\".peerpolis.v1.ArchiveTransportKindR\ttransport\x12\x12\n" +
-	"\x04seed\x18\x04 \x01(\bR\x04seed\"\xa9\x02\n" +
+	"\x04seed\x18\x04 \x01(\bR\x04seed\"\xc1\x03\n" +
 	"\x19OpenArchiveStreamResponse\x12\x1d\n" +
 	"\n" +
 	"stream_url\x18\x01 \x01(\tR\tstreamUrl\x12\x1f\n" +
@@ -25570,7 +25780,13 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"size_bytes\x18\x05 \x01(\x04R\tsizeBytes\x12\x1b\n" +
 	"\tmime_type\x18\x06 \x01(\tR\bmimeType\x12\x1b\n" +
 	"\tfile_name\x18\a \x01(\tR\bfileName\x12\x1a\n" +
-	"\bseedable\x18\b \x01(\bR\bseedable\"\x9e\x02\n" +
+	"\bseedable\x18\b \x01(\bR\bseedable\x12\x14\n" +
+	"\x05codec\x18\t \x01(\tR\x05codec\x12!\n" +
+	"\fbitrate_kbps\x18\n" +
+	" \x01(\rR\vbitrateKbps\x12$\n" +
+	"\x0esample_rate_hz\x18\v \x01(\rR\fsampleRateHz\x12\x1b\n" +
+	"\tbit_depth\x18\f \x01(\rR\bbitDepth\x12\x1a\n" +
+	"\bchannels\x18\r \x01(\rR\bchannels\"\x9e\x02\n" +
 	"\x1bStartArchiveDownloadRequest\x12\x1e\n" +
 	"\n" +
 	"identifier\x18\x01 \x01(\tR\n" +
@@ -25752,7 +25968,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\vbinary_path\x18\x03 \x01(\tR\n" +
 	"binaryPath\x12)\n" +
 	"\x10ffmpeg_available\x18\x04 \x01(\bR\x0fffmpegAvailable\x12\x18\n" +
-	"\amessage\x18\x05 \x01(\tR\amessage\"\xe1\x03\n" +
+	"\amessage\x18\x05 \x01(\tR\amessage\"\xf9\x04\n" +
 	"\x10YouTubeCandidate\x12\x19\n" +
 	"\bvideo_id\x18\x01 \x01(\tR\avideoId\x12\x19\n" +
 	"\balbum_id\x18\x02 \x01(\tR\aalbumId\x12\x14\n" +
@@ -25772,7 +25988,12 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\x11available_formats\x18\r \x03(\tR\x10availableFormats\x12\x1d\n" +
 	"\n" +
 	"in_library\x18\x0e \x01(\bR\tinLibrary\x12,\n" +
-	"\x12library_content_id\x18\x0f \x01(\tR\x10libraryContentId\"\xe9\x01\n" +
+	"\x12library_content_id\x18\x0f \x01(\tR\x10libraryContentId\x12\x14\n" +
+	"\x05codec\x18\x10 \x01(\tR\x05codec\x12!\n" +
+	"\fbitrate_kbps\x18\x11 \x01(\rR\vbitrateKbps\x12$\n" +
+	"\x0esample_rate_hz\x18\x12 \x01(\rR\fsampleRateHz\x12\x1b\n" +
+	"\tbit_depth\x18\x13 \x01(\rR\bbitDepth\x12\x1a\n" +
+	"\bchannels\x18\x14 \x01(\rR\bchannels\"\xe9\x01\n" +
 	"\fYouTubeAlbum\x12\x19\n" +
 	"\balbum_id\x18\x01 \x01(\tR\aalbumId\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x16\n" +
@@ -25815,7 +26036,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\bvideo_id\x18\x01 \x01(\tR\avideoId\x12)\n" +
 	"\x10preferred_format\x18\x02 \x01(\tR\x0fpreferredFormat\x12C\n" +
 	"\rmetadata_hint\x18\x03 \x01(\v2\x1e.peerpolis.v1.YouTubeTrackHintR\fmetadataHint\x12,\n" +
-	"\x12trigger_auto_cache\x18\x04 \x01(\bR\x10triggerAutoCache\"\xd3\x02\n" +
+	"\x12trigger_auto_cache\x18\x04 \x01(\bR\x10triggerAutoCache\"\xeb\x03\n" +
 	"\x19OpenYouTubeStreamResponse\x12\x1d\n" +
 	"\n" +
 	"stream_url\x18\x01 \x01(\tR\tstreamUrl\x12\x1f\n" +
@@ -25828,7 +26049,13 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\rexpires_at_ms\x18\x06 \x01(\x03R\vexpiresAtMs\x12.\n" +
 	"\x13served_from_library\x18\a \x01(\bR\x11servedFromLibrary\x12,\n" +
 	"\x12library_content_id\x18\b \x01(\tR\x10libraryContentId\x12!\n" +
-	"\flibrary_path\x18\t \x01(\tR\vlibraryPath\"\xaf\x02\n" +
+	"\flibrary_path\x18\t \x01(\tR\vlibraryPath\x12\x14\n" +
+	"\x05codec\x18\n" +
+	" \x01(\tR\x05codec\x12!\n" +
+	"\fbitrate_kbps\x18\v \x01(\rR\vbitrateKbps\x12$\n" +
+	"\x0esample_rate_hz\x18\f \x01(\rR\fsampleRateHz\x12\x1b\n" +
+	"\tbit_depth\x18\r \x01(\rR\bbitDepth\x12\x1a\n" +
+	"\bchannels\x18\x0e \x01(\rR\bchannels\"\xaf\x02\n" +
 	"\x1bStartYouTubeDownloadRequest\x12\x19\n" +
 	"\bvideo_id\x18\x01 \x01(\tR\avideoId\x12\x19\n" +
 	"\balbum_id\x18\x02 \x01(\tR\aalbumId\x12&\n" +

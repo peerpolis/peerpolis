@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -790,9 +791,29 @@ func (s *GRPCServer) Search(ctx context.Context, req *pbv1.SearchRequest) (*pbv1
 			StreamUrl:       BuildStreamURL(s.httpStreamBaseURL, h.GroupID, piecesRootHex),
 			Remote:          h.Remote,
 			SourcePeerId:    h.SourcePeerID,
+			Codec:           strings.TrimSpace(h.Tags["codec"]),
+			BitrateKbps:     parseUint32Tag(h.Tags, "bitrate_kbps"),
+			SampleRateHz:    parseUint32Tag(h.Tags, "sample_rate_hz"),
+			BitDepth:        parseUint32Tag(h.Tags, "bit_depth"),
+			Channels:        parseUint32Tag(h.Tags, "channels"),
 		})
 	}
 	return &pbv1.SearchResponse{Hits: out}, nil
+}
+
+func parseUint32Tag(tags map[string]string, key string) uint32 {
+	if len(tags) == 0 {
+		return 0
+	}
+	raw := strings.TrimSpace(tags[key])
+	if raw == "" {
+		return 0
+	}
+	v, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil {
+		return 0
+	}
+	return uint32(v)
 }
 
 func (s *GRPCServer) CreateChannel(ctx context.Context, req *pbv1.CreateChannelRequest) (*pbv1.CreateChannelResponse, error) {

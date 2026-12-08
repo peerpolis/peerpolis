@@ -921,6 +921,11 @@ func libraryItemToProto(item *library.Item) *pbv1.LibraryItemInfo {
 		CreatedAt:      item.CreatedAt,
 		LastVerifiedAt: item.LastVerifiedAt,
 		Shared:         item.Shared,
+		Codec:          item.Codec,
+		BitrateKbps:    item.BitrateKbps,
+		SampleRateHz:   item.SampleRateHz,
+		BitDepth:       item.BitDepth,
+		Channels:       item.Channels,
 	}
 }
 

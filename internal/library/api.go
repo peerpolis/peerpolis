@@ -155,6 +155,11 @@ type Item struct {
 	CreatedAt      int64
 	LastVerifiedAt int64
 	Shared         bool
+	Codec          string
+	BitrateKbps    uint32
+	SampleRateHz   uint32
+	BitDepth       uint32
+	Channels       uint32
 }
 
 // Pin is one durable retention record.

@@ -87,6 +87,11 @@ func (s *Service) OpenStream(ctx context.Context, req OpenStreamRequest) (OpenSt
 					ServedFromLibrary: true,
 					LibraryContentID:  it.ContentID,
 					LibraryPath:       abs,
+					Codec:             it.Codec,
+					BitrateKbps:       it.BitrateKbps,
+					SampleRateHz:      it.SampleRateHz,
+					BitDepth:          it.BitDepth,
+					Channels:          it.Channels,
 				}, nil
 			}
 		}

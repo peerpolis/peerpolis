@@ -111,6 +111,8 @@ func (s *GRPCServer) OpenArchiveStream(ctx context.Context, req *pbv1.OpenArchiv
 		StreamUrl: res.StreamURL, TransferId: res.TransferID, JobId: res.JobID,
 		Transport: transportKindToProto(res.Transport), SizeBytes: uint64(maxInt64(res.SizeBytes)),
 		MimeType: res.MimeType, FileName: res.FileName, Seedable: res.Seedable,
+		Codec: res.Codec, BitrateKbps: res.BitrateKbps, SampleRateHz: res.SampleRateHz,
+		BitDepth: res.BitDepth, Channels: res.Channels,
 	}, nil
 }
 

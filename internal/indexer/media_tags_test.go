@@ -373,3 +373,54 @@ func TestIndexPathPopulatesFileEntryTags(t *testing.T) {
 		t.Fatalf("unexpected FileEntry.Tags: %+v", fe.Tags)
 	}
 }
+
+func TestExtractMediaMetadataAudioQuality(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	// 1. Hi-res FLAC: 96000 Hz, 2 channels, 24-bit
+	var flacBuf bytes.Buffer
+	flacBuf.WriteString("fLaC")
+	var si [34]byte
+	// sampleRate=96000 (20 bits), channels-1=1 (3 bits), bps-1=23 (5 bits -> 0x17: top 1 in byte12 bit0, bottom 4=7 in byte13 high nibble)
+	srVal := uint32(96000)
+	si[10] = byte(srVal >> 12)
+	si[11] = byte(srVal >> 4)
+	si[12] = byte((srVal&0x0F)<<4) | byte(1<<1) | byte(23>>4)
+	si[13] = byte((23 & 0x0F) << 4)
+	binary.BigEndian.PutUint32(si[14:18], 96000*10)
+	flacBuf.Write([]byte{0x80, 0x00, 0x00, 34})
+	flacBuf.Write(si[:])
+	flacBuf.Write(make([]byte, 240000))
+	hiresPath := filepath.Join(dir, "hires.flac")
+	if err := os.WriteFile(hiresPath, flacBuf.Bytes(), 0o644); err != nil {
+		t.Fatalf("write flac: %v", err)
+	}
+	fMeta := ExtractMediaMetadata(hiresPath)
+	if fMeta.Quality.Codec != "FLAC" || fMeta.Quality.SampleRateHz != 96000 || fMeta.Quality.BitDepth != 24 || fMeta.Quality.Channels != 2 || fMeta.Quality.BitrateKbps == 0 {
+		t.Fatalf("unexpected FLAC quality: %+v", fMeta.Quality)
+	}
+
+	// 2. WAV PCM: 48000 Hz, 2 channels, 24-bit
+	var wav bytes.Buffer
+	wav.WriteString("RIFF")
+	_ = binary.Write(&wav, binary.LittleEndian, uint32(36+288000))
+	wav.WriteString("WAVEfmt ")
+	_ = binary.Write(&wav, binary.LittleEndian, uint32(16))
+	_ = binary.Write(&wav, binary.LittleEndian, uint16(1))      // PCM
+	_ = binary.Write(&wav, binary.LittleEndian, uint16(2))      // channels
+	_ = binary.Write(&wav, binary.LittleEndian, uint32(48000))  // sample rate
+	_ = binary.Write(&wav, binary.LittleEndian, uint32(288000)) // byte rate = 48000 * 2 * 3
+	_ = binary.Write(&wav, binary.LittleEndian, uint16(6))      // block align
+	_ = binary.Write(&wav, binary.LittleEndian, uint16(24))     // bits per sample
+	wav.WriteString("data")
+	_ = binary.Write(&wav, binary.LittleEndian, uint32(288000))
+	wavPath := filepath.Join(dir, "studio.wav")
+	if err := os.WriteFile(wavPath, wav.Bytes(), 0o644); err != nil {
+		t.Fatalf("write wav: %v", err)
+	}
+	wMeta := ExtractMediaMetadata(wavPath)
+	if wMeta.MimeType != "audio/wav" || wMeta.Quality.Codec != "PCM" || wMeta.Quality.SampleRateHz != 48000 || wMeta.Quality.BitDepth != 24 || wMeta.Quality.Channels != 2 || wMeta.Quality.BitrateKbps != 2304 {
+		t.Fatalf("unexpected WAV quality: mime=%q q=%+v", wMeta.MimeType, wMeta.Quality)
+	}
+}

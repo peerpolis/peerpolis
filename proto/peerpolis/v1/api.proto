@@ -399,6 +399,11 @@ message SearchHit {
   string stream_url = 16; // Local HTTP Range streaming URL (e.g. http://127.0.0.1:17420/stream/{group_id}/{pieces_root_hex})
   bool remote = 17;       // True when returned via federated Ultrapeer search
   string source_peer_id = 18; // Originating/responding peer ID for federated hits
+  string codec = 19;
+  uint32 bitrate_kbps = 20;
+  uint32 sample_rate_hz = 21;
+  uint32 bit_depth = 22;
+  uint32 channels = 23;
 }
 
 message SearchResponse {
@@ -1687,6 +1692,11 @@ message LibraryItemInfo {
   int64 created_at = 16;
   int64 last_verified_at = 17;
   bool shared = 18;                  // at least one ref/lease beyond the requester
+  string codec = 19;
+  uint32 bitrate_kbps = 20;
+  uint32 sample_rate_hz = 21;
+  uint32 bit_depth = 22;
+  uint32 channels = 23;
 }
 
 message LibraryKey {
@@ -2404,6 +2414,11 @@ message OpenArchiveStreamResponse {
   string mime_type = 6;
   string file_name = 7;
   bool seedable = 8;
+  string codec = 9;
+  uint32 bitrate_kbps = 10;
+  uint32 sample_rate_hz = 11;
+  uint32 bit_depth = 12;
+  uint32 channels = 13;
 }
 
 message StartArchiveDownloadRequest {
@@ -2652,6 +2667,11 @@ message YouTubeCandidate {
   repeated string available_formats = 13;
   bool in_library = 14;
   string library_content_id = 15;
+  string codec = 16;
+  uint32 bitrate_kbps = 17;
+  uint32 sample_rate_hz = 18;
+  uint32 bit_depth = 19;
+  uint32 channels = 20;
 }
 
 message YouTubeAlbum {
@@ -2716,6 +2736,11 @@ message OpenYouTubeStreamResponse {
   bool served_from_library = 7;
   string library_content_id = 8;
   string library_path = 9;
+  string codec = 10;
+  uint32 bitrate_kbps = 11;
+  uint32 sample_rate_hz = 12;
+  uint32 bit_depth = 13;
+  uint32 channels = 14;
 }
 
 message StartYouTubeDownloadRequest {

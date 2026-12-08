@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/peerpolis/peerpolis/internal/indexer"
 )
 
 // Service is the daemon-owned unified content library.
@@ -325,6 +327,10 @@ func (s *Service) Promote(ctx context.Context, transferID string, meta TrackMeta
 		return nil, err
 	}
 
+	probed := indexer.ExtractMediaMetadata(dest)
+	if itMIMEType := strings.TrimSpace(meta.MIME); itMIMEType == "" && probed.MimeType != "" {
+		meta.MIME = probed.MimeType
+	}
 	it := &Item{
 		ContentID:      contentID,
 		PiecesRoot:     append([]byte(nil), src.PiecesRoot...),
@@ -343,6 +349,11 @@ func (s *Service) Promote(ctx context.Context, transferID string, meta TrackMeta
 		State:          StatePresent,
 		CreatedAt:      now,
 		LastVerifiedAt: now,
+		Codec:          probed.Quality.Codec,
+		BitrateKbps:    probed.Quality.BitrateKbps,
+		SampleRateHz:   probed.Quality.SampleRateHz,
+		BitDepth:       probed.Quality.BitDepth,
+		Channels:       probed.Quality.Channels,
 	}
 	if err := s.store.UpsertItem(ctx, *it); err != nil {
 		_ = os.Remove(dest)

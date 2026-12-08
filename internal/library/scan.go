@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/peerpolis/peerpolis/internal/indexer"
 )
 
 // ScanRoot walks the library root, re-attaches files that moved inside the root,
@@ -164,6 +166,10 @@ func (s *Service) ScanRoot(ctx context.Context, dryRun bool) (ScanReport, error)
 		// New physical file: rebuild metadata from the sidecar when possible, else
 		// from the directory layout.
 		meta, origin, piecesRoot := metadataForAdoptedFile(rel, side, sc)
+		probed := indexer.ExtractMediaMetadata(abs)
+		if meta.MIME == "" && probed.MimeType != "" {
+			meta.MIME = probed.MimeType
+		}
 		it := Item{
 			ContentID:      contentID,
 			PiecesRoot:     piecesRoot,
@@ -181,6 +187,11 @@ func (s *Service) ScanRoot(ctx context.Context, dryRun bool) (ScanReport, error)
 			State:          StatePresent,
 			CreatedAt:      now,
 			LastVerifiedAt: now,
+			Codec:          probed.Quality.Codec,
+			BitrateKbps:    probed.Quality.BitrateKbps,
+			SampleRateHz:   probed.Quality.SampleRateHz,
+			BitDepth:       probed.Quality.BitDepth,
+			Channels:       probed.Quality.Channels,
 		}
 		if side != nil {
 			rep.Reattached++

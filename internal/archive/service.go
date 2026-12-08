@@ -1072,14 +1072,19 @@ type OpenRequest struct {
 
 // OpenResult is a loopback stream result.
 type OpenResult struct {
-	StreamURL  string
-	TransferID string
-	JobID      string
-	Transport  TransportKind
-	SizeBytes  int64
-	MimeType   string
-	FileName   string
-	Seedable   bool
+	StreamURL    string
+	TransferID   string
+	JobID        string
+	Transport    TransportKind
+	SizeBytes    int64
+	MimeType     string
+	FileName     string
+	Seedable     bool
+	Codec        string
+	BitrateKbps  uint32
+	SampleRateHz uint32
+	BitDepth     uint32
+	Channels     uint32
 }
 
 // SetStreamBaseURL installs the loopback HTTP stream base URL used by OpenStream.
@@ -1127,7 +1132,30 @@ func (s *Service) OpenStream(ctx context.Context, req OpenRequest) (OpenResult, 
 		StreamURL:  s.streamBaseURL + "/stream/archive/" + token,
 		TransferID: "archive-stream:" + token, Transport: TransportHTTPFile,
 		SizeBytes: f.SizeBytes, MimeType: f.MimeType, FileName: f.Name, Seedable: f.Seedable,
+		Codec: inferArchiveCodec(f.Format, f.MimeType, f.Name),
 	}, nil
+}
+
+func inferArchiveCodec(format, mimeType, fileName string) string {
+	joined := strings.ToLower(strings.TrimSpace(format + " " + mimeType + " " + fileName))
+	switch {
+	case strings.Contains(joined, "flac"):
+		return "FLAC"
+	case strings.Contains(joined, "opus"):
+		return "OPUS"
+	case strings.Contains(joined, "vorbis") || strings.Contains(joined, ".ogg") || strings.Contains(joined, ".oga"):
+		return "VORBIS"
+	case strings.Contains(joined, "mp3") || strings.Contains(joined, "mpeg"):
+		return "MP3"
+	case strings.Contains(joined, "alac"):
+		return "ALAC"
+	case strings.Contains(joined, "aac") || strings.Contains(joined, ".m4a"):
+		return "AAC"
+	case strings.Contains(joined, "wav"):
+		return "PCM"
+	default:
+		return ""
+	}
 }
 
 // OpenStreamReader resolves a loopback stream token to a lazy Range reader.
