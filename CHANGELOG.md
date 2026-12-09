@@ -20,6 +20,23 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 
 
+## [0.38.0] - 2026-12-08
+
+### Milestone
+
+Milestone 23 — Diff-Aware Verification & Proto Gate Precision
+([SPEC.md §8 M23](SPEC.md#milestone-23-core-repo-diff-aware-verification--proto-gate-precision)).
+
+### Changed
+
+- Fixed `scripts/verify-smart.sh` `compute_affected_pkgs` so transitive dependency closure traverses only library `Imports` while `TestImports`/`XTestImports` match in a single hop, and scoped local `-race` verification to `DIRECT_PKGS` (with `CGO_ENABLED=0 go test` covering the full affected closure and `VERIFY_FULL_RACE=1` / `make verify-full` preserving full `-race`).
+- Updated `scripts/proto-gate.sh` to ignore patch-level `protoc vX.Y.Z` banner comment differences when `.proto` files are untouched.
+
+### Verification
+
+- `make workflow-test`, `make proto-check`, `make version-check`, and `make verify` pass.
+
+
 ## [0.37.0] - 2026-12-08
 
 ### Milestone

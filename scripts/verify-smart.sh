@@ -185,39 +185,54 @@ resolve_go_pkg_dir() {
   return 1
 }
 
-# Compute affected Go packages (direct + reverse test closure inside module).
-compute_affected_pkgs() {
+# Compute directly changed Go packages and affected closure:
+# - library closure: transitive over normal Imports only
+# - test closure: library closure plus 1-hop packages whose TestImports/XTestImports use it
+DIRECT_PKGS=()
+AFFECTED_PKGS=()
+
+resolve_direct_pkgs() {
   local mod="github.com/peerpolis/peerpolis"
-  local direct_raw=""
   local d pkg_dir
   declare -A seen_dirs=()
   for d in "${changed_dirs[@]}"; do
     pkg_dir="$(resolve_go_pkg_dir "${d}" || true)"
     if [[ -z "${pkg_dir}" ]]; then
+      DIRECT_PKGS=()
       return 0
     fi
     [[ -n "${seen_dirs[${pkg_dir}]:-}" ]] && continue
     seen_dirs["${pkg_dir}"]=1
     if [[ "${pkg_dir}" == "." ]]; then
-      direct_raw+="${mod}"$'\n'
+      DIRECT_PKGS+=("${mod}")
     else
-      direct_raw+="${mod}/${pkg_dir}"$'\n'
+      DIRECT_PKGS+=("${mod}/${pkg_dir}")
     fi
   done
+}
 
-  # Build reverse closure via `go list` + awk (no extra runtime dependencies).
-  go list -f '{{.ImportPath}}|{{join .Imports " "}} {{join .TestImports " "}} {{join .XTestImports " "}}' ./... \
+compute_affected_pkgs() {
+  local direct_raw=""
+  local p
+  for p in "${DIRECT_PKGS[@]}"; do
+    direct_raw+="${p}"$'\n'
+  done
+  [[ -n "${direct_raw}" ]] || return 0
+
+  # Build library closure via Imports, then apply TestImports/XTestImports in one hop.
+  go list -f '{{.ImportPath}}|{{join .Imports " "}}|{{join .TestImports " "}} {{join .XTestImports " "}}' ./... \
     | awk -v direct="${direct_raw}" '
       BEGIN {
         n = split(direct, arr, "\n")
         for (i = 1; i <= n; i++) {
-          if (arr[i] != "") target[arr[i]] = 1
+          if (arr[i] != "") lib[arr[i]] = 1
         }
       }
       {
         split($0, parts, "|")
         pkg = parts[1]
-        deps[pkg] = parts[2]
+        imp[pkg] = parts[2]
+        timp[pkg] = parts[3]
         pkgs[++total] = pkg
       }
       END {
@@ -226,11 +241,11 @@ compute_affected_pkgs() {
           changed = 0
           for (i = 1; i <= total; i++) {
             p = pkgs[i]
-            if (target[p]) continue
-            m = split(deps[p], darr, " ")
+            if (lib[p]) continue
+            m = split(imp[p], darr, " ")
             for (j = 1; j <= m; j++) {
-              if (target[darr[j]]) {
-                target[p] = 1
+              if (lib[darr[j]]) {
+                lib[p] = 1
                 changed = 1
                 break
               }
@@ -238,13 +253,24 @@ compute_affected_pkgs() {
           }
         }
         for (i = 1; i <= total; i++) {
-          if (target[pkgs[i]]) print pkgs[i]
+          p = pkgs[i]
+          affected = lib[p]
+          if (!affected) {
+            m = split(timp[p], tarr, " ")
+            for (j = 1; j <= m; j++) {
+              if (lib[tarr[j]]) {
+                affected = 1
+                break
+              }
+            }
+          }
+          if (affected) print p
         }
       }
     '
 }
 
-AFFECTED_PKGS=()
+resolve_direct_pkgs
 while IFS= read -r pkg; do
   [[ -n "${pkg}" ]] && AFFECTED_PKGS+=("${pkg}")
 done < <(compute_affected_pkgs)
@@ -255,15 +281,22 @@ if [[ "${#AFFECTED_PKGS[@]}" -eq 0 ]]; then
 fi
 
 if [[ "${EXPLAIN}" -eq 1 ]]; then
-  echo "mode=diff-go count=${#AFFECTED_PKGS[@]}"
+  echo "mode=diff-go count=${#AFFECTED_PKGS[@]} direct=${#DIRECT_PKGS[@]}"
+  printf 'direct=%s\n' "${DIRECT_PKGS[@]}"
   printf 'pkg=%s\n' "${AFFECTED_PKGS[@]}"
   exit 0
 fi
 
-echo "==> verify-smart: Go diff (${#AFFECTED_PKGS[@]} affected package(s))"
+echo "==> verify-smart: Go diff (${#DIRECT_PKGS[@]} direct, ${#AFFECTED_PKGS[@]} affected package(s))"
 ./scripts/proto-gate.sh --check
 ./scripts/version-check.sh
 make build vet
 CGO_ENABLED=0 go test "${AFFECTED_PKGS[@]}"
-go test -race "${AFFECTED_PKGS[@]}"
+if [[ "${VERIFY_RACE:-1}" != "0" ]]; then
+  if [[ "${VERIFY_FULL_RACE:-0}" == "1" ]]; then
+    go test -race "${AFFECTED_PKGS[@]}"
+  elif [[ "${#DIRECT_PKGS[@]}" -gt 0 ]]; then
+    go test -race "${DIRECT_PKGS[@]}"
+  fi
+fi
 make bin

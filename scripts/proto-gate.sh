@@ -62,6 +62,11 @@ generated="${tmp}/pkg/protocol/v1"
 matches_tree=0
 if diff -ru "${generated}" "${GEN_DIR}" >/dev/null 2>&1; then
   matches_tree=1
+elif git diff --quiet -- "${PROTO_DIR}/peerpolis/v1" 2>/dev/null \
+  && git diff --cached --quiet -- "${PROTO_DIR}/peerpolis/v1" 2>/dev/null \
+  && diff -ru -I '^//.*protoc[[:space:]]\+v[0-9]' "${generated}" "${GEN_DIR}" >/dev/null 2>&1; then
+  # Ignore patch-level protoc banner comment drift when .proto sources are untouched.
+  matches_tree=1
 fi
 
 if [[ "${MODE}" == "check" ]]; then

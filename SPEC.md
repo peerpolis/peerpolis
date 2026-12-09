@@ -1282,3 +1282,12 @@ Development is structured into seven incremental milestones. Each milestone prod
   * `youtubesource.Service.normalizeSelection` validates and deduplicates `TrackVideoIDs` via shared `normalizeTrackVideoIDs` and assigns a deterministic filesystem-safe `"tracks-<hash>"` target ID with `targetKind = "album"` when `AlbumID` is omitted.
   * Hermetic service and gRPC coverage in `internal/youtubesource/service_test.go` and `internal/api/m20_3_test.go`.
 * **Verification:** `TestStartDownloadTrackVideoIDsWithoutAlbumID`, `TestM20_3APIYouTubeRPCsHTTPStreamAndDiagnostics`, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
+
+### Milestone 23 (Core Repo): Diff-Aware Verification & Proto Gate Precision
+* **Goal:** Eliminate redundant `-race` runs on unaffected reverse-dependent packages, prevent transitive `TestImports` explosion, and ignore patch-level `protoc` banner comment drift when `.proto` contracts are unchanged.
+* **Packages & Scripts:** `scripts/verify-smart.sh`, `scripts/verify-smart-test.sh`, `scripts/proto-gate.sh`.
+* **Deliverables:**
+  * Separate transitive library `Imports` closure from 1-hop `TestImports`/`XTestImports` edges in `verify-smart.sh`, and run `-race` on `DIRECT_PKGS` during local diff verification (`VERIFY_FULL_RACE=1` or `VERIFY_FULL=1` retains full `-race` sweep).
+  * Ignore `// ... protoc v...` banner comment diffs in `proto-gate.sh` when `proto/peerpolis/v1` has no pending edits.
+  * Updated unit coverage in `scripts/verify-smart-test.sh`.
+* **Verification:** `make workflow-test`, `make proto-check`, `make version-check`, and `make verify` pass.

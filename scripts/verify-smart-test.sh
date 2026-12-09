@@ -7,7 +7,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
 
 DEMO="${tmp}/demo-core"
-mkdir -p "${DEMO}/scripts" "${DEMO}/docs" "${DEMO}/pkg/a" "${DEMO}/internal/b" "${DEMO}/internal/c/migrations"
+mkdir -p "${DEMO}/scripts" "${DEMO}/docs" "${DEMO}/pkg/a" "${DEMO}/internal/b" "${DEMO}/internal/c/migrations" "${DEMO}/internal/testconsumer" "${DEMO}/internal/downstream"
 git -C "${DEMO}" init -b main >/dev/null
 git -C "${DEMO}" config user.name "Verify Test"
 git -C "${DEMO}" config user.email "verify-test@example.invalid"
@@ -49,6 +49,33 @@ package c
 
 func Ok() bool { return true }
 EOF
+cat >"${DEMO}/internal/testconsumer/tc.go" <<'EOF'
+package testconsumer
+
+func Helper() int { return 7 }
+EOF
+cat >"${DEMO}/internal/testconsumer/tc_test.go" <<'EOF'
+package testconsumer
+
+import (
+	"testing"
+
+	"github.com/peerpolis/peerpolis/pkg/a"
+)
+
+func TestUsesA(t *testing.T) {
+	if a.Val() != 1 {
+		t.Fatal("bad")
+	}
+}
+EOF
+cat >"${DEMO}/internal/downstream/ds.go" <<'EOF'
+package downstream
+
+import "github.com/peerpolis/peerpolis/internal/testconsumer"
+
+func Call() int { return testconsumer.Helper() }
+EOF
 
 git -C "${DEMO}" add -A
 git -C "${DEMO}" commit -m "chore: base" >/dev/null
@@ -76,14 +103,17 @@ echo "0.2.0" > "${DEMO}/VERSION"
 git -C "${DEMO}" commit -am "chore: bump" >/dev/null
 assert_mode "mode=version" "version-only"
 
-# 3. Go diff computes direct + reverse closure (pkg/a -> internal/b, NOT internal/c)
+# 3. Go diff computes direct + library reverse closure + 1-hop TestImports ONLY (no transitive cascade through testconsumer's _test.go!)
 git -C "${DEMO}" checkout -b test-go main >/dev/null
 echo "// touch" >> "${DEMO}/pkg/a/a.go"
 git -C "${DEMO}" commit -am "feat(a): touch" >/dev/null
 out="$(cd "${DEMO}" && ./scripts/verify-smart.sh --explain)"
-[[ "${out}" == *"mode=diff-go count=2"* ]] || { echo "FAIL diff-go count: ${out}" >&2; exit 1; }
+[[ "${out}" == *"mode=diff-go count=3 direct=1"* ]] || { echo "FAIL diff-go count: ${out}" >&2; exit 1; }
+[[ "${out}" == *"direct=github.com/peerpolis/peerpolis/pkg/a"* ]] || { echo "FAIL missing direct pkg/a: ${out}" >&2; exit 1; }
 [[ "${out}" == *"pkg=github.com/peerpolis/peerpolis/pkg/a"* ]] || { echo "FAIL missing pkg/a: ${out}" >&2; exit 1; }
 [[ "${out}" == *"pkg=github.com/peerpolis/peerpolis/internal/b"* ]] || { echo "FAIL missing reverse dep internal/b: ${out}" >&2; exit 1; }
+[[ "${out}" == *"pkg=github.com/peerpolis/peerpolis/internal/testconsumer"* ]] || { echo "FAIL missing 1-hop test dep testconsumer: ${out}" >&2; exit 1; }
+[[ "${out}" != *"internal/downstream"* ]] || { echo "FAIL TestImports leaked transitively to downstream: ${out}" >&2; exit 1; }
 [[ "${out}" != *"internal/c"* ]] || { echo "FAIL unrelated internal/c included: ${out}" >&2; exit 1; }
 
 # 4. Embedded migration subdir maps upward to internal/c
