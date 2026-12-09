@@ -51,5 +51,8 @@ func youtubeConfigLines(cfg YouTubeConfig) [][2]string {
 		{"stream_url_ttl_seconds", strconv.FormatUint(cfg.StreamURLTTLSeconds, 10)},
 		{"rate_limit_per_minute", strconv.Itoa(cfg.RateLimitPerMinute)},
 		{"user_agent", quoteTOMLString(cfg.UserAgent)},
+		{"prefer_official_music", strconv.FormatBool(cfg.PreferOfficialMusic)},
+		{"reject_unofficial_live", strconv.FormatBool(cfg.RejectUnofficialLive)},
+		{"use_youtube_music_api", strconv.FormatBool(cfg.UseYouTubeMusicAPI)},
 	}
 }

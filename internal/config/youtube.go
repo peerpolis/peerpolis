@@ -46,9 +46,12 @@ type YouTubeConfig struct {
 	StreamURLTTLSeconds      uint64 `toml:"stream_url_ttl_seconds"`
 	RateLimitPerMinute       int    `toml:"rate_limit_per_minute"`
 	UserAgent                string `toml:"user_agent"`
+	PreferOfficialMusic      bool   `toml:"prefer_official_music"`
+	RejectUnofficialLive     bool   `toml:"reject_unofficial_live"`
+	UseYouTubeMusicAPI       bool   `toml:"use_youtube_music_api"`
 }
 
-// DefaultYouTubeConfig returns conservative defaults for Core M20.3.
+// DefaultYouTubeConfig returns conservative defaults for Core M20.3/M24.
 func DefaultYouTubeConfig() YouTubeConfig {
 	return YouTubeConfig{
 		Enabled:                  false,
@@ -69,6 +72,9 @@ func DefaultYouTubeConfig() YouTubeConfig {
 		StreamProxyEnabled:       true,
 		StreamURLTTLSeconds:      DefaultYouTubeStreamURLTTLSeconds,
 		RateLimitPerMinute:       DefaultYouTubeRateLimitPerMinute,
+		PreferOfficialMusic:      true,
+		RejectUnofficialLive:     true,
+		UseYouTubeMusicAPI:       true,
 	}
 }
 

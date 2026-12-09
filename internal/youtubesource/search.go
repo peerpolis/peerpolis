@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lrstanley/go-ytdlp"
+	"github.com/peerpolis/peerpolis/internal/config"
 )
 
 const (
@@ -60,11 +61,46 @@ func (s *Service) Search(ctx context.Context, req SearchRequest) (SearchResult, 
 	sctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	var candidates []Candidate
+	if cfg.UseYouTubeMusicAPI {
+		ytmTimeout := 6 * time.Second
+		if timeout < ytmTimeout {
+			ytmTimeout = timeout
+		}
+		ytmCtx, ytmCancel := context.WithTimeout(sctx, ytmTimeout)
+		ytmCands, ytmErr := s.searchYTM(ytmCtx, req, query, limit)
+		ytmCancel()
+		if ytmErr == nil && len(ytmCands) > 0 {
+			candidates = ytmCands
+		} else if ytmErr != nil && s.logger != nil {
+			s.logger.Debug("youtube music innertube search fallback", "err", ytmErr)
+		}
+	}
+
+	ranked := s.scoreAndFilterCandidates(ctx, req, cfg, candidates)
+	if len(ranked) == 0 && sctx.Err() == nil {
+		ytCands, err := s.searchYtDlp(sctx, cap.YtDlpPath, req, query, limit)
+		if err != nil {
+			s.recordSearchOutcome(false)
+			return SearchResult{}, err
+		}
+		ranked = s.scoreAndFilterCandidates(ctx, req, cfg, ytCands)
+	}
+
+	sortRankedCandidates(ranked, req.DurationMS)
+	if len(ranked) > limit {
+		ranked = ranked[:limit]
+	}
+
+	s.recordSearchOutcome(true)
+	return SearchResult{Candidates: ranked}, nil
+}
+
+func (s *Service) searchYtDlp(sctx context.Context, ytdlpPath string, req SearchRequest, query string, limit int) ([]Candidate, error) {
 	target := fmt.Sprintf("ytsearch%d:%s", limit, query)
-	infos, err := s.runMetadataQuery(sctx, cap.YtDlpPath, target, true, limit)
+	infos, err := s.runMetadataQuery(sctx, ytdlpPath, target, true, limit)
 	if err != nil {
-		s.recordSearchOutcome(false)
-		return SearchResult{}, err
+		return nil, err
 	}
 
 	leaves := ytdlp.FlattenExtractedInfo(infos)
@@ -83,7 +119,6 @@ func (s *Service) Search(ctx context.Context, req SearchRequest) (SearchResult, 
 		seen[cand.VideoID] = struct{}{}
 		candidates = append(candidates, cand)
 		if req.Kind != SearchKindAlbum && (cand.DurationMS == 0 || (cand.Artist == "" && cand.Album == "")) {
-			// Skip expensive watch?v= hydration for entries whose title does not plausibly match.
 			if wantTitle := normalizeToken(req.Title); wantTitle != "" {
 				candTitle := normalizeToken(cand.Title)
 				if candTitle != wantTitle && !strings.Contains(candTitle, wantTitle) &&
@@ -99,7 +134,7 @@ func (s *Service) Search(ctx context.Context, req SearchRequest) (SearchResult, 
 
 	// Stage 2: hydrate top shortlist entries lacking duration/album metadata.
 	if len(needsHydration) > 0 && sctx.Err() == nil {
-		hydrated := s.hydrateShortlist(sctx, cap.YtDlpPath, needsHydration)
+		hydrated := s.hydrateShortlist(sctx, ytdlpPath, needsHydration)
 		for i := range candidates {
 			if h, ok := hydrated[candidates[i].VideoID]; ok {
 				if h.DurationMS > 0 {
@@ -120,46 +155,95 @@ func (s *Service) Search(ctx context.Context, req SearchRequest) (SearchResult, 
 				if h.IsOfficialMusic {
 					candidates[i].IsOfficialMusic = true
 				}
+				if h.VideoType != "" {
+					candidates[i].VideoType = h.VideoType
+				}
 			}
 		}
 	}
+	return candidates, nil
+}
 
+func (s *Service) scoreAndFilterCandidates(ctx context.Context, req SearchRequest, cfg config.YouTubeConfig, candidates []Candidate) []Candidate {
+	if len(candidates) == 0 {
+		return nil
+	}
+	rejectUnofficialLive := cfg.RejectUnofficialLive && !req.IncludeUnofficial
 	ranked := make([]Candidate, 0, len(candidates))
+	hasOfficial := false
 	for _, cand := range candidates {
-		score, ok := ScoreCandidate(req, cand)
+		score, ok := ScoreCandidateWithConfig(req, cand, cfg.PreferOfficialMusic, rejectUnofficialLive)
 		if !ok {
 			continue
 		}
 		cand.MatchScore = score
-		s.annotateLibraryPresence(ctx, &cand)
-		if s.store != nil {
-			_ = s.store.UpsertItem(ctx, cand, s.now().Add(itemCacheTTL))
+		if isOfficialCandidate(cand) {
+			hasOfficial = true
 		}
 		ranked = append(ranked, cand)
 	}
 
+	if cfg.PreferOfficialMusic && !req.IncludeUnofficial && hasOfficial {
+		filtered := make([]Candidate, 0, len(ranked))
+		for _, cand := range ranked {
+			if isOfficialCandidate(cand) {
+				filtered = append(filtered, cand)
+			}
+		}
+		ranked = filtered
+	}
+
+	for i := range ranked {
+		s.annotateLibraryPresence(ctx, &ranked[i])
+		if s.store != nil && ranked[i].VideoID != "" {
+			_ = s.store.UpsertItem(ctx, ranked[i], s.now().Add(itemCacheTTL))
+		}
+	}
+	return ranked
+}
+
+func isOfficialCandidate(cand Candidate) bool {
+	return cand.IsOfficialMusic || cand.OfficialAlbum || cand.VideoType == VideoTypeATV || cand.VideoType == VideoTypeOMV
+}
+
+func videoTypeRank(vt string) int {
+	switch vt {
+	case VideoTypeATV:
+		return 3
+	case VideoTypeOMV:
+		return 2
+	default:
+		return 1
+	}
+}
+
+func sortRankedCandidates(ranked []Candidate, wantDurationMS int64) {
 	sort.SliceStable(ranked, func(i, j int) bool {
 		if ranked[i].MatchScore != ranked[j].MatchScore {
 			return ranked[i].MatchScore > ranked[j].MatchScore
 		}
+		vi, vj := videoTypeRank(ranked[i].VideoType), videoTypeRank(ranked[j].VideoType)
+		if vi != vj {
+			return vi > vj
+		}
+		if ranked[i].OfficialAlbum != ranked[j].OfficialAlbum {
+			return ranked[i].OfficialAlbum
+		}
 		if ranked[i].IsOfficialMusic != ranked[j].IsOfficialMusic {
 			return ranked[i].IsOfficialMusic
 		}
-		if req.DurationMS > 0 && ranked[i].DurationMS > 0 && ranked[j].DurationMS > 0 {
-			di := absInt64(ranked[i].DurationMS - req.DurationMS)
-			dj := absInt64(ranked[j].DurationMS - req.DurationMS)
+		if wantDurationMS > 0 && ranked[i].DurationMS > 0 && ranked[j].DurationMS > 0 {
+			di := absInt64(ranked[i].DurationMS - wantDurationMS)
+			dj := absInt64(ranked[j].DurationMS - wantDurationMS)
 			if di != dj {
 				return di < dj
 			}
 		}
-		return ranked[i].VideoID < ranked[j].VideoID
+		if ranked[i].VideoID != ranked[j].VideoID {
+			return ranked[i].VideoID < ranked[j].VideoID
+		}
+		return ranked[i].AlbumID < ranked[j].AlbumID
 	})
-	if len(ranked) > limit {
-		ranked = ranked[:limit]
-	}
-
-	s.recordSearchOutcome(true)
-	return SearchResult{Candidates: ranked}, nil
 }
 
 // GetAlbum fetches a YouTube Music album/playlist tracklist by album/playlist ID.
@@ -184,6 +268,28 @@ func (s *Service) GetAlbum(ctx context.Context, albumID string) (Album, error) {
 	}
 	sctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+
+	if cfg.UseYouTubeMusicAPI && (strings.HasPrefix(cleanID, "MPREb_") || strings.HasPrefix(cleanID, "OLAK")) {
+		ytmTimeout := 8 * time.Second
+		if timeout < ytmTimeout {
+			ytmTimeout = timeout
+		}
+		ytmCtx, ytmCancel := context.WithTimeout(sctx, ytmTimeout)
+		album, ytmErr := s.browseYTMAlbum(ytmCtx, cleanID)
+		ytmCancel()
+		if ytmErr == nil && len(album.Tracks) > 0 {
+			for i := range album.Tracks {
+				s.annotateLibraryPresence(ctx, &album.Tracks[i])
+				if s.store != nil {
+					_ = s.store.UpsertItem(ctx, album.Tracks[i], s.now().Add(itemCacheTTL))
+				}
+			}
+			return album, nil
+		}
+		if ytmErr != nil && s.logger != nil {
+			s.logger.Debug("youtube music innertube album browse fallback", "album_id", cleanID, "err", ytmErr)
+		}
+	}
 
 	playlistURL := "https://music.youtube.com/playlist?list=" + cleanID
 	infos, err := s.runMetadataQuery(sctx, cap.YtDlpPath, playlistURL, true, maxAlbumPlaylistEntries)

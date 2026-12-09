@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -25,6 +26,8 @@ import (
 type Service struct {
 	cfg        func() config.YouTubeConfig
 	http       *httpsource.Client
+	ytmBaseURL string
+	ytmHTTP    *http.Client
 	store      *Store
 	library    *library.Service
 	binary     *BinaryManager

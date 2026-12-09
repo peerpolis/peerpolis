@@ -237,6 +237,27 @@ func TestM20_3APIYouTubeRPCsHTTPStreamAndDiagnostics(t *testing.T) {
 	if perTrackJob == nil || perTrackJob.GetJob().GetState() != pbv1.YouTubeJobState_YOUTUBE_JOB_STATE_READY || perTrackJob.GetJob().GetCompletedCount() != 2 {
 		t.Fatalf("per-track album job did not reach READY: %+v", perTrackJob)
 	}
+
+	// M24 config defaults + RPC fields round-trip cleanly and SearchYouTube populates video_type.
+	cfgResp, cfgErr := srv.GetYouTubeConfig(ctx, &pbv1.GetYouTubeConfigRequest{})
+	if cfgErr != nil {
+		t.Fatalf("GetYouTubeConfig: %v", cfgErr)
+	}
+	if !cfgResp.GetConfig().GetPreferOfficialMusic() || !cfgResp.GetConfig().GetRejectUnofficialLive() || !cfgResp.GetConfig().GetUseYoutubeMusicApi() {
+		t.Fatalf("expected M24 defaults true in GetYouTubeConfig, got %+v", cfgResp.GetConfig())
+	}
+	searchM24, sErr := srv.SearchYouTube(ctx, &pbv1.SearchYouTubeRequest{
+		Kind:       pbv1.YouTubeSearchKind_YOUTUBE_SEARCH_KIND_TRACK,
+		Title:      "Midnight Echoes",
+		Artist:     "The Nighthawks",
+		DurationMs: 210_000,
+	})
+	if sErr != nil || len(searchM24.GetCandidates()) == 0 {
+		t.Fatalf("SearchYouTube M24: candidates=%d err=%v", len(searchM24.GetCandidates()), sErr)
+	}
+	if searchM24.GetCandidates()[0].GetVideoType() == "" {
+		t.Fatalf("expected non-empty video_type on M24 SearchYouTube candidate, got %+v", searchM24.GetCandidates()[0])
+	}
 }
 
 type youtubeAPIDiagAdapter struct {

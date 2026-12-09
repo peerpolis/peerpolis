@@ -19,6 +19,9 @@ func TestYouTubeConfigNormalizeAndValidate(t *testing.T) {
 	if cfg.YouTube.PreferredFormat != DefaultYouTubePreferredFormat {
 		t.Fatalf("PreferredFormat = %q, want %q", cfg.YouTube.PreferredFormat, DefaultYouTubePreferredFormat)
 	}
+	if !cfg.YouTube.PreferOfficialMusic || !cfg.YouTube.RejectUnofficialLive || !cfg.YouTube.UseYouTubeMusicAPI {
+		t.Fatalf("expected M24 official music defaults enabled, got %+v", cfg.YouTube)
+	}
 
 	badRel := cfg
 	badRel.YouTube.BinaryPath = "relative/yt-dlp"
@@ -60,6 +63,9 @@ func TestPatchYouTubeConfigFilePreservesCommentsAndOtherTables(t *testing.T) {
 	yt.Enabled = true
 	yt.PreferredFormat = "opus"
 	yt.SearchLimit = 12
+	yt.PreferOfficialMusic = false
+	yt.RejectUnofficialLive = false
+	yt.UseYouTubeMusicAPI = true
 	if err := PatchYouTubeConfigFile(path, yt); err != nil {
 		t.Fatalf("PatchYouTubeConfigFile: %v", err)
 	}
@@ -78,6 +84,9 @@ func TestPatchYouTubeConfigFilePreservesCommentsAndOtherTables(t *testing.T) {
 	}
 	if !loaded.YouTube.Enabled || loaded.YouTube.PreferredFormat != "opus" || loaded.YouTube.SearchLimit != 12 {
 		t.Fatalf("unexpected loaded YouTube config: %+v", loaded.YouTube)
+	}
+	if loaded.YouTube.PreferOfficialMusic || loaded.YouTube.RejectUnofficialLive || !loaded.YouTube.UseYouTubeMusicAPI {
+		t.Fatalf("unexpected M24 YouTube flags after reload: %+v", loaded.YouTube)
 	}
 	if !loaded.Library.AutoPromote || loaded.Library.AutoPromoteMaxTotalBytes != 21474836480 {
 		t.Fatalf("expected [library] preserved, got: %+v", loaded.Library)

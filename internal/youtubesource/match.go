@@ -12,11 +12,23 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+const (
+	// VideoTypeATV identifies an official YouTube Music Art Track (" - Topic" / studio audio).
+	VideoTypeATV = "atv"
+	// VideoTypeOMV identifies an official music video (artist channel / VEVO / label).
+	VideoTypeOMV = "omv"
+	// VideoTypeUGC identifies user-generated or unverified uploads.
+	VideoTypeUGC = "ugc"
+)
+
 var (
 	videoIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
 	albumIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{2,64}$`)
 
 	noiseTagRe = regexp.MustCompile(`(?i)[\(\[](?:official\s+(?:music\s+|hd\s+|4k\s+)?(?:audio|video|visualizer|lyric\s*video)|(?:music|lyric)\s+video|(?:v[íi]deo|clipe|[áa]udio)\s+oficial|lyrics?|audio(?:\s+only)?|hd|4k|hq|explicit|remaster(?:ed)?(?:\s+\d{4})?|topic)[\)\]]`)
+
+	liveVersionRe = regexp.MustCompile(`(?i)(?:^|[\s\(\[\-\/\|])(?:live(?:\s+(?:at|in|from|on|session|performance|version|recording))?|ao\s+vivo|en\s+vivo|in\s+concert|concert|festival|unplugged|mtv\s+unplugged|bootleg|fancam|audience\s+recording|tiny\s+desk)(?:$|[\s\)\]\-\/\|])`)
+	derivativeRe  = regexp.MustCompile(`(?i)(?:^|[\s\(\[\-\/\|])(?:cover|karaoke|instrumental|tribute|nightcore|slowed(?:\s*\+\s*reverb)?|sped\s+up|8d\s+audio|bass\s+boosted|acoustic\s+cover|piano\s+cover|guitar\s+cover)(?:$|[\s\)\]\-\/\|])`)
 )
 
 const (
@@ -239,6 +251,13 @@ func candidateFromExtracted(info *ytdlp.ExtractedInfo) (Candidate, bool) {
 	formats := collectAudioFormatLabels(info)
 	thumb := sanitizeThumbnailURL(info.ThumbnailURL())
 
+	videoType := VideoTypeUGC
+	if isTopicChannel {
+		videoType = VideoTypeATV
+	} else if isOfficial {
+		videoType = VideoTypeOMV
+	}
+
 	return Candidate{
 		VideoID:          vid,
 		AlbumID:          derefStr(info.PlaylistID),
@@ -251,6 +270,7 @@ func candidateFromExtracted(info *ytdlp.ExtractedInfo) (Candidate, bool) {
 		DurationMS:       durationMS,
 		ThumbnailURL:     thumb,
 		IsOfficialMusic:  isOfficial,
+		VideoType:        videoType,
 		AvailableFormats: formats,
 	}, true
 }
@@ -322,6 +342,15 @@ func collectAudioFormatLabels(info *ytdlp.ExtractedInfo) []string {
 // ScoreCandidate computes a deterministic 0..100 match score and reports whether
 // the candidate passes hard quality/duration gates for req.
 func ScoreCandidate(req SearchRequest, cand Candidate) (float64, bool) {
+	return ScoreCandidateWithConfig(req, cand, true, !req.IncludeUnofficial)
+}
+
+// ScoreCandidateWithConfig computes a deterministic 0..100 match score with explicit
+// policy toggles for official-music preference and unofficial live/derivative filtering.
+func ScoreCandidateWithConfig(req SearchRequest, cand Candidate, preferOfficial, rejectUnofficialLive bool) (float64, bool) {
+	if rejectUnofficialLive && !req.IncludeUnofficial && isUnofficialLiveOrDerivativeMismatch(req, cand) {
+		return 0, false
+	}
 	if req.Kind != SearchKindAlbum && cand.DurationMS > 0 {
 		if cand.DurationMS < minTrackDurationMS {
 			return 0, false
@@ -430,9 +459,22 @@ func ScoreCandidate(req SearchRequest, cand Candidate) (float64, bool) {
 		}
 	}
 
-	// Official / Topic music signal (up to 10 pts).
+	// Official / Topic music signal and YouTube Music tier preference.
 	if cand.IsOfficialMusic {
 		score += 10
+	}
+	if preferOfficial {
+		switch cand.VideoType {
+		case VideoTypeATV:
+			score += 12
+		case VideoTypeOMV:
+			score += 4
+		case VideoTypeUGC:
+			score -= 6
+		}
+		if cand.OfficialAlbum {
+			score += 8
+		}
 	}
 
 	if score < 0 {
@@ -442,6 +484,18 @@ func ScoreCandidate(req SearchRequest, cand Candidate) (float64, bool) {
 		score = 100
 	}
 	return math.Round(score*10) / 10, true
+}
+
+func isUnofficialLiveOrDerivativeMismatch(req SearchRequest, cand Candidate) bool {
+	reqText := strings.Join([]string{req.Title, req.Album, req.Query}, " ")
+	candText := strings.Join([]string{cand.Title, cand.Album}, " ")
+	if !liveVersionRe.MatchString(reqText) && liveVersionRe.MatchString(candText) {
+		return true
+	}
+	if !derivativeRe.MatchString(reqText) && derivativeRe.MatchString(candText) {
+		return true
+	}
+	return false
 }
 
 func tokenOverlapRatio(a, b string) float64 {

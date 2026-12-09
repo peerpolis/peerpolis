@@ -97,13 +97,14 @@ func (s *GRPCServer) SearchYouTube(ctx context.Context, req *pbv1.SearchYouTubeR
 		kind = youtubesource.SearchKindAlbum
 	}
 	res, err := svc.Search(ctx, youtubesource.SearchRequest{
-		Query:      req.GetQuery(),
-		Artist:     req.GetArtist(),
-		Album:      req.GetAlbum(),
-		Title:      req.GetTitle(),
-		DurationMS: int64(req.GetDurationMs()),
-		Kind:       kind,
-		Limit:      int(req.GetLimit()),
+		Query:             req.GetQuery(),
+		Artist:            req.GetArtist(),
+		Album:             req.GetAlbum(),
+		Title:             req.GetTitle(),
+		DurationMS:        int64(req.GetDurationMs()),
+		Kind:              kind,
+		Limit:             int(req.GetLimit()),
+		IncludeUnofficial: req.GetIncludeUnofficial(),
 	})
 	if err != nil {
 		return nil, mapYouTubeError("search youtube", err)
@@ -361,7 +362,7 @@ func (s *GRPCServer) SetYouTubeConfig(_ context.Context, req *pbv1.SetYouTubeCon
 	if strings.TrimSpace(s.youtubeConfigPath) == "" {
 		return nil, status.Error(codes.FailedPrecondition, "set youtube config: config path is unavailable")
 	}
-	cfg := youtubeConfigFromProto(req.GetConfig())
+	cfg := youtubeConfigFromProto(req.GetConfig(), svc.Config())
 	cfg.Normalize()
 	if err := cfg.Validate(); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "set youtube config: %v", err)
@@ -421,6 +422,8 @@ func youtubeCandidateToProto(c youtubesource.Candidate) *pbv1.YouTubeCandidate {
 		DurationMs:       uint64(maxInt64(c.DurationMS)),
 		ThumbnailUrl:     c.ThumbnailURL,
 		IsOfficialMusic:  c.IsOfficialMusic,
+		VideoType:        c.VideoType,
+		OfficialAlbum:    c.OfficialAlbum,
 		MatchScore:       c.MatchScore,
 		AvailableFormats: append([]string(nil), c.AvailableFormats...),
 		InLibrary:        c.InLibrary,
@@ -541,10 +544,17 @@ func youtubeConfigToProto(c config.YouTubeConfig, autoCacheTotal uint64) *pbv1.Y
 		RateLimitPerMinute:       uint32(c.RateLimitPerMinute),
 		UserAgent:                c.UserAgent,
 		AutoCacheMaxTotalBytes:   autoCacheTotal,
+		PreferOfficialMusic:      protoBoolPtr(c.PreferOfficialMusic),
+		RejectUnofficialLive:     protoBoolPtr(c.RejectUnofficialLive),
+		UseYoutubeMusicApi:       protoBoolPtr(c.UseYouTubeMusicAPI),
 	}
 }
 
-func youtubeConfigFromProto(p *pbv1.YouTubeConfig) config.YouTubeConfig {
+func protoBoolPtr(v bool) *bool {
+	return &v
+}
+
+func youtubeConfigFromProto(p *pbv1.YouTubeConfig, cur config.YouTubeConfig) config.YouTubeConfig {
 	c := config.YouTubeConfig{
 		Enabled:                  p.GetEnabled(),
 		BinaryPath:               p.GetBinaryPath(),
@@ -567,6 +577,18 @@ func youtubeConfigFromProto(p *pbv1.YouTubeConfig) config.YouTubeConfig {
 		StreamURLTTLSeconds:      p.GetStreamUrlTtlSeconds(),
 		RateLimitPerMinute:       int(p.GetRateLimitPerMinute()),
 		UserAgent:                p.GetUserAgent(),
+		PreferOfficialMusic:      cur.PreferOfficialMusic,
+		RejectUnofficialLive:     cur.RejectUnofficialLive,
+		UseYouTubeMusicAPI:       cur.UseYouTubeMusicAPI,
+	}
+	if p.PreferOfficialMusic != nil {
+		c.PreferOfficialMusic = p.GetPreferOfficialMusic()
+	}
+	if p.RejectUnofficialLive != nil {
+		c.RejectUnofficialLive = p.GetRejectUnofficialLive()
+	}
+	if p.UseYoutubeMusicApi != nil {
+		c.UseYouTubeMusicAPI = p.GetUseYoutubeMusicApi()
 	}
 	c.Normalize()
 	return c

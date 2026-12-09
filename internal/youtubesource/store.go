@@ -39,8 +39,9 @@ func (s *Store) UpsertItem(ctx context.Context, cand Candidate, expiresAt time.T
 	_, err = s.db.SQL().ExecContext(ctx, `
 		INSERT INTO youtube_items (
 			video_id, album_id, title, artist, album, track_no, disc_no, year,
-			duration_ms, thumbnail_url, is_official_music, formats_json, fetched_at_ms, expires_at_ms
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			duration_ms, thumbnail_url, is_official_music, video_type, official_album,
+			formats_json, fetched_at_ms, expires_at_ms
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(video_id) DO UPDATE SET
 			album_id = excluded.album_id,
 			title = excluded.title,
@@ -52,12 +53,15 @@ func (s *Store) UpsertItem(ctx context.Context, cand Candidate, expiresAt time.T
 			duration_ms = excluded.duration_ms,
 			thumbnail_url = excluded.thumbnail_url,
 			is_official_music = excluded.is_official_music,
+			video_type = excluded.video_type,
+			official_album = excluded.official_album,
 			formats_json = excluded.formats_json,
 			fetched_at_ms = excluded.fetched_at_ms,
 			expires_at_ms = excluded.expires_at_ms`,
 		cand.VideoID, cand.AlbumID, cand.Title, cand.Artist, cand.Album,
 		cand.TrackNo, cand.DiscNo, cand.Year, cand.DurationMS, cand.ThumbnailURL,
-		boolInt(cand.IsOfficialMusic), string(formatsJSON), now.UnixMilli(), expiresAt.UTC().UnixMilli(),
+		boolInt(cand.IsOfficialMusic), cand.VideoType, boolInt(cand.OfficialAlbum),
+		string(formatsJSON), now.UnixMilli(), expiresAt.UTC().UnixMilli(),
 	)
 	return err
 }
@@ -68,15 +72,17 @@ func (s *Store) GetItem(ctx context.Context, videoID string, now time.Time) (Can
 		return Candidate{}, false, nil
 	}
 	var c Candidate
-	var official int
+	var official, officialAlb int
 	var formatsRaw string
 	var expiresMS int64
 	err := s.db.SQL().QueryRowContext(ctx, `
 		SELECT video_id, album_id, title, artist, album, track_no, disc_no, year,
-		       duration_ms, thumbnail_url, is_official_music, formats_json, expires_at_ms
+		       duration_ms, thumbnail_url, is_official_music, video_type, official_album,
+		       formats_json, expires_at_ms
 		FROM youtube_items WHERE video_id = ?`, videoID).
 		Scan(&c.VideoID, &c.AlbumID, &c.Title, &c.Artist, &c.Album, &c.TrackNo, &c.DiscNo,
-			&c.Year, &c.DurationMS, &c.ThumbnailURL, &official, &formatsRaw, &expiresMS)
+			&c.Year, &c.DurationMS, &c.ThumbnailURL, &official, &c.VideoType, &officialAlb,
+			&formatsRaw, &expiresMS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Candidate{}, false, nil
 	}
@@ -87,6 +93,7 @@ func (s *Store) GetItem(ctx context.Context, videoID string, now time.Time) (Can
 		return Candidate{}, false, nil
 	}
 	c.IsOfficialMusic = official != 0
+	c.OfficialAlbum = officialAlb != 0
 	_ = json.Unmarshal([]byte(formatsRaw), &c.AvailableFormats)
 	return c, true, nil
 }

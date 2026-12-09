@@ -128,6 +128,8 @@ type Candidate struct {
 	DurationMS       int64
 	ThumbnailURL     string
 	IsOfficialMusic  bool
+	VideoType        string // atv | omv | ugc | ""
+	OfficialAlbum    bool
 	MatchScore       float64
 	AvailableFormats []string
 	InLibrary        bool
@@ -165,13 +167,14 @@ type TrackHint struct {
 
 // SearchRequest describes a track or album search.
 type SearchRequest struct {
-	Query      string
-	Artist     string
-	Album      string
-	Title      string
-	DurationMS int64
-	Kind       SearchKind
-	Limit      int
+	Query             string
+	Artist            string
+	Album             string
+	Title             string
+	DurationMS        int64
+	Kind              SearchKind
+	Limit             int
+	IncludeUnofficial bool
 }
 
 // SearchResult returns ranked candidates and an optional non-fatal warning.

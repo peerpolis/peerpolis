@@ -21783,6 +21783,8 @@ type YouTubeCandidate struct {
 	SampleRateHz     uint32                 `protobuf:"varint,18,opt,name=sample_rate_hz,json=sampleRateHz,proto3" json:"sample_rate_hz,omitempty"`
 	BitDepth         uint32                 `protobuf:"varint,19,opt,name=bit_depth,json=bitDepth,proto3" json:"bit_depth,omitempty"`
 	Channels         uint32                 `protobuf:"varint,20,opt,name=channels,proto3" json:"channels,omitempty"`
+	VideoType        string                 `protobuf:"bytes,21,opt,name=video_type,json=videoType,proto3" json:"video_type,omitempty"` // atv | omv | ugc | ""
+	OfficialAlbum    bool                   `protobuf:"varint,22,opt,name=official_album,json=officialAlbum,proto3" json:"official_album,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -21955,6 +21957,20 @@ func (x *YouTubeCandidate) GetChannels() uint32 {
 		return x.Channels
 	}
 	return 0
+}
+
+func (x *YouTubeCandidate) GetVideoType() string {
+	if x != nil {
+		return x.VideoType
+	}
+	return ""
+}
+
+func (x *YouTubeCandidate) GetOfficialAlbum() bool {
+	if x != nil {
+		return x.OfficialAlbum
+	}
+	return false
 }
 
 type YouTubeAlbum struct {
@@ -22158,16 +22174,17 @@ func (x *YouTubeTrackHint) GetDurationMs() uint64 {
 }
 
 type SearchYouTubeRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Query         string                 `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
-	Artist        string                 `protobuf:"bytes,2,opt,name=artist,proto3" json:"artist,omitempty"`
-	Album         string                 `protobuf:"bytes,3,opt,name=album,proto3" json:"album,omitempty"`
-	Title         string                 `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
-	DurationMs    uint64                 `protobuf:"varint,5,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
-	Kind          YouTubeSearchKind      `protobuf:"varint,6,opt,name=kind,proto3,enum=peerpolis.v1.YouTubeSearchKind" json:"kind,omitempty"`
-	Limit         uint32                 `protobuf:"varint,7,opt,name=limit,proto3" json:"limit,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Query             string                 `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
+	Artist            string                 `protobuf:"bytes,2,opt,name=artist,proto3" json:"artist,omitempty"`
+	Album             string                 `protobuf:"bytes,3,opt,name=album,proto3" json:"album,omitempty"`
+	Title             string                 `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
+	DurationMs        uint64                 `protobuf:"varint,5,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
+	Kind              YouTubeSearchKind      `protobuf:"varint,6,opt,name=kind,proto3,enum=peerpolis.v1.YouTubeSearchKind" json:"kind,omitempty"`
+	Limit             uint32                 `protobuf:"varint,7,opt,name=limit,proto3" json:"limit,omitempty"`
+	IncludeUnofficial bool                   `protobuf:"varint,8,opt,name=include_unofficial,json=includeUnofficial,proto3" json:"include_unofficial,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *SearchYouTubeRequest) Reset() {
@@ -22247,6 +22264,13 @@ func (x *SearchYouTubeRequest) GetLimit() uint32 {
 		return x.Limit
 	}
 	return 0
+}
+
+func (x *SearchYouTubeRequest) GetIncludeUnofficial() bool {
+	if x != nil {
+		return x.IncludeUnofficial
+	}
+	return false
 }
 
 type SearchYouTubeResponse struct {
@@ -23741,6 +23765,9 @@ type YouTubeConfig struct {
 	RateLimitPerMinute       uint32                 `protobuf:"varint,20,opt,name=rate_limit_per_minute,json=rateLimitPerMinute,proto3" json:"rate_limit_per_minute,omitempty"`
 	UserAgent                string                 `protobuf:"bytes,21,opt,name=user_agent,json=userAgent,proto3" json:"user_agent,omitempty"`
 	AutoCacheMaxTotalBytes   uint64                 `protobuf:"varint,22,opt,name=auto_cache_max_total_bytes,json=autoCacheMaxTotalBytes,proto3" json:"auto_cache_max_total_bytes,omitempty"` // read-only unified [library] budget mirror
+	PreferOfficialMusic      *bool                  `protobuf:"varint,23,opt,name=prefer_official_music,json=preferOfficialMusic,proto3,oneof" json:"prefer_official_music,omitempty"`
+	RejectUnofficialLive     *bool                  `protobuf:"varint,24,opt,name=reject_unofficial_live,json=rejectUnofficialLive,proto3,oneof" json:"reject_unofficial_live,omitempty"`
+	UseYoutubeMusicApi       *bool                  `protobuf:"varint,25,opt,name=use_youtube_music_api,json=useYoutubeMusicApi,proto3,oneof" json:"use_youtube_music_api,omitempty"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -23927,6 +23954,27 @@ func (x *YouTubeConfig) GetAutoCacheMaxTotalBytes() uint64 {
 		return x.AutoCacheMaxTotalBytes
 	}
 	return 0
+}
+
+func (x *YouTubeConfig) GetPreferOfficialMusic() bool {
+	if x != nil && x.PreferOfficialMusic != nil {
+		return *x.PreferOfficialMusic
+	}
+	return false
+}
+
+func (x *YouTubeConfig) GetRejectUnofficialLive() bool {
+	if x != nil && x.RejectUnofficialLive != nil {
+		return *x.RejectUnofficialLive
+	}
+	return false
+}
+
+func (x *YouTubeConfig) GetUseYoutubeMusicApi() bool {
+	if x != nil && x.UseYoutubeMusicApi != nil {
+		return *x.UseYoutubeMusicApi
+	}
+	return false
 }
 
 type GetYouTubeConfigRequest struct {
@@ -25968,7 +26016,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\vbinary_path\x18\x03 \x01(\tR\n" +
 	"binaryPath\x12)\n" +
 	"\x10ffmpeg_available\x18\x04 \x01(\bR\x0fffmpegAvailable\x12\x18\n" +
-	"\amessage\x18\x05 \x01(\tR\amessage\"\xf9\x04\n" +
+	"\amessage\x18\x05 \x01(\tR\amessage\"\xbf\x05\n" +
 	"\x10YouTubeCandidate\x12\x19\n" +
 	"\bvideo_id\x18\x01 \x01(\tR\avideoId\x12\x19\n" +
 	"\balbum_id\x18\x02 \x01(\tR\aalbumId\x12\x14\n" +
@@ -25993,7 +26041,10 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\fbitrate_kbps\x18\x11 \x01(\rR\vbitrateKbps\x12$\n" +
 	"\x0esample_rate_hz\x18\x12 \x01(\rR\fsampleRateHz\x12\x1b\n" +
 	"\tbit_depth\x18\x13 \x01(\rR\bbitDepth\x12\x1a\n" +
-	"\bchannels\x18\x14 \x01(\rR\bchannels\"\xe9\x01\n" +
+	"\bchannels\x18\x14 \x01(\rR\bchannels\x12\x1d\n" +
+	"\n" +
+	"video_type\x18\x15 \x01(\tR\tvideoType\x12%\n" +
+	"\x0eofficial_album\x18\x16 \x01(\bR\rofficialAlbum\"\xe9\x01\n" +
 	"\fYouTubeAlbum\x12\x19\n" +
 	"\balbum_id\x18\x01 \x01(\tR\aalbumId\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x16\n" +
@@ -26013,7 +26064,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\adisc_no\x18\a \x01(\rR\x06discNo\x12\x12\n" +
 	"\x04year\x18\b \x01(\rR\x04year\x12\x1f\n" +
 	"\vduration_ms\x18\t \x01(\x04R\n" +
-	"durationMs\"\xdc\x01\n" +
+	"durationMs\"\x8b\x02\n" +
 	"\x14SearchYouTubeRequest\x12\x14\n" +
 	"\x05query\x18\x01 \x01(\tR\x05query\x12\x16\n" +
 	"\x06artist\x18\x02 \x01(\tR\x06artist\x12\x14\n" +
@@ -26022,7 +26073,8 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\vduration_ms\x18\x05 \x01(\x04R\n" +
 	"durationMs\x123\n" +
 	"\x04kind\x18\x06 \x01(\x0e2\x1f.peerpolis.v1.YouTubeSearchKindR\x04kind\x12\x14\n" +
-	"\x05limit\x18\a \x01(\rR\x05limit\"q\n" +
+	"\x05limit\x18\a \x01(\rR\x05limit\x12-\n" +
+	"\x12include_unofficial\x18\b \x01(\bR\x11includeUnofficial\"q\n" +
 	"\x15SearchYouTubeResponse\x12>\n" +
 	"\n" +
 	"candidates\x18\x01 \x03(\v2\x1e.peerpolis.v1.YouTubeCandidateR\n" +
@@ -26157,7 +26209,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12*\n" +
 	"\x03job\x18\x02 \x01(\v2\x18.peerpolis.v1.YouTubeJobR\x03job\x122\n" +
 	"\x05files\x18\x03 \x03(\v2\x1c.peerpolis.v1.YouTubeJobFileR\x05files\x12!\n" +
-	"\ftimestamp_ms\x18\x04 \x01(\x03R\vtimestampMs\"\xee\a\n" +
+	"\ftimestamp_ms\x18\x04 \x01(\x03R\vtimestampMs\"\xe9\t\n" +
 	"\rYouTubeConfig\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x1f\n" +
 	"\vbinary_path\x18\x02 \x01(\tR\n" +
@@ -26185,7 +26237,13 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\x15rate_limit_per_minute\x18\x14 \x01(\rR\x12rateLimitPerMinute\x12\x1d\n" +
 	"\n" +
 	"user_agent\x18\x15 \x01(\tR\tuserAgent\x12:\n" +
-	"\x1aauto_cache_max_total_bytes\x18\x16 \x01(\x04R\x16autoCacheMaxTotalBytes\"\x19\n" +
+	"\x1aauto_cache_max_total_bytes\x18\x16 \x01(\x04R\x16autoCacheMaxTotalBytes\x127\n" +
+	"\x15prefer_official_music\x18\x17 \x01(\bH\x00R\x13preferOfficialMusic\x88\x01\x01\x129\n" +
+	"\x16reject_unofficial_live\x18\x18 \x01(\bH\x01R\x14rejectUnofficialLive\x88\x01\x01\x126\n" +
+	"\x15use_youtube_music_api\x18\x19 \x01(\bH\x02R\x12useYoutubeMusicApi\x88\x01\x01B\x18\n" +
+	"\x16_prefer_official_musicB\x19\n" +
+	"\x17_reject_unofficial_liveB\x18\n" +
+	"\x16_use_youtube_music_api\"\x19\n" +
 	"\x17GetYouTubeConfigRequest\"\x8c\x01\n" +
 	"\x18GetYouTubeConfigResponse\x123\n" +
 	"\x06config\x18\x01 \x01(\v2\x1b.peerpolis.v1.YouTubeConfigR\x06config\x12\x1f\n" +
@@ -27386,6 +27444,7 @@ func file_peerpolis_v1_api_proto_init() {
 	}
 	file_peerpolis_v1_core_proto_init()
 	file_peerpolis_v1_api_proto_msgTypes[143].OneofWrappers = []any{}
+	file_peerpolis_v1_api_proto_msgTypes[289].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

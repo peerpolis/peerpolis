@@ -1291,3 +1291,14 @@ Development is structured into seven incremental milestones. Each milestone prod
   * Ignore `// ... protoc v...` banner comment diffs in `proto-gate.sh` when `proto/peerpolis/v1` has no pending edits.
   * Updated unit coverage in `scripts/verify-smart-test.sh`.
 * **Verification:** `make workflow-test`, `make proto-check`, `make version-check`, and `make verify` pass.
+
+### Milestone 24 (Core Repo): YouTube Music Official Sourcing, Album Browse & Live/UGC Filtering
+* **Goal:** Prioritize official YouTube Music Art Tracks (`MUSIC_VIDEO_TYPE_ATV` / `- Topic`) and official album releases (`MPREb_` / `OLAK5uy_`) over user-uploaded/live bootleg videos using a pure-Go InnerTube `WEB_REMIX` client with seamless `yt-dlp` fallback.
+* **Proto & Schema:** `proto/peerpolis/v1/api.proto` (`YouTubeCandidate.video_type`, `official_album`; `SearchYouTubeRequest.include_unofficial`; `YouTubeConfig.prefer_official_music`, `reject_unofficial_live`, `use_youtube_music_api`) and SQLite migration `014_youtube_official.sql` adding `video_type` and `official_album` to `youtube_items`.
+* **Packages:** `internal/youtubesource/`, `internal/api/`, `internal/config/`, `internal/storage/`.
+* **Deliverables:**
+  * `internal/youtubesource/innertube.go`: Pure-Go InnerTube `WEB_REMIX` `search` (Songs & Albums) and `browse` (`MPREb_` & `OLAK5uy_` official tracklists) with host/size hardening and automatic `yt-dlp` fallback.
+  * `internal/youtubesource/match.go` & `search.go`: `ScoreCandidateWithConfig`, `VideoTypeATV`/`VideoTypeOMV`/`VideoTypeUGC` classification, studio-vs-live/derivative mismatch filtering, and UGC suppression when official tracks exist (`PreferOfficialMusic`, `!IncludeUnofficial`).
+  * `internal/config/youtube.go` & `youtube_patch.go`: Configurable defaults (`prefer_official_music = true`, `reject_unofficial_live = true`, `use_youtube_music_api = true`).
+  * Hermetic test coverage in `internal/youtubesource/innertube_test.go`, `internal/config/youtube_patch_test.go`, and `internal/api/m20_3_test.go`.
+* **Verification:** Targeted `youtubesource`/`config`/`api` tests, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.

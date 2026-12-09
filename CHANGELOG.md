@@ -20,6 +20,24 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 
 
+## [0.39.0] - 2026-12-08
+
+### Milestone
+
+Milestone 24 — YouTube Music Official Sourcing, Album Browse & Live/UGC Filtering
+([SPEC.md §8 M24](SPEC.md#milestone-24-core-repo-youtube-music-official-sourcing-album-browse--liveugc-filtering)).
+
+### Added
+
+- Pure-Go YouTube Music InnerTube `WEB_REMIX` client (`internal/youtubesource/innertube.go`) supporting filtered Songs (`ATV`/`OMV`) and Albums (`MPREb_`) searches plus direct `MPREb_` / `OLAK5uy_` official album browse tracklists with automatic `yt-dlp` fallback.
+- Protobuf fields (`video_type`, `official_album`, `include_unofficial`, `prefer_official_music`, `reject_unofficial_live`, `use_youtube_music_api`) in `proto/peerpolis/v1/api.proto`, SQLite schema migration `014_youtube_official.sql`, and matching `[youtube]` configuration flags (`internal/config/youtube.go`).
+- Official Art Track (`atv`) / studio-version preference (`ScoreCandidateWithConfig`), unofficial live/derivative filtering, and UGC suppression when official recordings exist.
+
+### Verification
+
+- `TestSearchYTMSongsPrefersOfficialATVAndFiltersUGC`, `TestScoreCandidateWithConfigRejectsUnofficialLiveUnlessRequested`, `TestSearchYTMAlbumAndBrowseAlbumTracklist`, `TestSearchFallsBackToYtDlpWhenInnerTubeUnavailable`, `TestM20_3APIYouTubeRPCsHTTPStreamAndDiagnostics`, `make proto-check`, `make version-check`, and `make verify` pass.
+
+
 ## [0.38.0] - 2026-12-08
 
 ### Milestone
