@@ -91,15 +91,31 @@ has_full_trigger=0
 has_code_or_test=0
 has_non_doc=0
 has_non_version=0
+has_proto_trigger=0
 changed_dirs=()
+closure_dirs=()
 
 while IFS= read -r path; do
   [[ -n "${path}" ]] || continue
   case "${path}" in
-    Makefile|go.mod|go.sum|proto/*|scripts/verify*|scripts/proto-gate.sh|scripts/build-binaries.sh|scripts/post-commit-build.sh)
+    Makefile|go.mod|go.sum|scripts/verify*|scripts/proto-gate.sh|scripts/build-binaries.sh|scripts/post-commit-build.sh)
       has_full_trigger=1
       has_non_doc=1
       has_non_version=1
+      ;;
+    proto/*)
+      has_non_doc=1
+      has_non_version=1
+      has_code_or_test=1
+      has_proto_trigger=1
+      closure_dirs+=("pkg/protocol/v1")
+      ;;
+    pkg/protocol/v1/*)
+      has_non_doc=1
+      has_non_version=1
+      has_code_or_test=1
+      has_proto_trigger=1
+      closure_dirs+=("pkg/protocol/v1")
       ;;
     *.md|docs/*)
       ;;
@@ -116,6 +132,7 @@ while IFS= read -r path; do
       has_code_or_test=1
       dir="$(dirname "${path}")"
       changed_dirs+=("${dir}")
+      closure_dirs+=("${dir}")
       ;;
   esac
 done <<< "${CHANGED}"
@@ -189,32 +206,44 @@ resolve_go_pkg_dir() {
 # - library closure: transitive over normal Imports only
 # - test closure: library closure plus 1-hop packages whose TestImports/XTestImports use it
 DIRECT_PKGS=()
+CLOSURE_BASE_PKGS=()
 AFFECTED_PKGS=()
 
-resolve_direct_pkgs() {
+resolve_pkg_list() {
   local mod="github.com/peerpolis/peerpolis"
+  local -n _in_dirs=$1
+  local -n _out_pkgs=$2
+  local fail_on_missing="${3:-1}"
   local d pkg_dir
   declare -A seen_dirs=()
-  for d in "${changed_dirs[@]}"; do
+  for d in "${_in_dirs[@]}"; do
     pkg_dir="$(resolve_go_pkg_dir "${d}" || true)"
     if [[ -z "${pkg_dir}" ]]; then
-      DIRECT_PKGS=()
-      return 0
+      if [[ "${fail_on_missing}" -eq 1 ]]; then
+        _out_pkgs=()
+        return 0
+      fi
+      continue
     fi
     [[ -n "${seen_dirs[${pkg_dir}]:-}" ]] && continue
     seen_dirs["${pkg_dir}"]=1
     if [[ "${pkg_dir}" == "." ]]; then
-      DIRECT_PKGS+=("${mod}")
+      _out_pkgs+=("${mod}")
     else
-      DIRECT_PKGS+=("${mod}/${pkg_dir}")
+      _out_pkgs+=("${mod}/${pkg_dir}")
     fi
   done
+}
+
+resolve_direct_pkgs() {
+  resolve_pkg_list changed_dirs DIRECT_PKGS 1
+  resolve_pkg_list closure_dirs CLOSURE_BASE_PKGS 0
 }
 
 compute_affected_pkgs() {
   local direct_raw=""
   local p
-  for p in "${DIRECT_PKGS[@]}"; do
+  for p in "${CLOSURE_BASE_PKGS[@]}"; do
     direct_raw+="${p}"$'\n'
   done
   [[ -n "${direct_raw}" ]] || return 0

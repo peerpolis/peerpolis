@@ -7,18 +7,21 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-09
+
+### Milestone
+
+Milestone 25 — Diff-Aware Protobuf Verification Scope
+([SPEC.md §8 M25](SPEC.md#milestone-25-core-repo-diff-aware-protobuf-verification-scope)).
+
 ### Changed
 
-- Artifact builds are deferred to milestone readiness and landing: `make verify` runs diff-aware verification via `scripts/verify-smart.sh` (computing direct + reverse-dependent Go packages against `main`, keeping Go test caching active locally, and falling back to full uncached runs via `make verify-full` or `VERIFY_FULL=1`), `scripts/milestone.sh finish` refuses to land without `.verify-state`, and `post-merge` refreshes `bin/*` in a single `go build -o bin/ ./cmd/...` pass (skipping rebuilds on docs/tests/scripts-only landings when binaries already exist). The per-commit `post-commit` hook is removed because a rebase replays it once per commit (and `git commit --amend` fires it too); `PEERPOLIS_SKIP_VERIFY_GATE=1` and `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` remain emergency-only escape hatches.
+- Updated `scripts/verify-smart.sh` so `proto/*` and `pkg/protocol/v1/*` changes compute affected Go packages from `pkg/protocol/v1` via `compute_affected_pkgs` (`CGO_ENABLED=0 go test` + full `make build vet`) while scoping `go test -race` strictly to directly modified non-generated Go packages instead of falling back to an unconditional `mode=full`.
+- Added unit scenario #7 in `scripts/verify-smart-test.sh` proving `proto/*` + `pkg/protocol/v1/*` stays in `mode=diff-go` with `DIRECT_PKGS` scoped to edited packages.
 
-### Fixed
+### Verification
 
-- Repeat-run determinism in `internal/contract`: `Engine.startPoolSeed` now persists `storage_leases` immediately after `EnsurePoolSwarm` (rolling back the swarm with `DropSwarm` on failure) before adding peers or starting completion waits, so `SwarmHealth.Complete` on cross-swarm deduped pools never outpaces SQLite lease visibility. `TestM4_PoolQuotaEvictionAndCrossSwarmDedup` and `TestM4_*` integration helpers now wait on both `SwarmHealth.Complete` and `GetStorageLeasesByInfoHash` via `waitForCompletedPoolLease`, isolate `ReconcileInterval` during explicit `EnforcePoolQuotas` testing, retry transient `SyncGroupWithPeer` errors in `connectMesh`, and use load-tolerant wait budgets.
-- Parallel `-race` determinism in `internal/api` and `internal/data`: `TestWatchTransfersGRPCLifecycle` now waits for the initial server-side `WatchTransfers` `SNAPSHOT` event before starting the HTTP stream read so transfers under load cannot finish before `Subscribe` runs, and `TestMilestone3MultiAuthorChannelAutoSeed` waits for channel replication visibility in `Node C`'s store when an automatic join-time sync runs concurrently with `SyncGroupWithPeer`.
-- Test determinism in `pkg/node`: milestone-7 waits now use a load-tolerant budget that still respects an imminent test-binary deadline, retry `SyncGroupWithPeer` instead of ignoring its error, and report the elapsed budget on timeout. The `TestMilestone7_DeviceRevocationAndKeyRotation` failure under `-race` full-suite runs is fixed, so `make verify` no longer needs the `GOFLAGS=-p=1` workaround.
-- Reachability self-test determinism: the requester now bounds inbound-corroboration polling with a configurable `CorroborationWindow` (default 3 s) for both the libp2p handshake and the public-BT accept paths, instead of a fixed 750 ms libp2p window and a single BT check. A prober that succeeded while the requester's swarm or listener registered the effect late is no longer reported as `corroboration_failed` under `-race` full-suite load.
-
-
+- `make workflow-test`, `make version-check`, `make proto-check`, and `make verify` pass.
 
 ## [0.39.0] - 2026-12-08
 

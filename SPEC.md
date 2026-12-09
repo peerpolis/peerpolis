@@ -1302,3 +1302,12 @@ Development is structured into seven incremental milestones. Each milestone prod
   * `internal/config/youtube.go` & `youtube_patch.go`: Configurable defaults (`prefer_official_music = true`, `reject_unofficial_live = true`, `use_youtube_music_api = true`).
   * Hermetic test coverage in `internal/youtubesource/innertube_test.go`, `internal/config/youtube_patch_test.go`, and `internal/api/m20_3_test.go`.
 * **Verification:** Targeted `youtubesource`/`config`/`api` tests, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
+
+### Milestone 25 (Core Repo): Diff-Aware Protobuf Verification Scope
+* **Goal:** Eliminate redundant full `-race` sweeps on unaffected core packages when `proto/*` or `pkg/protocol/v1/*` changes.
+* **Scripts:** `scripts/verify-smart.sh`, `scripts/verify-smart-test.sh`.
+* **Deliverables:**
+  * Route `proto/*` and `pkg/protocol/v1/*` changes into Go closure expansion via `pkg/protocol/v1` while excluding generated protobuf bindings from direct `-race` targets unless explicitly modified alongside Go packages.
+  * Keep full `proto-gate`, `version-check`, full `go build`/`go vet`, and `CGO_ENABLED=0` affected consumer tests intact.
+  * Added case #7 in `scripts/verify-smart-test.sh`.
+* **Verification:** `make workflow-test`, `make version-check`, `make proto-check`, and `make verify` pass.

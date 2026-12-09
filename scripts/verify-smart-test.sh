@@ -157,4 +157,35 @@ git -C "${DEMO}" merge --ff-only test-go >/dev/null 2>&1 || true
 (cd "${DEMO}" && ./scripts/post-commit-build.sh >/dev/null)
 [[ "$(cat "${DEMO_CALL_LOG}")" == "CALLED_BUILD_BINARIES" ]] || { echo "FAIL post-commit-build should run on go merge" >&2; exit 1; }
 
+# 7. proto + pkg/protocol/v1 changes stay diff-aware rather than forcing mode=full,
+# computing reverse consumers of pkg/protocol/v1 while scoping -race to directly edited Go dirs.
+git -C "${DEMO}" checkout -b test-proto-base main >/dev/null
+mkdir -p "${DEMO}/proto/peerpolis/v1" "${DEMO}/pkg/protocol/v1"
+cat >"${DEMO}/proto/peerpolis/v1/api.proto" <<'EOF'
+syntax = "proto3";
+EOF
+cat >"${DEMO}/pkg/protocol/v1/api.pb.go" <<'EOF'
+package pbv1
+const Version = 1
+EOF
+cat >"${DEMO}/internal/b/proto_use.go" <<'EOF'
+package b
+import pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
+func ProtoV() int { return pbv1.Version }
+EOF
+git -C "${DEMO}" add -A
+git -C "${DEMO}" commit -m "chore: add proto base" >/dev/null
+git -C "${DEMO}" checkout -b test-proto test-proto-base >/dev/null
+echo "// v2" >> "${DEMO}/proto/peerpolis/v1/api.proto"
+echo "const V2 = 2" >> "${DEMO}/pkg/protocol/v1/api.pb.go"
+echo "// touch b" >> "${DEMO}/internal/b/proto_use.go"
+git -C "${DEMO}" commit -am "feat: proto change" >/dev/null
+out="$(cd "${DEMO}" && VERIFY_BASE=test-proto-base ./scripts/verify-smart.sh --explain)"
+[[ "${out}" == *"mode=diff-go count=2 direct=1"* ]] || { echo "FAIL proto diff-go mode: ${out}" >&2; exit 1; }
+[[ "${out}" == *"direct=github.com/peerpolis/peerpolis/internal/b"* ]] || { echo "FAIL proto direct should only contain internal/b: ${out}" >&2; exit 1; }
+[[ "${out}" != *"direct=github.com/peerpolis/peerpolis/pkg/protocol/v1"* ]] || { echo "FAIL proto direct should exclude generated pbv1: ${out}" >&2; exit 1; }
+[[ "${out}" == *"pkg=github.com/peerpolis/peerpolis/pkg/protocol/v1"* ]] || { echo "FAIL proto affected missing pbv1: ${out}" >&2; exit 1; }
+[[ "${out}" == *"pkg=github.com/peerpolis/peerpolis/internal/b"* ]] || { echo "FAIL proto affected missing internal/b: ${out}" >&2; exit 1; }
+[[ "${out}" != *"internal/c"* ]] || { echo "FAIL proto affected leaked unrelated internal/c: ${out}" >&2; exit 1; }
+
 echo "verify-smart-test: PASS"
