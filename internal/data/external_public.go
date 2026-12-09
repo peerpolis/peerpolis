@@ -50,6 +50,12 @@ type ExternalTorrentRequest struct {
 	// (no DHT/tracker/PEX lookup) and write-through caches it in the manifests
 	// directory only after verification.
 	Metainfo []byte
+	// AudioOnly (Milestone 27) filters returned inspect files to supported audio
+	// formats while retaining authentic canonical zero-based file_index entries.
+	AudioOnly bool
+	// AllowedFileIndices (Milestone 27) restricts active torrent pieces strictly to
+	// the union of opened file_index and allowed_file_indices on selective streams.
+	AllowedFileIndices []int
 }
 
 // ExternalTorrentFile describes a single addressable file inside an external public torrent.
@@ -61,9 +67,11 @@ type ExternalTorrentFile struct {
 
 // ExternalTorrentInfo holds BEP 9 resolved metadata for an external public torrent.
 type ExternalTorrentInfo struct {
-	InfoHash    string
-	TorrentName string
-	Files       []ExternalTorrentFile
+	InfoHash       string
+	TorrentName    string
+	Files          []ExternalTorrentFile
+	TotalFileCount int
+	AudioFileCount int
 	// Trackers are the deduplicated trackers attributable to this request plus
 	// locally cached metainfo for the same info hash, in announce priority order.
 	// Request-supplied trackers are included for client attribution even when
@@ -111,6 +119,8 @@ type externalSwarm struct {
 	closedFiles map[int]struct{}
 	// Milestone 19.1: file indexes already promoted into the library (index -> content id).
 	promotedFiles map[int]string
+	// Milestone 27: selective discography allowlist when opened selectively.
+	allowedFiles map[int]bool
 }
 
 type externalInspect struct {
@@ -199,7 +209,7 @@ func (e *SwarmEngine) InspectExternalTorrent(ctx context.Context, req ExternalTo
 		if err := waitExternalGotInfo(ctx, waitCtx, existingSwarm.torrent); err != nil {
 			return nil, err
 		}
-		infoRes := e.extractExternalTorrentInfo(existingSwarm.torrent, filterResponseTrackers(responseTrackerTiers(parsed)))
+		infoRes := e.extractExternalTorrentInfo(existingSwarm.torrent, filterResponseTrackers(responseTrackerTiers(parsed)), req.AudioOnly)
 		return infoRes, nil
 	}
 
@@ -287,7 +297,7 @@ func (e *SwarmEngine) InspectExternalTorrent(ctx context.Context, req ExternalTo
 		return nil, err
 	}
 
-	res := e.extractExternalTorrentInfo(t, filterResponseTrackers(responseTrackerTiers(parsed)))
+	res := e.extractExternalTorrentInfo(t, filterResponseTrackers(responseTrackerTiers(parsed)), req.AudioOnly)
 	e.logger.Debug("inspected external public torrent",
 		"info_hash", res.InfoHash,
 		"name", res.TorrentName,
@@ -319,24 +329,29 @@ func (e *SwarmEngine) inspectExternalTorrentFromMetainfo(req ExternalTorrentRequ
 	if err := e.saveVerifiedMetaInfo(verified.InfoHash, req.Metainfo); err != nil {
 		e.logger.Warn("persist verified inspect metainfo failed", "info_hash", verified.InfoHash, "err", err)
 	}
-	files := make([]ExternalTorrentFile, 0, len(verified.Files))
+	rawFiles := make([]ExternalTorrentFile, 0, len(verified.Files))
 	for _, f := range verified.Files {
-		files = append(files, ExternalTorrentFile{
+		rawFiles = append(rawFiles, ExternalTorrentFile{
 			FileIndex: int(f.Index),
 			Path:      f.Path,
 			SizeBytes: f.SizeBytes,
 		})
 	}
+	files, totalCount, audioCount := filterInspectTorrentFiles(rawFiles, req.AudioOnly)
 	e.logger.Debug("inspected external torrent from verified metainfo",
 		"info_hash", verified.InfoHash,
 		"files", len(files),
+		"total_files", totalCount,
+		"audio_files", audioCount,
 		"plane", "public",
 	)
 	return &ExternalTorrentInfo{
-		InfoHash:    verified.InfoHash,
-		TorrentName: verified.Name,
-		Files:       files,
-		Trackers:    nil,
+		InfoHash:       verified.InfoHash,
+		TorrentName:    verified.Name,
+		Files:          files,
+		TotalFileCount: totalCount,
+		AudioFileCount: audioCount,
+		Trackers:       nil,
 	}, nil
 }
 
@@ -401,6 +416,7 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 			return nil, ErrExternalStreamClosing
 		}
 		existing.lastStreamAccess = e.clock().UTC()
+		recordSelectiveAllowlistLocked(existing, fileIndex, req.AllowedFileIndices)
 		e.mu.Unlock()
 		_ = existing.torrent.MergeSpec(mergeOnlyPeersAndTrackers(parsed.spec))
 		return e.prepareExternalStreamInfo(ctx, existing, fileIndex, false)
@@ -515,7 +531,9 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 		torrent:          t,
 		storage:          store,
 		promotedFiles:    make(map[int]string),
+		allowedFiles:     make(map[int]bool),
 	}
+	recordSelectiveAllowlistLocked(candidate, fileIndex, req.AllowedFileIndices)
 
 	e.mu.Lock()
 	if e.closed {
@@ -559,6 +577,7 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 			return nil, ErrExternalStreamClosing
 		}
 		prev.lastStreamAccess = now
+		recordSelectiveAllowlistLocked(prev, fileIndex, req.AllowedFileIndices)
 		e.mu.Unlock()
 		if prev.torrent != t && ownsTorrent {
 			t.Drop()
@@ -608,6 +627,7 @@ func (e *SwarmEngine) prepareExternalStreamInfo(
 
 	tf := files[fileIndex]
 	info := es.torrent.Info()
+	e.enforceSelectiveSwarmPieceIsolation(es, files, info)
 	plan := ComputeStreamPiecePlan(tf.Offset(), tf.Length(), info.PieceLength, info.NumPieces(), 0)
 	applyInitialStreamPriorities(es.torrent, plan)
 
@@ -750,6 +770,7 @@ func (e *SwarmEngine) OpenExternalStreamReader(
 
 	tf := files[fileIndex]
 	info := es.torrent.Info()
+	e.enforceSelectiveSwarmPieceIsolation(es, files, info)
 	plan := ComputeStreamPiecePlan(tf.Offset(), tf.Length(), info.PieceLength, info.NumPieces(), 0)
 	applyInitialStreamPriorities(es.torrent, plan)
 	if info.HasV2() {
@@ -861,22 +882,25 @@ func (e *SwarmEngine) lookupExternalSwarmLocked(parsed *parsedExternalTorrent) *
 	return nil
 }
 
-func (e *SwarmEngine) extractExternalTorrentInfo(t *torrent.Torrent, trackers []string) *ExternalTorrentInfo {
+func (e *SwarmEngine) extractExternalTorrentInfo(t *torrent.Torrent, trackers []string, audioOnly bool) *ExternalTorrentInfo {
 	canonHash, _ := canonicalExternalHashes(t)
 	e.mu.Lock()
 	e.cacheExternalInfoLocked(t)
 	e.mu.Unlock()
 
-	files := buildExternalTorrentFiles(t)
+	rawFiles := buildExternalTorrentFiles(t)
+	files, totalCount, audioCount := filterInspectTorrentFiles(rawFiles, audioOnly)
 	var name string
 	if info := t.Info(); info != nil {
 		name = info.BestName()
 	}
 	return &ExternalTorrentInfo{
-		InfoHash:    canonHash,
-		TorrentName: name,
-		Files:       files,
-		Trackers:    trackers,
+		InfoHash:       canonHash,
+		TorrentName:    name,
+		Files:          files,
+		TotalFileCount: totalCount,
+		AudioFileCount: audioCount,
+		Trackers:       trackers,
 	}
 }
 
@@ -1442,4 +1466,117 @@ func externalFileDisplayPath(f *torrent.File) string {
 		p = strings.TrimSpace(f.Path())
 	}
 	return path.Clean(strings.TrimPrefix(filepath.ToSlash(p), "/"))
+}
+
+var externalAudioExts = map[string]bool{
+	".flac": true, ".opus": true, ".ogg": true, ".mp3": true,
+	".m4a": true, ".aac": true, ".alac": true, ".wav": true,
+	".aiff": true, ".aif": true, ".wv": true, ".ape": true,
+	".dsf": true, ".dff": true,
+}
+
+func isExternalAudioPath(p string) bool {
+	return externalAudioExts[strings.ToLower(path.Ext(strings.TrimSpace(p)))]
+}
+
+func filterInspectTorrentFiles(raw []ExternalTorrentFile, audioOnly bool) (filtered []ExternalTorrentFile, totalCount int, audioCount int) {
+	totalCount = len(raw)
+	if !audioOnly {
+		for _, f := range raw {
+			if isExternalAudioPath(f.Path) {
+				audioCount++
+			}
+		}
+		return raw, totalCount, audioCount
+	}
+	filtered = make([]ExternalTorrentFile, 0, len(raw))
+	for _, f := range raw {
+		if isExternalAudioPath(f.Path) {
+			audioCount++
+			filtered = append(filtered, f)
+		}
+	}
+	return filtered, totalCount, audioCount
+}
+
+func recordSelectiveAllowlistLocked(es *externalSwarm, openFileIndex int, allowed []int) {
+	if es == nil || len(allowed) == 0 {
+		return
+	}
+	if es.allowedFiles == nil {
+		es.allowedFiles = make(map[int]bool, len(allowed)+1)
+	}
+	if openFileIndex >= 0 {
+		es.allowedFiles[openFileIndex] = true
+	}
+	for _, idx := range allowed {
+		if idx >= 0 {
+			es.allowedFiles[idx] = true
+		}
+	}
+}
+
+func (e *SwarmEngine) enforceSelectiveSwarmPieceIsolation(es *externalSwarm, files []*torrent.File, info *metainfo.Info) {
+	if e == nil || es == nil || es.torrent == nil || info == nil {
+		return
+	}
+	e.mu.Lock()
+	var allowed map[int]bool
+	if len(es.allowedFiles) > 0 {
+		allowed = make(map[int]bool, len(es.allowedFiles))
+		for idx, v := range es.allowedFiles {
+			if v {
+				allowed[idx] = true
+			}
+		}
+	}
+	e.mu.Unlock()
+	if len(allowed) == 0 {
+		return
+	}
+	fileSpans := make([]selectiveFileSpan, len(files))
+	for i, tf := range files {
+		if tf != nil && !isPaddingFile(tf) {
+			fileSpans[i] = selectiveFileSpan{offset: tf.Offset(), length: tf.Length()}
+		}
+	}
+	keep := computeSelectiveKeepPieces(fileSpans, info.PieceLength, info.NumPieces(), allowed)
+	for p, k := range keep {
+		if !k {
+			es.torrent.Piece(p).SetPriority(torrent.PiecePriorityNone)
+		}
+	}
+}
+
+type selectiveFileSpan struct {
+	offset int64
+	length int64
+}
+
+func computeSelectiveKeepPieces(spans []selectiveFileSpan, pieceLen int64, numPieces int, allowed map[int]bool) []bool {
+	if pieceLen <= 0 || numPieces <= 0 {
+		return nil
+	}
+	keep := make([]bool, numPieces)
+	for idx, ok := range allowed {
+		if !ok || idx < 0 || idx >= len(spans) {
+			continue
+		}
+		sp := spans[idx]
+		if sp.length <= 0 {
+			continue
+		}
+		begin := int(sp.offset / pieceLen)
+		end := int((sp.offset+sp.length-1)/pieceLen) + 1
+		if begin < 0 {
+			begin = 0
+		}
+		if end > numPieces {
+			end = numPieces
+		}
+		for p := begin; p < end; p++ {
+			keep[p] = true
+		}
+	}
+	return keep
 }

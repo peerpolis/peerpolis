@@ -1320,3 +1320,13 @@ Development is structured into seven incremental milestones. Each milestone prod
   * Passed explicit `FormatSort("abr,asr")` (`-S abr,asr`) in `downloadSingleTrack` (`internal/youtubesource/download.go`) and `resolveDirectStream` (`internal/youtubesource/stream.go`), expanded `formatSelectorFor` for `"m4a"` (`bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio[acodec^=aac]/bestaudio`), enabled `ExtractAudio().AudioQuality("0")` for both `opus` and `m4a`, and extracted `codec`/`bitrate_kbps`/`sample_rate_hz`/`channels` onto `OpenStreamResult`.
   * Hermetic tests covering default `opus`, `-S abr,asr` + `--audio-quality 0` CLI flags for `opus` and `m4a`, and `(tier, abr, asr, channels)` fallback ranking (`internal/config/youtube_patch_test.go`, `internal/youtubesource/service_test.go`).
 * **Verification:** `TestYouTubeConfigNormalizeAndValidate`, `TestFormatSelectorAndHighestQualityFlagsM26`, `TestSelectBestAudioFormatPrefersFormatThenBitrateThenSampleRateM26`, `TestM20_3APIYouTubeRPCsHTTPStreamAndDiagnostics`, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
+
+### Milestone 27 (Core Repo): Discography Large-Torrent Inspect & Selective External Swarm Isolation
+* **Goal:** Enable complete audio listing of multi-album discography torrents without gRPC frame bloat or non-audio noise, and guarantee strict `PiecePriorityNone` piece isolation when streaming or caching only selected `file_index` entries.
+* **Proto:** `proto/peerpolis/v1/api.proto` (`InspectExternalTorrentRequest.audio_only`, `InspectExternalTorrentResponse.total_file_count` / `audio_file_count`, `OpenExternalPublicStreamRequest.allowed_file_indices`).
+* **Packages:** `internal/data/`, `internal/api/`.
+* **Deliverables:**
+  * Audio extension filtering preserving canonical zero-based torrent `file_index` values in `InspectExternalTorrent` (both live swarm inspect and verified-metainfo inspect), plus 16 MiB gRPC server message limits (`internal/api/grpc_server.go`).
+  * `SwarmEngine` selective piece allowlist isolation (`recordSelectiveAllowlistLocked`, `enforceSelectiveSwarmPieceIsolation`, `computeSelectiveKeepPieces`) zeroing priorities outside allowed file spans on selective streams (`internal/data/external_public.go`).
+  * Hermetic unit and gRPC integration coverage in `internal/data/m27_selective_test.go` and `internal/api/m27_selective_test.go`.
+* **Verification:** `TestM27FilterInspectTorrentFilesAudioOnlyPreservesIndices`, `TestM27ComputeSelectiveKeepPiecesMasksUnselectedDiscographyAlbums`, `TestM27DiscographyAudioOnlyInspectAndSelectiveStreamGRPC`, `make proto-check`, `make version-check`, and `make verify` pass.

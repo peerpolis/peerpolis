@@ -7,6 +7,24 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-09
+
+### Milestone
+
+Milestone 27 — Discography Large-Torrent Inspect & Selective External Swarm Isolation
+([SPEC.md §8 M27](SPEC.md#milestone-27-core-repo-discography-large-torrent-inspect--selective-external-swarm-isolation)).
+
+### Added
+
+- Protobuf extensions in `proto/peerpolis/v1/api.proto`: `InspectExternalTorrentRequest.audio_only`, `InspectExternalTorrentResponse.total_file_count` / `audio_file_count`, and `OpenExternalPublicStreamRequest.allowed_file_indices`, backed by 16 MiB gRPC message size limits (`internal/api/grpc_server.go`).
+- Audio-only file filtering preserving authentic torrent `file_index` entries (`filterInspectTorrentFiles`) across both BEP 9 inspect and verified-metainfo inspect (`internal/data/external_public.go`).
+- Selective piece isolation (`enforceSelectiveSwarmPieceIsolation`, `computeSelectiveKeepPieces`) keeping pieces outside `allowed_file_indices` at `PiecePriorityNone` for multi-album discography torrents.
+- Hermetic tests in `internal/data/m27_selective_test.go` and `internal/api/m27_selective_test.go`.
+
+### Verification
+
+- `TestM27FilterInspectTorrentFilesAudioOnlyPreservesIndices`, `TestM27ComputeSelectiveKeepPiecesMasksUnselectedDiscographyAlbums`, `TestM27DiscographyAudioOnlyInspectAndSelectiveStreamGRPC`, `make proto-check`, `make version-check`, and `make verify` pass.
+
 ## [0.41.0] - 2026-12-09
 
 ### Milestone

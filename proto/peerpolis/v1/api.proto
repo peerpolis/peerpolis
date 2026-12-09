@@ -671,6 +671,9 @@ message InspectExternalTorrentRequest {
   // logged, never persisted unverified. When present, no DHT/tracker/PEX lookup
   // is performed for this call.
   bytes metainfo = 5;
+  // Milestone 27: when true, filters returned files to audio extensions while
+  // preserving canonical zero-based file_index values from the torrent metainfo.
+  bool audio_only = 6;
 }
 
 message ExternalTorrentFile {
@@ -690,6 +693,10 @@ message InspectExternalTorrentResponse {
   // and trackers contributed by other requests are not returned. Local-only
   // metadata: never persisted into group state or manifests, and never logged.
   repeated string trackers = 4;
+  // Milestone 27: total non-padding file count and total audio file count
+  // before audio_only filtering so callers can detect large discographies.
+  uint32 total_file_count = 5;
+  uint32 audio_file_count = 6;
 }
 
 message SwarmStats {
@@ -703,6 +710,10 @@ message OpenExternalPublicStreamRequest {
   string info_hash = 2;
   repeated string trackers = 3;
   int32 file_index = 4;
+  // Milestone 27: optional selective file allowlist for large discographies;
+  // pieces outside the union of file_index and allowed_file_indices stay at
+  // PiecePriorityNone.
+  repeated int32 allowed_file_indices = 5;
 }
 
 message OpenExternalPublicStreamResponse {

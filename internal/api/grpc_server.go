@@ -276,9 +276,12 @@ func NewGRPCServer(addr string, host *control.Host, groups *control.GroupManager
 		host:      host,
 		groups:    groups,
 		startedAt: time.Now().UTC(),
-		server:    grpc.NewServer(),
-		listener:  lis,
-		unixPath:  unixPath,
+		server: grpc.NewServer(
+			grpc.MaxRecvMsgSize(16<<20),
+			grpc.MaxSendMsgSize(16<<20),
+		),
+		listener: lis,
+		unixPath: unixPath,
 	}
 	pbv1.RegisterDaemonServiceServer(s.server, s)
 	return s, nil
@@ -674,6 +677,7 @@ func (s *GRPCServer) InspectExternalTorrent(ctx context.Context, req *pbv1.Inspe
 		Trackers:  req.GetTrackers(),
 		Timeout:   time.Duration(req.GetTimeoutMs()) * time.Millisecond,
 		Metainfo:  req.GetMetainfo(),
+		AudioOnly: req.GetAudioOnly(),
 	})
 	if err != nil {
 		return nil, mapExternalSwarmGRPCError("inspect external torrent", err)
@@ -688,10 +692,12 @@ func (s *GRPCServer) InspectExternalTorrent(ctx context.Context, req *pbv1.Inspe
 		})
 	}
 	return &pbv1.InspectExternalTorrentResponse{
-		InfoHash:    res.InfoHash,
-		TorrentName: res.TorrentName,
-		Files:       files,
-		Trackers:    append([]string(nil), res.Trackers...),
+		InfoHash:       res.InfoHash,
+		TorrentName:    res.TorrentName,
+		Files:          files,
+		Trackers:       append([]string(nil), res.Trackers...),
+		TotalFileCount: uint32(max(res.TotalFileCount, 0)),
+		AudioFileCount: uint32(max(res.AudioFileCount, 0)),
 	}, nil
 }
 
@@ -706,10 +712,20 @@ func (s *GRPCServer) OpenExternalPublicStream(ctx context.Context, req *pbv1.Ope
 		return nil, status.Error(codes.FailedPrecondition, "http streaming server is not configured")
 	}
 
+	rawAllowed := req.GetAllowedFileIndices()
+	var allowed []int
+	if len(rawAllowed) > 0 {
+		allowed = make([]int, len(rawAllowed))
+		for i, idx := range rawAllowed {
+			allowed[i] = int(idx)
+		}
+	}
+
 	res, err := s.swarm.OpenExternalPublicStream(ctx, data.ExternalTorrentRequest{
-		MagnetURI: req.GetMagnetUri(),
-		InfoHash:  req.GetInfoHash(),
-		Trackers:  req.GetTrackers(),
+		MagnetURI:          req.GetMagnetUri(),
+		InfoHash:           req.GetInfoHash(),
+		Trackers:           req.GetTrackers(),
+		AllowedFileIndices: allowed,
 	}, int(req.GetFileIndex()))
 	if err != nil {
 		return nil, mapExternalSwarmGRPCError("open external public stream", err)

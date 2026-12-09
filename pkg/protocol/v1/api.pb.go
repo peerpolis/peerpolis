@@ -6610,7 +6610,10 @@ type InspectExternalTorrentRequest struct {
 	// write-through the owner fill path already performs); never returned, never
 	// logged, never persisted unverified. When present, no DHT/tracker/PEX lookup
 	// is performed for this call.
-	Metainfo      []byte `protobuf:"bytes,5,opt,name=metainfo,proto3" json:"metainfo,omitempty"`
+	Metainfo []byte `protobuf:"bytes,5,opt,name=metainfo,proto3" json:"metainfo,omitempty"`
+	// Milestone 27: when true, filters returned files to audio extensions while
+	// preserving canonical zero-based file_index values from the torrent metainfo.
+	AudioOnly     bool `protobuf:"varint,6,opt,name=audio_only,json=audioOnly,proto3" json:"audio_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6678,6 +6681,13 @@ func (x *InspectExternalTorrentRequest) GetMetainfo() []byte {
 		return x.Metainfo
 	}
 	return nil
+}
+
+func (x *InspectExternalTorrentRequest) GetAudioOnly() bool {
+	if x != nil {
+		return x.AudioOnly
+	}
+	return false
 }
 
 type ExternalTorrentFile struct {
@@ -6751,9 +6761,13 @@ type InspectExternalTorrentResponse struct {
 	// daemon already has cached metainfo. Operator-configured fallback trackers
 	// and trackers contributed by other requests are not returned. Local-only
 	// metadata: never persisted into group state or manifests, and never logged.
-	Trackers      []string `protobuf:"bytes,4,rep,name=trackers,proto3" json:"trackers,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Trackers []string `protobuf:"bytes,4,rep,name=trackers,proto3" json:"trackers,omitempty"`
+	// Milestone 27: total non-padding file count and total audio file count
+	// before audio_only filtering so callers can detect large discographies.
+	TotalFileCount uint32 `protobuf:"varint,5,opt,name=total_file_count,json=totalFileCount,proto3" json:"total_file_count,omitempty"`
+	AudioFileCount uint32 `protobuf:"varint,6,opt,name=audio_file_count,json=audioFileCount,proto3" json:"audio_file_count,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *InspectExternalTorrentResponse) Reset() {
@@ -6812,6 +6826,20 @@ func (x *InspectExternalTorrentResponse) GetTrackers() []string {
 		return x.Trackers
 	}
 	return nil
+}
+
+func (x *InspectExternalTorrentResponse) GetTotalFileCount() uint32 {
+	if x != nil {
+		return x.TotalFileCount
+	}
+	return 0
+}
+
+func (x *InspectExternalTorrentResponse) GetAudioFileCount() uint32 {
+	if x != nil {
+		return x.AudioFileCount
+	}
+	return 0
 }
 
 type SwarmStats struct {
@@ -6875,13 +6903,17 @@ func (x *SwarmStats) GetPeers() uint32 {
 }
 
 type OpenExternalPublicStreamRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	MagnetUri     string                 `protobuf:"bytes,1,opt,name=magnet_uri,json=magnetUri,proto3" json:"magnet_uri,omitempty"`
-	InfoHash      string                 `protobuf:"bytes,2,opt,name=info_hash,json=infoHash,proto3" json:"info_hash,omitempty"`
-	Trackers      []string               `protobuf:"bytes,3,rep,name=trackers,proto3" json:"trackers,omitempty"`
-	FileIndex     int32                  `protobuf:"varint,4,opt,name=file_index,json=fileIndex,proto3" json:"file_index,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	MagnetUri string                 `protobuf:"bytes,1,opt,name=magnet_uri,json=magnetUri,proto3" json:"magnet_uri,omitempty"`
+	InfoHash  string                 `protobuf:"bytes,2,opt,name=info_hash,json=infoHash,proto3" json:"info_hash,omitempty"`
+	Trackers  []string               `protobuf:"bytes,3,rep,name=trackers,proto3" json:"trackers,omitempty"`
+	FileIndex int32                  `protobuf:"varint,4,opt,name=file_index,json=fileIndex,proto3" json:"file_index,omitempty"`
+	// Milestone 27: optional selective file allowlist for large discographies;
+	// pieces outside the union of file_index and allowed_file_indices stay at
+	// PiecePriorityNone.
+	AllowedFileIndices []int32 `protobuf:"varint,5,rep,packed,name=allowed_file_indices,json=allowedFileIndices,proto3" json:"allowed_file_indices,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *OpenExternalPublicStreamRequest) Reset() {
@@ -6940,6 +6972,13 @@ func (x *OpenExternalPublicStreamRequest) GetFileIndex() int32 {
 		return x.FileIndex
 	}
 	return 0
+}
+
+func (x *OpenExternalPublicStreamRequest) GetAllowedFileIndices() []int32 {
+	if x != nil {
+		return x.AllowedFileIndices
+	}
+	return nil
 }
 
 type OpenExternalPublicStreamResponse struct {
@@ -24559,7 +24598,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\x0fchannel_release\x18\x05 \x01(\v2 .peerpolis.v1.ChannelReleaseInfoR\x0echannelRelease\x12<\n" +
 	"\fswarm_status\x18\x06 \x01(\v2\x19.peerpolis.v1.SwarmStatusR\vswarmStatus\x12\x1f\n" +
 	"\vstream_urls\x18\a \x03(\tR\n" +
-	"streamUrls\"\xb2\x01\n" +
+	"streamUrls\"\xd1\x01\n" +
 	"\x1dInspectExternalTorrentRequest\x12\x1d\n" +
 	"\n" +
 	"magnet_uri\x18\x01 \x01(\tR\tmagnetUri\x12\x1b\n" +
@@ -24567,30 +24606,35 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\btrackers\x18\x03 \x03(\tR\btrackers\x12\x1d\n" +
 	"\n" +
 	"timeout_ms\x18\x04 \x01(\rR\ttimeoutMs\x12\x1a\n" +
-	"\bmetainfo\x18\x05 \x01(\fR\bmetainfo\"g\n" +
+	"\bmetainfo\x18\x05 \x01(\fR\bmetainfo\x12\x1d\n" +
+	"\n" +
+	"audio_only\x18\x06 \x01(\bR\taudioOnly\"g\n" +
 	"\x13ExternalTorrentFile\x12\x1d\n" +
 	"\n" +
 	"file_index\x18\x01 \x01(\x05R\tfileIndex\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1d\n" +
 	"\n" +
-	"size_bytes\x18\x03 \x01(\x04R\tsizeBytes\"\xb5\x01\n" +
+	"size_bytes\x18\x03 \x01(\x04R\tsizeBytes\"\x89\x02\n" +
 	"\x1eInspectExternalTorrentResponse\x12\x1b\n" +
 	"\tinfo_hash\x18\x01 \x01(\tR\binfoHash\x12!\n" +
 	"\ftorrent_name\x18\x02 \x01(\tR\vtorrentName\x127\n" +
 	"\x05files\x18\x03 \x03(\v2!.peerpolis.v1.ExternalTorrentFileR\x05files\x12\x1a\n" +
-	"\btrackers\x18\x04 \x03(\tR\btrackers\"X\n" +
+	"\btrackers\x18\x04 \x03(\tR\btrackers\x12(\n" +
+	"\x10total_file_count\x18\x05 \x01(\rR\x0etotalFileCount\x12(\n" +
+	"\x10audio_file_count\x18\x06 \x01(\rR\x0eaudioFileCount\"X\n" +
 	"\n" +
 	"SwarmStats\x12\x18\n" +
 	"\aseeders\x18\x01 \x01(\rR\aseeders\x12\x1a\n" +
 	"\bleechers\x18\x02 \x01(\rR\bleechers\x12\x14\n" +
-	"\x05peers\x18\x03 \x01(\rR\x05peers\"\x98\x01\n" +
+	"\x05peers\x18\x03 \x01(\rR\x05peers\"\xca\x01\n" +
 	"\x1fOpenExternalPublicStreamRequest\x12\x1d\n" +
 	"\n" +
 	"magnet_uri\x18\x01 \x01(\tR\tmagnetUri\x12\x1b\n" +
 	"\tinfo_hash\x18\x02 \x01(\tR\binfoHash\x12\x1a\n" +
 	"\btrackers\x18\x03 \x03(\tR\btrackers\x12\x1d\n" +
 	"\n" +
-	"file_index\x18\x04 \x01(\x05R\tfileIndex\"\x92\x03\n" +
+	"file_index\x18\x04 \x01(\x05R\tfileIndex\x120\n" +
+	"\x14allowed_file_indices\x18\x05 \x03(\x05R\x12allowedFileIndices\"\x92\x03\n" +
 	" OpenExternalPublicStreamResponse\x12\x1b\n" +
 	"\tinfo_hash\x18\x01 \x01(\tR\binfoHash\x12\x1d\n" +
 	"\n" +
