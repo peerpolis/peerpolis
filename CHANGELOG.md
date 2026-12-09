@@ -7,6 +7,13 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ## [Unreleased]
 
+### Documentation
+
+- Registered Milestones 28.1 (stream-cache accounting for the Debrid spill file), 28.2 (deterministic
+  out-of-range `file_index`), 28.3 (concurrent open cap per Debrid swarm), 29 (YouTube Music session
+  diagnostics and public playlist resolution) and 30 (library/staging audit and self-heal) in
+  `SPEC.md` §8. Documentation only — no shipped behaviour changed.
+
 ## [0.43.0] - 2026-12-09
 
 ### Milestone

@@ -1341,3 +1341,54 @@ Development is structured into seven incremental milestones. Each milestone prod
   * Stream-cache eviction of one file reclaims its per-file cache directory even when sibling streams keep the swarm alive (`dropDebridStream`, `CleanStreamCache`).
   * Hermetic selective-ingest regression coverage in `internal/data/m28_debrid_selective_test.go` and `internal/api/m28_debrid_selective_test.go`.
 * **Verification:** `TestM28DebridSharedSwarmReopenFileAfterClose`, `TestM28DebridSharedSwarmMultiFileTeardown`, `TestM28DebridClosedFileStateCleared`, `TestM28DebridEvictedSiblingReclaimsItsCache`, `TestM28DebridOpenFetchesOnlySelectedFileBytes`, `TestM28DebridPromotionScopeExcludesUnselectedFiles`, `TestM28DebridSelectionNeverLogsSource`, `TestM28OpenDebridPublicStreamSelectionValidation`, `TestM28OpenDebridPublicStreamLegacyRequestUnchanged`, `TestM28OpenDebridPublicStreamReopenAfterCloseGRPC`, `TestM28DebridSelectiveKeepsPublicReciprocity`, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
+
+### Milestone 28.1 (Core Repo): Stream-Cache Accounting for the Debrid Spill File
+* **Goal:** Make the `stream_cache` budget see the sparse `storage/stream_cache/debrid/<info_hash>/data.spill` file, which `CleanStreamCache` currently ignores because it only sums per-file directories, so large discographies neither depend on a sparse-capable filesystem nor surprise a backup that materializes the file.
+* **Packages:** `internal/storage/` (cache accounting and GC), `internal/data/` (spill lifecycle), `internal/api/` (diagnostics), `cmd/peerpolis-cli/` (`diag`).
+* **Deliverables:**
+  * Spill accounting included in the cache-size/eviction math: count allocated blocks where the platform exposes them, with an explicit documented fallback to apparent size when it does not.
+  * Active-stream protection preserved: a spill file belonging to a live `debridSwarm` is never reclaimed, and reclaiming a dead one is idempotent.
+  * Diagnostics expose the spill contribution separately from per-file debrid cache bytes so the total is explainable.
+  * No change to provider behaviour, to the per-file cache layout, or to the public reciprocity invariants.
+* **Verification:** `TestM28_1CacheAccountingIncludesDebridSpill`, `TestM28_1SpillAllocatedVsApparentSize`, `TestM28_1SpillNeverEvictedWhileActive`, `TestM28_1CacheBudgetReclaimDropsSpill`, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
+
+### Milestone 28.2 (Core Repo): Deterministic Out-of-Range Debrid `file_index`
+* **Goal:** When torrent metainfo is already cached, `OpenDebridPublicStream` must reject an out-of-range `file_index` synchronously instead of returning a transfer that later surfaces `TransferStatus ERROR`; a failed stream must also stop being resolvable by hash, so a reader opened afterwards fails fast rather than blocking on blocks a stopped pump will never produce.
+* **Packages:** `internal/data/` (`debrid_ingest.go`), `internal/api/` (error mapping), tests.
+* **Deliverables:**
+  * Up-front `file_index` validation against the torrent file list whenever the metainfo is available before the stream is registered, with a stable `InvalidArgument`-class error.
+  * Failed streams are removed from the by-hash/by-index lookup maps in the same critical section that marks them failed, so `lookupDebridStream*` never returns a dead stream.
+  * A reader opened against a failed or closed stream returns the stable error instead of waiting on a pump that is no longer running.
+  * No behaviour change for valid indices, no provider call added, and the one-stream-one-file invariant untouched.
+* **Verification:** `TestM28_2OpenRejectsOutOfRangeWithCachedMetainfo`, `TestM28_2FailedStreamNotResolvedByHash`, `TestM28_2ReaderOnFailedStreamReturnsError`, `TestM28_2OutOfRangeIsSynchronousGRPC`, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
+
+### Milestone 28.3 (Core Repo): Concurrent Open Cap per Debrid Swarm
+* **Goal:** Bound how many files of one `info_hash` may be opened concurrently on a shared `debridSwarm`, so a local client cannot turn a torrent with thousands of entries into thousands of streams, goroutines, regions and cache directories; the refusal must be a stable, actionable `ResourceExhausted`.
+* **Packages:** `internal/data/` (`debrid_ingest.go`), `internal/api/` (error mapping), tests.
+* **Deliverables:**
+  * A per-swarm concurrent-open cap (documented default, bounded, and reconciled with the client's per-album download shape) counted at open and released on close, cancellation, eviction and daemon shutdown.
+  * `ResourceExhausted` on cap, never a hang or a partial stream; the caller can retry after a close.
+  * A diagnostic counter (open streams per swarm, refusals) exposed through existing transfer telemetry rather than a new subsystem.
+  * The cap is per `info_hash`; other torrents and the external public path are unaffected.
+* **Verification:** `TestM28_3ConcurrentOpenCapPerSwarm`, `TestM28_3CapReleasesOnCloseAndEviction`, `TestM28_3CapErrorIsResourceExhausted`, `TestM28_3CapDoesNotAffectOtherTorrents`, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
+
+### Milestone 29 (Core Repo): YouTube Music Session Diagnostics & Public Playlist Resolution
+* **Goal:** Make YouTube failures explainable and recoverable — the current source has no session/cookie handling at all — and expose batch resolution of arbitrary public `PL…` playlists so a client can import one without scraping.
+* **Packages:** `internal/youtubesource/` (`innertube.go`, `binary.go`, `service.go`, store), `internal/api/` (RPC handlers), `proto/peerpolis/v1/api.proto` (additive), `cmd/peerpolis-cli/`, `internal/config/` (`[youtube]`).
+* **Deliverables:**
+  * A session/credential verdict with stable categories (binary missing, network, consent/age wall, private/unavailable, expired session) surfaced by the existing probe path and a new read-only status RPC; the renewal path is documented and configured through `[youtube]` (credential material is never logged, never returned to clients and never persisted in group state).
+  * Additive RPC(s) resolving one public `PL…` playlist id into ordered items (video id, title, channel/artist, duration) with an explicit cap and opaque pagination cursor; resolution has no download side effect and never enqueues jobs.
+  * Matching items to catalog tracks stays out of this milestone (the client already owns matching); the core returns raw ordered items plus enough identity to match.
+  * CLI coverage (`peerpolis-cli youtube session|playlist`), hermetic fakes only (no live network in tests).
+  * Exact field names, caps and error codes are frozen by the milestone plan before implementation.
+* **Verification:** `TestM29SessionVerdictMatrix`, `TestM29SessionSecretNeverLoggedOrReturned`, `TestM29PlaylistResolutionCapAndPagination`, `TestM29PlaylistResolutionHasNoDownloadSideEffect`, `TestM29PlaylistPrivateAndAgeWalledCategories`, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
+
+### Milestone 30 (Core Repo): Library/Staging Audit and Self-Heal
+* **Goal:** Detect and repair the drift that accumulates in a long-running library and staging area — orphaned temporary files, items whose bytes moved or disappeared, stale pins and refs — and make the result observable, without ever touching user-owned share mounts or files a reader is using.
+* **Packages:** `internal/storage/` (`gc.go`, storage audit), `internal/library/` (scan/refs/pins), `internal/api/` (additive RPC fields), `cmd/peerpolis-cli/` (`library audit …`), `internal/config/` (`[library]` audit interval).
+* **Deliverables:**
+  * `peerpolis-cli library audit [--fix] [--json]` reporting orphaned `.tmp` files (promotion, storage, metainfo temporaries and dead Debrid spill directories), missing/moved library items, dangling pins/refs and DB-vs-disk disagreement, with a dry-run default.
+  * A scheduled, bounded background audit driven by `[library]`, reusing `ConsolidateLibrary`/`VerifyLibraryRefs` building blocks instead of a parallel implementation, and never deleting anything an active reader/swarm owns or anything under a `ShareMount`.
+  * Self-heal semantics are idempotent and conservative: repair by re-scan/reattach where the bytes exist, report (never guess) where they do not, and leave user-visible state truthful.
+  * Metrics (`peerpolis_library_audit_*`) plus counters in `GetDiagnosticsResponse`, with tests proving read-only behaviour when `--fix` is not requested.
+* **Verification:** `TestM30AuditDetectsOrphanedTemporaries`, `TestM30AuditFixIsIdempotent`, `TestM30AuditNeverDeletesActiveStreams`, `TestM30AuditSkipsShareMounts`, `TestM30AuditReattachesMovedItems`, `TestM30AuditDiagnosticsAndPrometheus`, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
