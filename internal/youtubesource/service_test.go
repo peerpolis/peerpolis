@@ -226,6 +226,10 @@ func TestSearchAndDownloadRejectFlagInjectionAndPathEscape(t *testing.T) {
 	}
 
 	// Search query starting with '-' is stripped and still passed after '--'.
+	// Force the yt-dlp path: the InnerTube fallback is a live network call, and this
+	// assertion is about the spawned argument vector, so the test must stay hermetic
+	// (otherwise a reachable YouTube Music API skips yt-dlp entirely).
+	f.cfg.UseYouTubeMusicAPI = false
 	argLog := filepath.Join(f.dir, "args.log")
 	t.Setenv("PEERPOLIS_FAKE_YTDLP_ARG_LOG", argLog)
 	_, err = f.svc.Search(ctx, SearchRequest{Query: "--exec=touch /tmp/pwn Midnight Echoes"})

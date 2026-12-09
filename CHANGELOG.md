@@ -51,6 +51,9 @@ Milestone 28.1 — Stream-Cache Accounting for the Debrid Spill File
   that materializes the spill file: the budget sees what the file occupies.
 - A Debrid swarm left with zero streams (the failure path added by M28.2) is reclaimed
   by the next stream-cache pass instead of leaking its directory and spill file.
+- `TestSearchAndDownloadRejectFlagInjectionAndPathEscape` is hermetic again: it forces
+  the yt-dlp path, so a reachable YouTube Music API can no longer skip the spawned
+  argument vector and fail the assertion on machines with internet access.
 
 ### Verification
 
