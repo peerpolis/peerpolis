@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lrstanley/go-ytdlp"
 	"github.com/peerpolis/peerpolis/internal/config"
 	"github.com/peerpolis/peerpolis/internal/httpsource"
 	"github.com/peerpolis/peerpolis/internal/indexer"
@@ -706,5 +707,108 @@ func TestStartDownloadTrackVideoIDsWithoutAlbumID(t *testing.T) {
 	doneJob := waitForJobTerminal(t, f.svc, job.JobID)
 	if doneJob.State != JobReady || doneJob.CompletedCount != 2 {
 		t.Fatalf("expected READY with 2 completed files, got state=%s completed=%d err=%s", doneJob.State, doneJob.CompletedCount, doneJob.ErrorText)
+	}
+}
+
+func TestFormatSelectorAndHighestQualityFlagsM26(t *testing.T) {
+	if got := config.DefaultYouTubeConfig().PreferredFormat; got != "opus" {
+		t.Fatalf("DefaultYouTubeConfig().PreferredFormat = %q, want opus", got)
+	}
+	if s := formatSelectorFor("opus", true); !strings.HasPrefix(s, "bestaudio[acodec^=opus]/") {
+		t.Fatalf("opus selector = %q", s)
+	}
+	if s := formatSelectorFor("m4a", true); !strings.HasPrefix(s, "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]") {
+		t.Fatalf("m4a selector = %q", s)
+	}
+	if s := formatSelectorFor("bestaudio", true); s != "bestaudio" {
+		t.Fatalf("bestaudio selector = %q", s)
+	}
+
+	// Verify downloadSingleTrack passes -S abr,asr and respects opus (default) vs m4a extract-audio flags.
+	f := newFixture(t, true)
+	ctx := context.Background()
+	ffmpegStub := filepath.Join(t.TempDir(), "ffmpeg")
+	if err := os.WriteFile(ffmpegStub, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatalf("write stub ffmpeg: %v", err)
+	}
+	f.cfg.FFmpegPath = ffmpegStub
+	f.cfg.AllowRemux = true
+
+	argLog := filepath.Join(t.TempDir(), "yt-args.log")
+	t.Setenv("PEERPOLIS_FAKE_YTDLP_ARG_LOG", argLog)
+
+	// 1. Default (opus) job
+	opusJob, _, err := f.svc.StartDownload(ctx, StartRequest{
+		VideoID: "dQw4w9WgXcQ",
+		PinKind: "deliberate",
+	})
+	if err != nil {
+		t.Fatalf("StartDownload opus: %v", err)
+	}
+	if opusJob.FormatPref != "opus" {
+		t.Fatalf("default FormatPref = %q, want opus", opusJob.FormatPref)
+	}
+	doneOpus := waitForJobTerminal(t, f.svc, opusJob.JobID)
+	if doneOpus.State != JobReady {
+		t.Fatalf("opus job state = %s (%s)", doneOpus.State, doneOpus.ErrorText)
+	}
+
+	// 2. Explicit m4a job
+	m4aJob, _, err := f.svc.StartDownload(ctx, StartRequest{
+		VideoID:    "aBc98765432",
+		FormatPref: "m4a",
+		PinKind:    "deliberate",
+	})
+	if err != nil {
+		t.Fatalf("StartDownload m4a: %v", err)
+	}
+	if m4aJob.FormatPref != "m4a" {
+		t.Fatalf("m4a FormatPref = %q, want m4a", m4aJob.FormatPref)
+	}
+	doneM4A := waitForJobTerminal(t, f.svc, m4aJob.JobID)
+	if doneM4A.State != JobReady {
+		t.Fatalf("m4a job state = %s (%s)", doneM4A.State, doneM4A.ErrorText)
+	}
+
+	rawArgs, err := os.ReadFile(argLog)
+	if err != nil {
+		t.Fatalf("read arg log: %v", err)
+	}
+	var downloadLines []string
+	for _, ln := range strings.Split(strings.TrimSpace(string(rawArgs)), "\n") {
+		if strings.Contains(ln, "--format-sort") || strings.Contains(ln, "--audio-format") || strings.Contains(ln, "-S ") {
+			downloadLines = append(downloadLines, ln)
+		}
+	}
+	if len(downloadLines) < 2 {
+		t.Fatalf("expected at least 2 yt-dlp download invocations, got all lines:\n%s", string(rawArgs))
+	}
+	if !strings.Contains(downloadLines[0], "abr,asr") || !strings.Contains(downloadLines[0], "--audio-format opus") || !strings.Contains(downloadLines[0], "--audio-quality 0") {
+		t.Fatalf("opus invocation missing abr,asr / --audio-format opus / --audio-quality 0: %s", downloadLines[0])
+	}
+	if !strings.Contains(downloadLines[1], "abr,asr") || !strings.Contains(downloadLines[1], "--audio-format m4a") || !strings.Contains(downloadLines[1], "--audio-quality 0") {
+		t.Fatalf("m4a invocation missing abr,asr / --audio-format m4a / --audio-quality 0: %s", downloadLines[1])
+	}
+}
+
+func TestSelectBestAudioFormatPrefersFormatThenBitrateThenSampleRateM26(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+	f64Ptr := func(v float64) *float64 { return &v }
+
+	formats := []*ytdlp.ExtractedFormat{
+		{URL: "https://ex/opus-low", Extension: strPtr("webm"), ACodec: strPtr("opus"), ABR: f64Ptr(64), ASR: f64Ptr(48000)},
+		{URL: "https://ex/opus-hi-lowsr", Extension: strPtr("webm"), ACodec: strPtr("opus"), ABR: f64Ptr(160), ASR: f64Ptr(44100)},
+		{URL: "https://ex/opus-hi-hisr", Extension: strPtr("webm"), ACodec: strPtr("opus"), ABR: f64Ptr(160), ASR: f64Ptr(48000)},
+		{URL: "https://ex/m4a-low", Extension: strPtr("m4a"), ACodec: strPtr("mp4a.40.2"), ABR: f64Ptr(128), ASR: f64Ptr(44100)},
+		{URL: "https://ex/m4a-hi", Extension: strPtr("m4a"), ACodec: strPtr("mp4a.40.2"), ABR: f64Ptr(256), ASR: f64Ptr(48000)},
+	}
+
+	bestOpus := selectBestAudioFormat(formats, "opus")
+	if bestOpus == nil || bestOpus.URL != "https://ex/opus-hi-hisr" {
+		t.Fatalf("bestOpus = %+v, want https://ex/opus-hi-hisr", bestOpus)
+	}
+	bestM4A := selectBestAudioFormat(formats, "m4a")
+	if bestM4A == nil || bestM4A.URL != "https://ex/m4a-hi" {
+		t.Fatalf("bestM4A = %+v, want https://ex/m4a-hi", bestM4A)
 	}
 }

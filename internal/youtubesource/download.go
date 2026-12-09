@@ -20,8 +20,9 @@ import (
 )
 
 const (
-	maxDownloadLogBytes  = 256 * 1024
-	progressEmitInterval = 250 * time.Millisecond
+	maxDownloadLogBytes    = 256 * 1024
+	progressEmitInterval   = 250 * time.Millisecond
+	defaultAudioFormatSort = "abr,asr"
 )
 
 func (s *Service) executeJob(ctx context.Context, jobID string) {
@@ -280,6 +281,7 @@ func (s *Service) downloadSingleTrack(
 		SetCancelMaxWait(3 * time.Second).
 		NoPlaylist().
 		Format(selector).
+		FormatSort(defaultAudioFormatSort).
 		Output(outputTemplate).
 		WriteInfoJSON().
 		Continue().
@@ -291,8 +293,13 @@ func (s *Service) downloadSingleTrack(
 
 	if cap.FFmpegAvailable && cap.FFmpegPath != "" {
 		cmd.FFmpegLocation(filepath.Dir(cap.FFmpegPath))
-		if cfg.AllowRemux && (job.FormatPref == "opus" || job.FormatPref == "m4a_or_opus") {
-			cmd.ExtractAudio().AudioFormat("opus").AudioQuality("0")
+		if cfg.AllowRemux {
+			switch strings.ToLower(strings.TrimSpace(job.FormatPref)) {
+			case "opus", "m4a_or_opus", "":
+				cmd.ExtractAudio().AudioFormat("opus").AudioQuality("0")
+			case "m4a":
+				cmd.ExtractAudio().AudioFormat("m4a").AudioQuality("0")
+			}
 		}
 	}
 
@@ -657,13 +664,13 @@ func mergeJobFileHint(meta *library.TrackMeta, jf *JobFile) {
 
 func formatSelectorFor(pref string, remuxOpus bool) string {
 	switch strings.ToLower(strings.TrimSpace(pref)) {
-	case "opus":
+	case "opus", "":
 		return "bestaudio[acodec^=opus]/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio"
 	case "m4a":
-		return "bestaudio[ext=m4a]/bestaudio"
+		return "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio[acodec^=aac]/bestaudio"
 	case "bestaudio":
 		return "bestaudio"
-	default: // m4a_or_opus
+	default: // m4a_or_opus legacy compatibility
 		if remuxOpus {
 			return "bestaudio[acodec^=opus]/bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio"
 		}

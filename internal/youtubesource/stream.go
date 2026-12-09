@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -142,12 +143,16 @@ func (s *Service) OpenStream(ctx context.Context, req OpenStreamRequest) (OpenSt
 	}
 
 	return OpenStreamResult{
-		StreamURL:  s.streamBaseURL + "/stream/youtube/" + token,
-		TransferID: "youtube-stream:" + token,
-		JobID:      jobID,
-		MimeType:   resolved.mimeType,
-		SizeBytes:  resolved.sizeBytes,
-		ExpiresAt:  tokenExpires,
+		StreamURL:    s.streamBaseURL + "/stream/youtube/" + token,
+		TransferID:   "youtube-stream:" + token,
+		JobID:        jobID,
+		MimeType:     resolved.mimeType,
+		SizeBytes:    resolved.sizeBytes,
+		ExpiresAt:    tokenExpires,
+		Codec:        resolved.codec,
+		BitrateKbps:  resolved.bitrateKbps,
+		SampleRateHz: resolved.sampleRateHz,
+		Channels:     resolved.channels,
 	}, nil
 }
 
@@ -197,10 +202,14 @@ func (s *Service) OpenStreamReader(ctx context.Context, token string) (io.ReadSe
 }
 
 type resolvedDirectStream struct {
-	url       string
-	sizeBytes int64
-	mimeType  string
-	expiresAt time.Time
+	url          string
+	sizeBytes    int64
+	mimeType     string
+	codec        string
+	bitrateKbps  uint32
+	sampleRateHz uint32
+	channels     uint32
+	expiresAt    time.Time
 }
 
 func (s *Service) resolveDirectStream(ctx context.Context, ytPath, videoID, formatPref string) (resolvedDirectStream, error) {
@@ -218,6 +227,7 @@ func (s *Service) resolveDirectStream(ctx context.Context, ytPath, videoID, form
 		SkipDownload().
 		DumpSingleJSON().
 		Format(selector).
+		FormatSort(defaultAudioFormatSort).
 		NoWarnings().
 		NoColors().
 		SocketTimeout(15).
@@ -237,6 +247,10 @@ func (s *Service) resolveDirectStream(ctx context.Context, ytPath, videoID, form
 	var streamURL string
 	var sizeBytes int64
 	var mimeType string
+	var codec string
+	var bitrateKbps uint32
+	var sampleRateHz uint32
+	var channels uint32
 
 	if info.URL != nil && strings.TrimSpace(*info.URL) != "" {
 		streamURL = strings.TrimSpace(*info.URL)
@@ -254,25 +268,26 @@ func (s *Service) resolveDirectStream(ctx context.Context, ytPath, videoID, form
 		if rf.Extension != nil {
 			mimeType = mimeForExt(*rf.Extension)
 		}
+		codec, bitrateKbps, sampleRateHz, channels = extractFormatAudioMeta(rf)
 	}
-	if streamURL == "" {
-		for _, f := range info.Formats {
-			if f == nil || strings.TrimSpace(f.URL) == "" {
-				continue
+	if streamURL == "" || (bitrateKbps == 0 && sampleRateHz == 0 && len(info.Formats) > 0) {
+		if bestFmt := selectBestAudioFormat(info.Formats, formatPref); bestFmt != nil {
+			if streamURL == "" {
+				streamURL = strings.TrimSpace(bestFmt.URL)
 			}
-			if f.ACodec != nil && *f.ACodec == "none" {
-				continue
+			if sizeBytes <= 0 {
+				if bestFmt.FileSize != nil && *bestFmt.FileSize > 0 {
+					sizeBytes = int64(*bestFmt.FileSize)
+				} else if bestFmt.FileSizeApprox != nil && *bestFmt.FileSizeApprox > 0 {
+					sizeBytes = int64(*bestFmt.FileSizeApprox)
+				}
 			}
-			streamURL = strings.TrimSpace(f.URL)
-			if f.FileSize != nil && *f.FileSize > 0 {
-				sizeBytes = int64(*f.FileSize)
-			} else if f.FileSizeApprox != nil && *f.FileSizeApprox > 0 {
-				sizeBytes = int64(*f.FileSizeApprox)
+			if mimeType == "" && bestFmt.Extension != nil {
+				mimeType = mimeForExt(*bestFmt.Extension)
 			}
-			if f.Extension != nil {
-				mimeType = mimeForExt(*f.Extension)
+			if codec == "" && bitrateKbps == 0 && sampleRateHz == 0 {
+				codec, bitrateKbps, sampleRateHz, channels = extractFormatAudioMeta(bestFmt)
 			}
-			break
 		}
 	}
 	if streamURL == "" {
@@ -293,11 +308,114 @@ func (s *Service) resolveDirectStream(ctx context.Context, ytPath, videoID, form
 		mimeType = "audio/mp4"
 	}
 	return resolvedDirectStream{
-		url:       streamURL,
-		sizeBytes: sizeBytes,
-		mimeType:  mimeType,
-		expiresAt: s.now().Add(defaultStreamURLExpiry),
+		url:          streamURL,
+		sizeBytes:    sizeBytes,
+		mimeType:     mimeType,
+		codec:        codec,
+		bitrateKbps:  bitrateKbps,
+		sampleRateHz: sampleRateHz,
+		channels:     channels,
+		expiresAt:    s.now().Add(defaultStreamURLExpiry),
 	}, nil
+}
+
+func extractFormatAudioMeta(f *ytdlp.ExtractedFormat) (codec string, bitrateKbps uint32, sampleRateHz uint32, channels uint32) {
+	if f == nil {
+		return "", 0, 0, 0
+	}
+	ext := ""
+	if f.Extension != nil {
+		ext = strings.ToLower(strings.TrimSpace(*f.Extension))
+	}
+	acodec := ""
+	if f.ACodec != nil {
+		acodec = strings.ToLower(strings.TrimSpace(*f.ACodec))
+	}
+	switch {
+	case strings.Contains(acodec, "opus"):
+		codec = "opus"
+	case strings.Contains(acodec, "mp4a") || strings.Contains(acodec, "aac") || ext == "m4a":
+		codec = "aac"
+	case acodec != "" && acodec != "none":
+		codec = acodec
+	case ext != "":
+		codec = ext
+	}
+	if f.ABR != nil && *f.ABR > 0 {
+		bitrateKbps = uint32(math.Round(*f.ABR))
+	}
+	if f.ASR != nil && *f.ASR > 0 {
+		sampleRateHz = uint32(math.Round(*f.ASR))
+	}
+	if f.AudioChannels != nil && *f.AudioChannels > 0 {
+		channels = uint32(math.Round(*f.AudioChannels))
+	}
+	return codec, bitrateKbps, sampleRateHz, channels
+}
+
+func selectBestAudioFormat(formats []*ytdlp.ExtractedFormat, pref string) *ytdlp.ExtractedFormat {
+	normalizedPref := strings.ToLower(strings.TrimSpace(pref))
+	var best *ytdlp.ExtractedFormat
+	var bestTier int
+	var bestABR float64
+	var bestASR float64
+	var bestCh float64
+
+	for _, f := range formats {
+		if f == nil || strings.TrimSpace(f.URL) == "" {
+			continue
+		}
+		acodec := ""
+		if f.ACodec != nil {
+			acodec = strings.ToLower(strings.TrimSpace(*f.ACodec))
+		}
+		if acodec == "none" {
+			continue
+		}
+		ext := ""
+		if f.Extension != nil {
+			ext = strings.ToLower(strings.TrimSpace(*f.Extension))
+		}
+		tier := 0
+		switch normalizedPref {
+		case "m4a":
+			if ext == "m4a" || strings.Contains(acodec, "mp4a") || strings.Contains(acodec, "aac") {
+				tier = 2
+			}
+		case "opus", "":
+			if strings.Contains(acodec, "opus") || ext == "opus" {
+				tier = 2
+			} else if ext == "webm" {
+				tier = 1
+			}
+		default:
+			if strings.Contains(acodec, "opus") || ext == "m4a" {
+				tier = 1
+			}
+		}
+		var abr, asr, ch float64
+		if f.ABR != nil {
+			abr = *f.ABR
+		}
+		if f.ASR != nil {
+			asr = *f.ASR
+		}
+		if f.AudioChannels != nil {
+			ch = *f.AudioChannels
+		}
+		if best == nil ||
+			tier > bestTier ||
+			(tier == bestTier && abr > bestABR) ||
+			(tier == bestTier && abr == bestABR && asr > bestASR) ||
+			(tier == bestTier && abr == bestABR && asr == bestASR && ch > bestCh) {
+			best = f
+			bestTier = tier
+			bestABR = abr
+			bestASR = asr
+			bestCh = ch
+		}
+	}
+	return best
 }
 
 func (s *Service) refreshSessionLocked(ctx context.Context, sess *streamSession) error {

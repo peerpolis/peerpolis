@@ -19,6 +19,9 @@ func TestYouTubeConfigNormalizeAndValidate(t *testing.T) {
 	if cfg.YouTube.PreferredFormat != DefaultYouTubePreferredFormat {
 		t.Fatalf("PreferredFormat = %q, want %q", cfg.YouTube.PreferredFormat, DefaultYouTubePreferredFormat)
 	}
+	if cfg.YouTube.PreferredFormat != "opus" {
+		t.Fatalf("default PreferredFormat = %q, want opus", cfg.YouTube.PreferredFormat)
+	}
 	if !cfg.YouTube.PreferOfficialMusic || !cfg.YouTube.RejectUnofficialLive || !cfg.YouTube.UseYouTubeMusicAPI {
 		t.Fatalf("expected M24 official music defaults enabled, got %+v", cfg.YouTube)
 	}

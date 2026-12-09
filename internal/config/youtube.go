@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	DefaultYouTubePreferredFormat          = "m4a_or_opus"
+	DefaultYouTubePreferredFormat          = "opus"
 	DefaultYouTubeMaxConcurrentJobs        = 2
 	DefaultYouTubeMaxConcurrentSearches    = 2
 	DefaultYouTubeSearchLimit              = 8

@@ -1311,3 +1311,12 @@ Development is structured into seven incremental milestones. Each milestone prod
   * Keep full `proto-gate`, `version-check`, full `go build`/`go vet`, and `CGO_ENABLED=0` affected consumer tests intact.
   * Added case #7 in `scripts/verify-smart-test.sh`.
 * **Verification:** `make workflow-test`, `make version-check`, `make proto-check`, and `make verify` pass.
+
+### Milestone 26 (Core Repo): YouTube Music Opus Default & Highest Bitrate/Sample-Rate Selection
+* **Goal:** Default YouTube Music audio selection to `"opus"` (with `"m4a"` selectable via `YouTubeConfig.preferred_format` / `format_pref`), and always select the highest available audio bitrate (`abr`) and sample rate (`asr`) for downloaded and streamed files.
+* **Packages:** `internal/config/`, `internal/youtubesource/`.
+* **Deliverables:**
+  * Updated `DefaultYouTubePreferredFormat = "opus"` in `internal/config/youtube.go` (preserving `"m4a"`, `"m4a_or_opus"`, `"bestaudio"` compatibility).
+  * Passed explicit `FormatSort("abr,asr")` (`-S abr,asr`) in `downloadSingleTrack` (`internal/youtubesource/download.go`) and `resolveDirectStream` (`internal/youtubesource/stream.go`), expanded `formatSelectorFor` for `"m4a"` (`bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio[acodec^=aac]/bestaudio`), enabled `ExtractAudio().AudioQuality("0")` for both `opus` and `m4a`, and extracted `codec`/`bitrate_kbps`/`sample_rate_hz`/`channels` onto `OpenStreamResult`.
+  * Hermetic tests covering default `opus`, `-S abr,asr` + `--audio-quality 0` CLI flags for `opus` and `m4a`, and `(tier, abr, asr, channels)` fallback ranking (`internal/config/youtube_patch_test.go`, `internal/youtubesource/service_test.go`).
+* **Verification:** `TestYouTubeConfigNormalizeAndValidate`, `TestFormatSelectorAndHighestQualityFlagsM26`, `TestSelectBestAudioFormatPrefersFormatThenBitrateThenSampleRateM26`, `TestM20_3APIYouTubeRPCsHTTPStreamAndDiagnostics`, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.

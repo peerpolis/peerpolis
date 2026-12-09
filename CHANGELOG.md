@@ -7,6 +7,23 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-09
+
+### Milestone
+
+Milestone 26 — YouTube Music Opus Default & Highest Bitrate/Sample-Rate Selection
+([SPEC.md §8 M26](SPEC.md#milestone-26-core-repo-youtube-music-opus-default--highest-bitratesample-rate-selection)).
+
+### Changed
+
+- Changed `config.DefaultYouTubePreferredFormat` (`[youtube].preferred_format`) from `"m4a_or_opus"` to `"opus"` while retaining `"m4a"`, `"m4a_or_opus"`, and `"bestaudio"` support in validation and format selection (`internal/config/youtube.go`, `internal/youtubesource/download.go`).
+- Added explicit `yt-dlp` format sorting `-S abr,asr` (`defaultAudioFormatSort = "abr,asr"`) in both `downloadSingleTrack` and `resolveDirectStream` so transfers and live streams always select the highest available audio bitrate and sample rate for the configured format, with `AudioQuality("0")` audio extraction/remux support for both `opus` and `m4a`.
+- Populated `Codec`, `BitrateKbps`, `SampleRateHz`, and `Channels` telemetry from extracted stream format metadata onto `OpenStreamResult` via `selectBestAudioFormat` / `extractFormatAudioMeta` (`internal/youtubesource/stream.go`).
+
+### Verification
+
+- `TestYouTubeConfigNormalizeAndValidate`, `TestFormatSelectorAndHighestQualityFlagsM26`, `TestSelectBestAudioFormatPrefersFormatThenBitrateThenSampleRateM26`, `TestM20_3APIYouTubeRPCsHTTPStreamAndDiagnostics`, `make version-check`, `make proto-check`, and `make verify` pass.
+
 ## [0.40.0] - 2026-12-09
 
 ### Milestone
