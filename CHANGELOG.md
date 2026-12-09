@@ -7,6 +7,28 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-09
+
+### Milestone
+
+Milestone 28 — Debrid Selective Ingest Invariant & Shared-Swarm File Lifecycle
+([SPEC.md §8 M28](SPEC.md#milestone-28-core-repo-debrid-selective-ingest-invariant--shared-swarm-file-lifecycle)).
+
+### Changed
+
+- `OpenDebridPublicStream` remains one stream = one `file_index` = one HTTPS source = one per-file cache = one `debridRegion`; no `allowed_file_indices`/`file_ids` field is added (an accepted-but-unused selection field is rejected; provider file ids are a client concept, and the core never holds a provider credential).
+- Per-file close or stream-cache eviction on a shared `debridSwarm` now detaches the `debridRegion` in the same critical section that removes the stream, clears completion for pieces the remaining regions no longer cover, and reclaims the per-file cache directory on eviction.
+
+### Fixed
+
+- Re-opening a file whose transfer had been closed while another file of the same torrent still streamed failed with `AlreadyExists` (`ErrDebridTorrentConflict`); the detached region now allows a fresh attach.
+- A surviving sibling stream could stall forever or fail its verifier when the closed sibling's region was consulted as coverage (`swarm.covers`/`waitPieceBlocks`/`debridBlockCache.WaitDone`); closed caches now report loss of coverage and the verifier skips the piece instead of hanging or failing.
+- Verified pieces of a closed file stayed marked complete and were routable to a closed cache; they are now marked incomplete so the swarm never advertises pieces it cannot read.
+
+### Verification
+
+- `TestM28DebridSharedSwarmReopenFileAfterClose`, `TestM28DebridSharedSwarmMultiFileTeardown`, `TestM28DebridClosedFileStateCleared`, `TestM28DebridEvictedSiblingReclaimsItsCache`, `TestM28DebridOpenFetchesOnlySelectedFileBytes`, `TestM28DebridPromotionScopeExcludesUnselectedFiles`, `TestM28DebridSelectionNeverLogsSource`, `TestM28OpenDebridPublicStreamSelectionValidation`, `TestM28OpenDebridPublicStreamLegacyRequestUnchanged`, `TestM28OpenDebridPublicStreamReopenAfterCloseGRPC`, `TestM28DebridSelectiveKeepsPublicReciprocity`, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
+
 ## [0.42.0] - 2026-12-09
 
 ### Milestone

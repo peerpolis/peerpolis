@@ -64,6 +64,13 @@ var (
 	ErrDebridUpstream = errors.New("debrid: upstream source failed")
 	// ErrDebridSizeMismatch indicates metainfo/upstream size disagreement.
 	ErrDebridSizeMismatch = errors.New("debrid: source size does not match torrent file")
+	// errDebridCacheClosed indicates a block cache was closed while a requested range
+	// was still incomplete, so no further blocks can ever arrive for it.
+	errDebridCacheClosed = errors.New("debrid: block cache closed with incomplete blocks")
+	// errDebridCoverageLost indicates the regions that covered a piece were detached
+	// (a sibling file's stream was closed) while verification was waiting. The piece
+	// must be skipped, never hashed from partial bytes.
+	errDebridCoverageLost = errors.New("debrid: piece coverage lost")
 )
 
 // DebridStreamRequest is the provider-agnostic request for OpenDebridPublicStream. The caller
@@ -932,6 +939,9 @@ func (s *debridStream) verifyAvailablePieces(ctx context.Context) (bool, error) 
 			}
 			if _, ok := s.v2PieceHashes[pi]; ok && whollyInside {
 				if err := s.waitPieceBlocks(ctx, swarm, pStart, pEnd); err != nil {
+					if errors.Is(err, errDebridCoverageLost) {
+						continue
+					}
 					return false, err
 				}
 				_ = s.markPieceCompleteFromDerivedHash(t, pi)
@@ -943,7 +953,16 @@ func (s *debridStream) verifyAvailablePieces(ctx context.Context) (bool, error) 
 			continue
 		}
 		if err := s.waitPieceBlocks(ctx, swarm, pStart, pEnd); err != nil {
+			if errors.Is(err, errDebridCoverageLost) {
+				continue
+			}
 			return false, err
+		}
+		if !whollyInside && !swarm.covers(pStart, pEnd) {
+			// A neighbouring region was detached while we waited (its stream was closed),
+			// so the piece is no longer fully covered and must not be hashed from bytes
+			// that can only be read back from the torrent-wide spill file.
+			continue
 		}
 		piece := t.Piece(pi)
 		if err := piece.VerifyDataContext(ctx); err != nil {
@@ -1083,6 +1102,11 @@ func (s *debridStream) waitPieceBlocks(ctx context.Context, swarm *debridSwarm, 
 		relEnd := end - region.fileStart
 		region.cache.Ensure(relStart, relEnd-relStart, debridPriorityReadahead)
 		if err := region.cache.WaitDone(ctx, relStart, relEnd); err != nil {
+			if errors.Is(err, errDebridCacheClosed) {
+				// The region's stream was closed while we waited; treat the piece as
+				// no longer covered so the verifier can skip it instead of failing.
+				return errDebridCoverageLost
+			}
 			return err
 		}
 	}
@@ -1761,6 +1785,109 @@ func (swarm *debridSwarm) covers(start, end int64) bool {
 	return cursor >= end
 }
 
+// detachRegionLocked removes the region for fileIndex from the shared swarm and returns it.
+// The caller must hold swarm.mu. Detaching in the same critical section that removes the
+// stream keeps "stream gone, region present" unobservable by a concurrent re-open.
+func (swarm *debridSwarm) detachRegionLocked(fileIndex int) (*debridRegion, bool) {
+	if swarm == nil {
+		return nil, false
+	}
+	region, ok := swarm.regions[fileIndex]
+	if !ok || region == nil {
+		return nil, false
+	}
+	delete(swarm.regions, fileIndex)
+	return region, true
+}
+
+// remainingRegionsLocked snapshots the regions still attached to the swarm.
+// The caller must hold swarm.mu.
+func (swarm *debridSwarm) remainingRegionsLocked() []*debridRegion {
+	if swarm == nil {
+		return nil
+	}
+	out := make([]*debridRegion, 0, len(swarm.regions))
+	for _, region := range swarm.regions {
+		if region != nil {
+			out = append(out, region)
+		}
+	}
+	return out
+}
+
+// clearUncoveredPieces marks every complete piece in the detached file's span as incomplete
+// when the regions that remain cannot supply the whole piece range. Without this the swarm
+// would keep advertising (and trying to serve from a closing cache) bytes it can no longer
+// read. Returns the number of pieces cleared.
+func (swarm *debridSwarm) clearUncoveredPieces(t *torrent.Torrent, fileIndex int, remaining []*debridRegion) int {
+	if swarm == nil || t == nil || t.Info() == nil {
+		return 0
+	}
+	files := t.Files()
+	if fileIndex < 0 || fileIndex >= len(files) {
+		return 0
+	}
+	tf := files[fileIndex]
+	if tf == nil {
+		return 0
+	}
+	info := t.Info()
+	pieceLen := info.PieceLength
+	if pieceLen <= 0 {
+		return 0
+	}
+	sorted := append([]*debridRegion(nil), remaining...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].fileStart < sorted[j].fileStart })
+	total := info.TotalLength()
+	cleared := 0
+	for pi := tf.BeginPieceIndex(); pi < tf.EndPieceIndex(); pi++ {
+		pStart := int64(pi) * pieceLen
+		pEnd := min(pStart+pieceLen, total)
+		if pEnd <= pStart {
+			continue
+		}
+		if !t.PieceState(pi).Complete {
+			continue
+		}
+		if debridRegionsCover(sorted, pStart, pEnd) {
+			continue
+		}
+		piece := t.Piece(pi)
+		if err := piece.Storage().MarkNotComplete(); err != nil {
+			continue
+		}
+		piece.UpdateCompletion()
+		cleared++
+	}
+	return cleared
+}
+
+// debridRegionsCover reports whether the given regions jointly cover [start, end).
+// The slice must be sorted by fileStart.
+func debridRegionsCover(regions []*debridRegion, start, end int64) bool {
+	if end <= start {
+		return false
+	}
+	cursor := start
+	for _, region := range regions {
+		if region == nil {
+			continue
+		}
+		rStart := region.fileStart
+		rEnd := region.fileStart + region.fileLen
+		if rStart > cursor {
+			break
+		}
+		if rEnd > cursor {
+			cursor = rEnd
+			if cursor >= end {
+				return true
+			}
+		}
+	}
+	return cursor >= end
+}
+
 // ---------------------------------------------------------------------------
 // Block cache
 // ---------------------------------------------------------------------------
@@ -2005,6 +2132,12 @@ func (c *debridBlockCache) WaitDone(ctx context.Context, from, to int64) error {
 		if allDone {
 			c.mu.Unlock()
 			return nil
+		}
+		// A closed cache can never complete the requested range: report it instead of
+		// blocking forever on a notify channel that will not fire again.
+		if c.closed {
+			c.mu.Unlock()
+			return errDebridCacheClosed
 		}
 		ch := c.notify
 		c.mu.Unlock()
@@ -2663,9 +2796,11 @@ func (e *SwarmEngine) dropDebridStream(ctx context.Context, transferID string, m
 	}
 
 	var (
-		stream *debridStream
-		swarm  *debridSwarm
-		drop   bool
+		stream    *debridStream
+		swarm     *debridSwarm
+		drop      bool
+		detached  *debridRegion
+		remaining []*debridRegion
 	)
 	e.mu.Lock()
 	seen := make(map[*debridSwarm]struct{})
@@ -2687,11 +2822,22 @@ func (e *SwarmEngine) dropDebridStream(ctx context.Context, transferID string, m
 				matched = true
 			}
 		}
-		if matched && len(candidate.streams) == 0 {
-			drop = true
-			for key := range candidate.keys {
-				if e.debridSwarms[key] == candidate {
-					delete(e.debridSwarms, key)
+		if matched {
+			if len(candidate.streams) == 0 {
+				drop = true
+				for key := range candidate.keys {
+					if e.debridSwarms[key] == candidate {
+						delete(e.debridSwarms, key)
+					}
+				}
+			} else if stream != nil {
+				// The swarm survives for sibling files: detach this file's region in the same
+				// critical section that removed the stream so a concurrent re-open never
+				// observes a stale region and returns ErrDebridTorrentConflict.
+				region, ok := candidate.detachRegionLocked(stream.fileIndex)
+				if ok {
+					detached = region
+					remaining = candidate.remainingRegionsLocked()
 				}
 			}
 		}
@@ -2725,6 +2871,19 @@ func (e *SwarmEngine) dropDebridStream(ctx context.Context, transferID string, m
 			}
 			timer.Stop()
 		}
+		if detached != nil && swarm != nil {
+			swarm.mu.RLock()
+			t := swarm.torrent
+			swarm.mu.RUnlock()
+			if cleared := swarm.clearUncoveredPieces(t, detached.fileIndex, remaining); cleared > 0 {
+				e.logger.Info("debrid region detached; unreadable pieces cleared",
+					"event", "debrid_region_detached",
+					"transfer_id", transferID,
+					"info_hash", stream.infoHash,
+					"file_index", detached.fileIndex,
+					"cleared_pieces", cleared)
+			}
+		}
 		if stream.cache != nil {
 			_ = stream.cache.CloseFile()
 		}
@@ -2740,6 +2899,22 @@ func (e *SwarmEngine) dropDebridStream(ctx context.Context, transferID string, m
 				_, _ = e.transfers.Cancel(transferID)
 			default:
 				e.transfers.Complete(transferID)
+			}
+		}
+		if !drop && mode == teardownComplete && stream.cacheDir != "" {
+			// Eviction of one file must reclaim its per-file cache directory even when sibling
+			// streams keep the shared swarm alive; otherwise the reported reclaimed bytes are
+			// a lie and the directory leaks until the whole swarm drops.
+			if e.validateStreamCacheDir(stream.cacheDir, "debrid") != nil {
+				res.warnings = append(res.warnings, "stream cache outside managed cache root; not removed")
+			} else if !e.waitPromotionClaim(ctx, stream.cacheDir, 2*time.Second) {
+				res.warnings = append(res.warnings, "fill promotion in progress; stream cache retained")
+			} else {
+				res.reclaimedBytes = dirSizeBytes(stream.cacheDir)
+				if err := os.RemoveAll(stream.cacheDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+					res.warnings = append(res.warnings, "stream cache removal failed")
+					return res, fmt.Errorf("debrid: remove stream cache: %w", err)
+				}
 			}
 		}
 	}

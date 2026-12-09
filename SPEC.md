@@ -1330,3 +1330,14 @@ Development is structured into seven incremental milestones. Each milestone prod
   * `SwarmEngine` selective piece allowlist isolation (`recordSelectiveAllowlistLocked`, `enforceSelectiveSwarmPieceIsolation`, `computeSelectiveKeepPieces`) zeroing priorities outside allowed file spans on selective streams (`internal/data/external_public.go`).
   * Hermetic unit and gRPC integration coverage in `internal/data/m27_selective_test.go` and `internal/api/m27_selective_test.go`.
 * **Verification:** `TestM27FilterInspectTorrentFilesAudioOnlyPreservesIndices`, `TestM27ComputeSelectiveKeepPiecesMasksUnselectedDiscographyAlbums`, `TestM27DiscographyAudioOnlyInspectAndSelectiveStreamGRPC`, `make proto-check`, `make version-check`, and `make verify` pass.
+
+### Milestone 28 (Core Repo): Debrid Selective Ingest Invariant & Shared-Swarm File Lifecycle
+* **Goal:** Prove and lock the invariant that a Debrid public stream fetches, verifies, promotes, and reports only the file named by `file_index`, and make the shared per-`info_hash` swarm safe when one file's stream is closed or evicted while sibling files of the same torrent are still verifying or seeding.
+* **Proto:** none — `OpenDebridPublicStreamRequest` keeps fields `1..9` and field `10` stays free; an `allowed_file_indices` copy is rejected as accepted-but-unused, and `file_ids` has no core meaning (provider-scoped).
+* **Packages:** `internal/data/`, `internal/api/` (tests only for the latter).
+* **Deliverables:**
+  * Per-file stream close/eviction detaches its `debridRegion` from the shared `debridSwarm` in the same critical section that removes the stream, clears completion for pieces the remaining regions no longer cover, and stops advertising bytes it cannot read (`internal/data/debrid_ingest.go`).
+  * `debridBlockCache.WaitDone` reports closed caches instead of blocking forever; coverage-based verification treats lost coverage as "skip piece", never as stream failure (`internal/data/debrid_ingest.go`).
+  * Stream-cache eviction of one file reclaims its per-file cache directory even when sibling streams keep the swarm alive (`dropDebridStream`, `CleanStreamCache`).
+  * Hermetic selective-ingest regression coverage in `internal/data/m28_debrid_selective_test.go` and `internal/api/m28_debrid_selective_test.go`.
+* **Verification:** `TestM28DebridSharedSwarmReopenFileAfterClose`, `TestM28DebridSharedSwarmMultiFileTeardown`, `TestM28DebridClosedFileStateCleared`, `TestM28DebridEvictedSiblingReclaimsItsCache`, `TestM28DebridOpenFetchesOnlySelectedFileBytes`, `TestM28DebridPromotionScopeExcludesUnselectedFiles`, `TestM28DebridSelectionNeverLogsSource`, `TestM28OpenDebridPublicStreamSelectionValidation`, `TestM28OpenDebridPublicStreamLegacyRequestUnchanged`, `TestM28OpenDebridPublicStreamReopenAfterCloseGRPC`, `TestM28DebridSelectiveKeepsPublicReciprocity`, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
