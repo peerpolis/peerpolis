@@ -130,7 +130,9 @@ func TestM194DiagnosticsAndPrometheusMetrics(t *testing.T) {
 	if nilSnap.LibraryPromotion != nil {
 		t.Fatal("expected nil LibraryPromotion when provider absent")
 	}
-	if strings.Contains(RenderNodeMetrics(nilSnap), "peerpolis_library_") {
-		t.Fatal("unexpected peerpolis_library_ metrics when provider absent")
+	for _, line := range strings.Split(RenderNodeMetrics(nilSnap), "\n") {
+		if strings.HasPrefix(line, "peerpolis_library_") && !strings.HasPrefix(line, "peerpolis_library_audit_") {
+			t.Fatalf("unexpected peerpolis_library_ metric when provider absent: %s", line)
+		}
 	}
 }

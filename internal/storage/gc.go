@@ -49,6 +49,9 @@ type ActiveStorageTracker interface {
 type GCConfig struct {
 	GroupPoolDir   string
 	StreamCacheDir string
+	// ManifestsDir is the signed-manifest store root. The M30.1 staging audit uses
+	// it to reclaim orphaned .metainfo-*.tmp files; GC itself never sweeps it.
+	ManifestsDir string
 	// LibraryDir is the unified content library root. GC never sweeps the library and
 	// skips any managed sweep root it overlaps (Milestone 19).
 	LibraryDir          string
@@ -86,6 +89,7 @@ type StorageGC struct {
 	groupPoolDir        string
 	streamCacheDir      string
 	libraryDir          string
+	manifestsDir        string
 	streamCacheMaxAge   time.Duration
 	streamCacheMaxBytes uint64
 	gracePeriod         time.Duration
@@ -98,6 +102,11 @@ type StorageGC struct {
 	logger              *slog.Logger
 
 	runMu sync.Mutex
+
+	auditMu        sync.Mutex
+	auditStatsMu   sync.RWMutex
+	lastAuditStats AuditStats
+	hasAuditStats  bool
 }
 
 // NewStorageGC creates a race-safe StorageGC bound to repo and the PeerPolis storage directories.
@@ -143,12 +152,17 @@ func NewStorageGC(repo *Repository, cfg GCConfig) (*StorageGC, error) {
 	if strings.TrimSpace(cfg.LibraryDir) != "" {
 		libraryDir = cleanAbsPath(cfg.LibraryDir)
 	}
+	var manifestsDir string
+	if strings.TrimSpace(cfg.ManifestsDir) != "" {
+		manifestsDir = cleanAbsPath(cfg.ManifestsDir)
+	}
 
 	return &StorageGC{
 		repo:                repo,
 		groupPoolDir:        poolDir,
 		streamCacheDir:      cacheDir,
 		libraryDir:          libraryDir,
+		manifestsDir:        manifestsDir,
 		streamCacheMaxAge:   cfg.StreamCacheMaxAge,
 		streamCacheMaxBytes: cfg.StreamCacheMaxBytes,
 		gracePeriod:         grace,
@@ -217,6 +231,74 @@ func (g *StorageGC) DebridSpillBytes() uint64 {
 		total += fsutil.AllocatedFileBytes(path)
 	}
 	return total
+}
+
+// AuditStaging runs one Core M30.1 staging/temporary-file audit. Empty option
+// roots fall back to the GC's configured roots; share mounts are loaded from the
+// repository unless the caller supplies them explicitly. The last completed run
+// is retained for the diagnostics gauges (LastAuditStats).
+func (g *StorageGC) AuditStaging(ctx context.Context, opts AuditOptions) (AuditReport, error) {
+	if g == nil {
+		return AuditReport{}, errors.New("audit staging: storage gc is nil")
+	}
+
+	g.auditMu.Lock()
+	defer g.auditMu.Unlock()
+
+	if opts.Clock == nil {
+		opts.Clock = g.clock
+	}
+	if opts.Tracker == nil {
+		opts.Tracker = g.tracker
+	}
+	if opts.StreamCacheDir == "" {
+		opts.StreamCacheDir = g.streamCacheDir
+	}
+	if opts.GroupPoolDir == "" {
+		opts.GroupPoolDir = g.groupPoolDir
+	}
+	if opts.LibraryDir == "" {
+		opts.LibraryDir = g.libraryDir
+	}
+	if opts.ManifestsDir == "" {
+		opts.ManifestsDir = g.manifestsDir
+	}
+	if opts.ShareMounts == nil && g.repo != nil {
+		mounts, err := g.repo.ListShareMounts(ctx, "")
+		if err != nil {
+			return AuditReport{}, fmt.Errorf("audit staging: list share mounts: %w", err)
+		}
+		for _, mount := range mounts {
+			if strings.TrimSpace(mount.LocalPath) != "" {
+				opts.ShareMounts = append(opts.ShareMounts, mount.LocalPath)
+			}
+		}
+	}
+
+	report, err := AuditStaging(ctx, opts)
+	if report.CompletedAt != 0 {
+		g.auditStatsMu.Lock()
+		g.lastAuditStats = AuditStats{
+			CompletedAt:    report.CompletedAt,
+			OrphanFiles:    report.OrphanFiles,
+			OrphanBytes:    report.OrphanBytes,
+			ReclaimedFiles: report.ReclaimedFiles,
+			ReclaimedBytes: report.ReclaimedBytes,
+		}
+		g.hasAuditStats = true
+		g.auditStatsMu.Unlock()
+	}
+	return report, err
+}
+
+// LastAuditStats returns the compact result of the last completed staging audit.
+func (g *StorageGC) LastAuditStats() (AuditStats, bool) {
+	if g == nil {
+		return AuditStats{}, false
+	}
+	g.auditStatsMu.RLock()
+	defer g.auditStatsMu.RUnlock()
+	return g.lastAuditStats, g.hasAuditStats
 }
 
 // RunOnce executes a single garbage collection pass. When dryRun is true, reclaimable bytes and

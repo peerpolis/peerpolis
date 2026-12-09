@@ -141,6 +141,8 @@ service DaemonService {
   // Maintenance surfaces backing `peerpolis-cli library consolidate|verify-refs`.
   rpc ConsolidateLibrary(ConsolidateLibraryRequest) returns (ConsolidateLibraryResponse);
   rpc VerifyLibraryRefs(VerifyLibraryRefsRequest) returns (VerifyLibraryRefsResponse);
+  // Core M30.1: staging/temporary-file audit backing `peerpolis-cli library audit`.
+  rpc AuditLibrary(AuditLibraryRequest) returns (AuditLibraryResponse);
 
   // Milestone 20: External HTTP source engine and archive.org provider.
   rpc SearchArchive(SearchArchiveRequest) returns (SearchArchiveResponse);
@@ -1910,6 +1912,29 @@ message VerifyLibraryRefsResponse {
   uint32 drift = 2;
   uint32 repaired = 3;
   repeated string details = 4;
+}
+
+// Core M30.1: staging/temporary-file audit (dry run by default).
+message AuditLibraryRequest {
+  bool fix = 1;              // default false: dry run
+  uint64 grace_seconds = 2;  // 0 = server default (5 minutes)
+}
+
+message AuditLibraryResponse {
+  bool fixed = 1;
+  uint64 scanned_files = 2;
+  uint64 orphan_files = 3;
+  uint64 orphan_bytes = 4;
+  uint64 reclaimed_files = 5;
+  uint64 reclaimed_bytes = 6;
+  repeated AuditLibrarySample samples = 7;  // bounded (max 50), never contains paths
+  repeated string protected = 8;            // owner classes skipped, never paths
+}
+
+message AuditLibrarySample {
+  string owner_class = 1;  // promotion|storage|metainfo|debrid_spill
+  uint64 bytes = 2;
+  int64 modified_unix = 3;
 }
 
 // ==========================================

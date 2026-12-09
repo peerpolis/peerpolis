@@ -112,6 +112,7 @@ const (
 	DaemonService_ImportLibraryLegacy_FullMethodName            = "/peerpolis.v1.DaemonService/ImportLibraryLegacy"
 	DaemonService_ConsolidateLibrary_FullMethodName             = "/peerpolis.v1.DaemonService/ConsolidateLibrary"
 	DaemonService_VerifyLibraryRefs_FullMethodName              = "/peerpolis.v1.DaemonService/VerifyLibraryRefs"
+	DaemonService_AuditLibrary_FullMethodName                   = "/peerpolis.v1.DaemonService/AuditLibrary"
 	DaemonService_SearchArchive_FullMethodName                  = "/peerpolis.v1.DaemonService/SearchArchive"
 	DaemonService_GetArchiveItem_FullMethodName                 = "/peerpolis.v1.DaemonService/GetArchiveItem"
 	DaemonService_PlanArchiveItem_FullMethodName                = "/peerpolis.v1.DaemonService/PlanArchiveItem"
@@ -264,6 +265,8 @@ type DaemonServiceClient interface {
 	// Maintenance surfaces backing `peerpolis-cli library consolidate|verify-refs`.
 	ConsolidateLibrary(ctx context.Context, in *ConsolidateLibraryRequest, opts ...grpc.CallOption) (*ConsolidateLibraryResponse, error)
 	VerifyLibraryRefs(ctx context.Context, in *VerifyLibraryRefsRequest, opts ...grpc.CallOption) (*VerifyLibraryRefsResponse, error)
+	// Core M30.1: staging/temporary-file audit backing `peerpolis-cli library audit`.
+	AuditLibrary(ctx context.Context, in *AuditLibraryRequest, opts ...grpc.CallOption) (*AuditLibraryResponse, error)
 	// Milestone 20: External HTTP source engine and archive.org provider.
 	SearchArchive(ctx context.Context, in *SearchArchiveRequest, opts ...grpc.CallOption) (*SearchArchiveResponse, error)
 	GetArchiveItem(ctx context.Context, in *GetArchiveItemRequest, opts ...grpc.CallOption) (*GetArchiveItemResponse, error)
@@ -1273,6 +1276,16 @@ func (c *daemonServiceClient) VerifyLibraryRefs(ctx context.Context, in *VerifyL
 	return out, nil
 }
 
+func (c *daemonServiceClient) AuditLibrary(ctx context.Context, in *AuditLibraryRequest, opts ...grpc.CallOption) (*AuditLibraryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AuditLibraryResponse)
+	err := c.cc.Invoke(ctx, DaemonService_AuditLibrary_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *daemonServiceClient) SearchArchive(ctx context.Context, in *SearchArchiveRequest, opts ...grpc.CallOption) (*SearchArchiveResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SearchArchiveResponse)
@@ -1702,6 +1715,8 @@ type DaemonServiceServer interface {
 	// Maintenance surfaces backing `peerpolis-cli library consolidate|verify-refs`.
 	ConsolidateLibrary(context.Context, *ConsolidateLibraryRequest) (*ConsolidateLibraryResponse, error)
 	VerifyLibraryRefs(context.Context, *VerifyLibraryRefsRequest) (*VerifyLibraryRefsResponse, error)
+	// Core M30.1: staging/temporary-file audit backing `peerpolis-cli library audit`.
+	AuditLibrary(context.Context, *AuditLibraryRequest) (*AuditLibraryResponse, error)
 	// Milestone 20: External HTTP source engine and archive.org provider.
 	SearchArchive(context.Context, *SearchArchiveRequest) (*SearchArchiveResponse, error)
 	GetArchiveItem(context.Context, *GetArchiveItemRequest) (*GetArchiveItemResponse, error)
@@ -2023,6 +2038,9 @@ func (UnimplementedDaemonServiceServer) ConsolidateLibrary(context.Context, *Con
 }
 func (UnimplementedDaemonServiceServer) VerifyLibraryRefs(context.Context, *VerifyLibraryRefsRequest) (*VerifyLibraryRefsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method VerifyLibraryRefs not implemented")
+}
+func (UnimplementedDaemonServiceServer) AuditLibrary(context.Context, *AuditLibraryRequest) (*AuditLibraryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AuditLibrary not implemented")
 }
 func (UnimplementedDaemonServiceServer) SearchArchive(context.Context, *SearchArchiveRequest) (*SearchArchiveResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SearchArchive not implemented")
@@ -3778,6 +3796,24 @@ func _DaemonService_VerifyLibraryRefs_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_AuditLibrary_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AuditLibraryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).AuditLibrary(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_AuditLibrary_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).AuditLibrary(ctx, req.(*AuditLibraryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _DaemonService_SearchArchive_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SearchArchiveRequest)
 	if err := dec(in); err != nil {
@@ -4648,6 +4684,10 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "VerifyLibraryRefs",
 			Handler:    _DaemonService_VerifyLibraryRefs_Handler,
+		},
+		{
+			MethodName: "AuditLibrary",
+			Handler:    _DaemonService_AuditLibrary_Handler,
 		},
 		{
 			MethodName: "SearchArchive",

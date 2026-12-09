@@ -30,6 +30,8 @@ const (
 	maxLibraryPinLimit = 1000
 	// libraryReconcileTimeout bounds the best-effort post-download group reconcile.
 	libraryReconcileTimeout = 30 * time.Second
+	// maxAuditGraceSeconds keeps the wire uint64 from overflowing time.Duration.
+	maxAuditGraceSeconds = uint64((1<<63 - 1) / int64(time.Second))
 )
 
 // Sentinel conditions surfaced by the library RPC layer before reaching library.Service.
@@ -788,6 +790,50 @@ func (s *GRPCServer) VerifyLibraryRefs(ctx context.Context, req *pbv1.VerifyLibr
 		Repaired: report.Repaired,
 		Details:  report.Details,
 	}, nil
+}
+
+// AuditLibrary reports (and with fix, reclaims) orphaned staging temporaries.
+// Dry run is the default; active readers/swarms and ShareMounts are never touched.
+func (s *GRPCServer) AuditLibrary(ctx context.Context, req *pbv1.AuditLibraryRequest) (*pbv1.AuditLibraryResponse, error) {
+	if s.storageGC == nil {
+		return nil, status.Error(codes.FailedPrecondition, "audit library: storage gc is not initialized")
+	}
+	if req.GetGraceSeconds() > maxAuditGraceSeconds {
+		return nil, status.Errorf(codes.InvalidArgument, "audit library: grace_seconds %d is too large", req.GetGraceSeconds())
+	}
+	opts := storage.AuditOptions{
+		Fix:   req.GetFix(),
+		Grace: time.Duration(req.GetGraceSeconds()) * time.Second,
+	}
+	// Prefer the active library root (it can be relocated at runtime) over the
+	// root captured when the storage GC was constructed.
+	if s.library != nil {
+		opts.LibraryDir = s.library.Root()
+	}
+	report, err := s.storageGC.AuditStaging(ctx, opts)
+	if err != nil {
+		return nil, mapLibraryLookupError("audit library", err)
+	}
+	resp := &pbv1.AuditLibraryResponse{
+		Fixed:          report.Fixed,
+		ScannedFiles:   report.ScannedFiles,
+		OrphanFiles:    report.OrphanFiles,
+		OrphanBytes:    report.OrphanBytes,
+		ReclaimedFiles: report.ReclaimedFiles,
+		ReclaimedBytes: report.ReclaimedBytes,
+		Protected:      append([]string(nil), report.Protected...),
+	}
+	if len(report.Samples) > 0 {
+		resp.Samples = make([]*pbv1.AuditLibrarySample, 0, len(report.Samples))
+		for _, sample := range report.Samples {
+			resp.Samples = append(resp.Samples, &pbv1.AuditLibrarySample{
+				OwnerClass:   sample.OwnerClass,
+				Bytes:        sample.Bytes,
+				ModifiedUnix: sample.ModifiedUnix,
+			})
+		}
+	}
+	return resp, nil
 }
 
 // libraryKeyTarget resolves a proto key to a library.Resolve key, using the local catalog

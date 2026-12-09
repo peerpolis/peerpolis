@@ -217,13 +217,17 @@ type DiagnosticsSnapshot struct {
 	StreamCacheBytes    uint64
 	// DebridSpillBytes (M28.1) is the allocated portion of StreamCacheBytes held by
 	// Debrid per-torrent sparse spill files. It is a breakdown, not an addition.
-	DebridSpillBytes          uint64
-	GroupPoolBytes            uint64
-	LastGCAt                  int64
-	LastGCReclaimedBytes      uint64
-	LastAuditAt               int64
-	LastAuditCorruptedChunks  uint64
-	LastAuditRepairedChunks   uint64
+	DebridSpillBytes         uint64
+	GroupPoolBytes           uint64
+	LastGCAt                 int64
+	LastGCReclaimedBytes     uint64
+	LastAuditAt              int64
+	LastAuditCorruptedChunks uint64
+	LastAuditRepairedChunks  uint64
+	// Core M30.1: staging/temporary-file audit, exposed as Prometheus gauges only.
+	LibraryAuditAt            int64
+	LibraryAuditOrphanFiles   uint64
+	LibraryAuditOrphanBytes   uint64
 	ActiveSwarms              []*pbv1.SwarmBottleneckSummary
 	BandwidthPolicy           *pbv1.BandwidthPolicy
 	HeadlessSeedbox           bool
@@ -341,6 +345,17 @@ func (c *Collector) SnapshotPage(ctx context.Context, opts PageOptions) (*Diagno
 			snap.LastAuditAt = st.LastAuditAt
 			snap.LastAuditCorruptedChunks = st.LastAuditCorruptedChunks
 			snap.LastAuditRepairedChunks = st.LastAuditRepairedChunks
+		}
+		// M30.1: optional last-run staging audit stats, mirroring the DebridSpillBytes
+		// pattern so older StorageTelemetryProvider implementations keep compiling.
+		if stats, ok := c.storage.(interface {
+			LastAuditStats() (storage.AuditStats, bool)
+		}); ok {
+			if last, has := stats.LastAuditStats(); has {
+				snap.LibraryAuditAt = last.CompletedAt
+				snap.LibraryAuditOrphanFiles = last.OrphanFiles
+				snap.LibraryAuditOrphanBytes = last.OrphanBytes
+			}
 		}
 	}
 

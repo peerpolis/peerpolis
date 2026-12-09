@@ -602,6 +602,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	storageGC, err := storage.NewStorageGC(n.repo, storage.GCConfig{
 		GroupPoolDir:        paths.GroupPoolDir,
 		StreamCacheDir:      paths.StreamCacheDir,
+		ManifestsDir:        paths.ManifestsDir,
 		LibraryDir:          paths.LibraryDir,
 		StreamCacheMaxAge:   streamCacheTTL,
 		StreamCacheMaxBytes: fileCfg.Storage.StreamCacheMaxBytes,

@@ -440,6 +440,13 @@ func (a *storageTelemetryAdapter) GetStorageHygieneState(ctx context.Context) (s
 	return a.repo.GetStorageHygieneState(ctx)
 }
 
+func (a *storageTelemetryAdapter) LastAuditStats() (storage.AuditStats, bool) {
+	if a.gc == nil {
+		return storage.AuditStats{}, false
+	}
+	return a.gc.LastAuditStats()
+}
+
 type libraryTelemetryAdapter struct {
 	node *Node
 }

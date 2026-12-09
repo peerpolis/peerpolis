@@ -3087,6 +3087,7 @@ Commands:
   library pins [--kind deliberate|auto_cache|prefetch|pool_seed] [--limit N] [--cursor <cursor>]
   library consolidate [--dry-run]
   library verify-refs [--repair]
+  library audit [--fix] [--json] [--grace 5m]
   library import-legacy <path>... [--artist <text>] [--album-artist <text>] [--album <text>] [--title <text>] [--track N] [--disc N] [--year N] [--scope-type <type>] [--scope-id <id>] [--pin-id <id>]
   stremio url
   identity [export-mnemonic | recover --mnemonic "<24 words>" | social-split --threshold M --peers <uids> | social-recover --shares <files> | --peers <addrs> --owner <uid>]
@@ -3132,7 +3133,7 @@ Commands:
 // runLibraryCommand implements `peerpolis-cli library ...` (Milestone 19 / 19.3).
 func runLibraryCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: peerpolis-cli library <config|set-policy|scan|resolve|relocate|stats|pins|consolidate|verify-refs|import-legacy> [flags]")
+		return errors.New("usage: peerpolis-cli library <config|set-policy|scan|resolve|relocate|stats|pins|consolidate|verify-refs|audit|import-legacy> [flags]")
 	}
 	switch args[0] {
 	case "config":
@@ -3477,6 +3478,72 @@ func runLibraryCommand(ctx context.Context, client pbv1.DaemonServiceClient, arg
 		}
 		return nil
 
+	case "audit":
+		fs := flag.NewFlagSet("library audit", flag.ContinueOnError)
+		var (
+			fix      bool
+			grace    time.Duration
+			jsonFlag bool
+		)
+		fs.BoolVar(&fix, "fix", false, "Delete classified orphaned staging temporaries")
+		fs.DurationVar(&grace, "grace", 5*time.Minute, "Grace period protecting freshly created temporaries")
+		fs.BoolVar(&jsonFlag, "json", false, "Emit JSON output")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if fs.NArg() > 0 {
+			return errors.New("usage: peerpolis-cli library audit [--fix] [--json] [--grace 5m]")
+		}
+		if grace < 0 {
+			return errors.New("library audit: --grace must not be negative")
+		}
+		resp, err := client.AuditLibrary(ctx, &pbv1.AuditLibraryRequest{
+			Fix:          fix,
+			GraceSeconds: uint64(grace / time.Second),
+		})
+		if err != nil {
+			return fmt.Errorf("library audit: %w", err)
+		}
+		if asJSON || jsonFlag {
+			return writeJSON(out, resp)
+		}
+		type classSampleTotals struct {
+			files uint64
+			bytes uint64
+		}
+		byClass := make(map[string]classSampleTotals)
+		for _, sample := range resp.GetSamples() {
+			total := byClass[sample.GetOwnerClass()]
+			total.files++
+			total.bytes += sample.GetBytes()
+			byClass[sample.GetOwnerClass()] = total
+		}
+		classes := make([]string, 0, len(byClass))
+		for class := range byClass {
+			classes = append(classes, class)
+		}
+		sort.Strings(classes)
+		for _, class := range classes {
+			total := byClass[class]
+			if _, err := fmt.Fprintf(out, "library audit: owner_class=%s sampled_files=%d sampled_bytes=%d\n",
+				class, total.files, total.bytes); err != nil {
+				return err
+			}
+		}
+		for _, class := range resp.GetProtected() {
+			if _, err := fmt.Fprintf(out, "library audit: protected_owner_class=%s skipped\n", class); err != nil {
+				return err
+			}
+		}
+		marker := "dry-run"
+		if resp.GetFixed() {
+			marker = "fixed"
+		}
+		_, err = fmt.Fprintf(out, "library audit: scanned_files=%d orphan_files=%d orphan_bytes=%d reclaimed_files=%d reclaimed_bytes=%d %s\n",
+			resp.GetScannedFiles(), resp.GetOrphanFiles(), resp.GetOrphanBytes(),
+			resp.GetReclaimedFiles(), resp.GetReclaimedBytes(), marker)
+		return err
+
 	case "import-legacy":
 		fs := flag.NewFlagSet("library import-legacy", flag.ContinueOnError)
 		var (
@@ -3558,7 +3625,7 @@ func runLibraryCommand(ctx context.Context, client pbv1.DaemonServiceClient, arg
 		return nil
 
 	default:
-		return fmt.Errorf("unknown library subcommand %q (expected config, scan, relocate, stats, pins, consolidate, verify-refs, or import-legacy)", args[0])
+		return fmt.Errorf("unknown library subcommand %q (expected config, set-policy, scan, resolve, relocate, stats, pins, consolidate, verify-refs, audit, or import-legacy)", args[0])
 	}
 }
 

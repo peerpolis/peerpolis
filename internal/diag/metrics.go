@@ -350,6 +350,18 @@ func RenderNodeMetrics(snap *DiagnosticsSnapshot) string {
 	b.WriteString("# TYPE peerpolis_storage_audit_last_repaired_chunks gauge\n")
 	fmt.Fprintf(&b, "peerpolis_storage_audit_last_repaired_chunks %d\n", snap.LastAuditRepairedChunks)
 
+	b.WriteString("# HELP peerpolis_library_audit_last_timestamp_seconds Unix timestamp of the last staging/temporary-file audit run.\n")
+	b.WriteString("# TYPE peerpolis_library_audit_last_timestamp_seconds gauge\n")
+	fmt.Fprintf(&b, "peerpolis_library_audit_last_timestamp_seconds %d\n", snap.LibraryAuditAt)
+
+	b.WriteString("# HELP peerpolis_library_audit_orphan_files Orphaned staging temporaries found by the last audit.\n")
+	b.WriteString("# TYPE peerpolis_library_audit_orphan_files gauge\n")
+	fmt.Fprintf(&b, "peerpolis_library_audit_orphan_files %d\n", snap.LibraryAuditOrphanFiles)
+
+	b.WriteString("# HELP peerpolis_library_audit_orphan_bytes Bytes occupied by orphaned staging temporaries found by the last audit.\n")
+	b.WriteString("# TYPE peerpolis_library_audit_orphan_bytes gauge\n")
+	fmt.Fprintf(&b, "peerpolis_library_audit_orphan_bytes %d\n", snap.LibraryAuditOrphanBytes)
+
 	var privSwarms, pubSwarms int
 	var totalUpBytes, totalDownBytes uint64
 	for _, sw := range snap.ActiveSwarms {

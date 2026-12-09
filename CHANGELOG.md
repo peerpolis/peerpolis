@@ -17,6 +17,43 @@ All notable changes to PeerPolis Core are documented here. The format follows
   diagnostics and public playlist resolution) and 30 (library/staging audit and self-heal) in
   `SPEC.md` §8. Documentation only — no shipped behaviour changed.
 
+## [0.48.0] - 2026-12-09
+
+### Milestone
+
+Milestone 30.1 — Staging & Temporary-File Audit
+([SPEC.md §8 M30.1](SPEC.md#milestone-301-core-repo-staging--temporary-file-audit)).
+
+### Added
+
+- `storage.AuditStaging`: a dry-run-by-default audit of the four owner classes
+  (`storage`, `promotion`, `metainfo`, `debrid_spill`) with a 5-minute default grace
+  period, bounded path-free samples and protected-owner-class reporting.
+- `StorageGC.AuditStaging` / `LastAuditStats` and the `ManifestsDir` constructor input,
+  reusing the existing `ActiveStorageTracker` snapshot and persisted `ShareMount` rows
+  for active-owner protection.
+- Additive `AuditLibrary` RPC and `peerpolis-cli library audit [--fix] [--json]
+  [--grace 5m]` with per-owner-class human output, exact totals and a `dry-run`/`fixed`
+  marker.
+- Prometheus gauges `peerpolis_library_audit_last_timestamp_seconds`,
+  `peerpolis_library_audit_orphan_files` and `peerpolis_library_audit_orphan_bytes`,
+  fed by the optional `LastAuditStats` provider interface (no diagnostics proto field).
+
+### Changed
+
+- `--fix` deletes only classified orphans, re-checks live storage state immediately
+  before every unlink, and is idempotent: a second run reports zero reclaimed files and
+  bytes. Debrid spill directories are reclaimed only when no stream owns them.
+- Active stream/pool/dedup paths and every path under a `ShareMount` are never deleted;
+  their owner classes are reported in `protected` instead of their paths.
+
+### Verification
+
+- `TestM30AuditDetectsOrphanedTemporaries`, `TestM30AuditFixIsIdempotent`,
+  `TestM30AuditNeverDeletesActiveStreams`, `TestM30AuditSkipsShareMounts`,
+  `TestM30AuditDiagnosticsAndPrometheus`, `CGO_ENABLED=0`, `-race`, `make proto-check`,
+  `make version-check`, and `make verify` pass.
+
 ## [0.47.0] - 2026-12-09
 
 ### Milestone
