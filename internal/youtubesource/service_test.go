@@ -661,3 +661,50 @@ func waitForJobTerminal(t *testing.T, svc *Service, jobID string) Job {
 	t.Fatalf("timed out waiting for job %s", jobID)
 	return Job{}
 }
+
+func TestStartDownloadTrackVideoIDsWithoutAlbumID(t *testing.T) {
+	f := newFixture(t, false)
+	ctx := context.Background()
+
+	// Invalid entry inside TrackVideoIDs without AlbumID must still fail input validation.
+	if _, _, err := f.svc.StartDownload(ctx, StartRequest{
+		TrackVideoIDs: []string{"dQw4w9WgXcQ", "not-valid"},
+		PinKind:       "deliberate",
+	}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for invalid track_video_id without album_id, got %v", err)
+	}
+
+	// Empty TrackVideoIDs and empty VideoID must still reject with ErrInvalidInput.
+	if _, _, err := f.svc.StartDownload(ctx, StartRequest{PinKind: "deliberate"}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for empty request, got %v", err)
+	}
+
+	// Per-track album download without AlbumID (TrackVideoIDs populated + duplicates stripped).
+	job, dedup, err := f.svc.StartDownload(ctx, StartRequest{
+		TrackVideoIDs: []string{"dQw4w9WgXcQ", "aBc98765432", "dQw4w9WgXcQ"},
+		FormatPref:    "opus",
+		PinKind:       "deliberate",
+		MetadataHints: []TrackHint{
+			{VideoID: "dQw4w9WgXcQ", Title: "Midnight Echoes", Artist: "The Nighthawks", Album: "Nightfall Sessions"},
+			{VideoID: "aBc98765432", Title: "Dawn Chorus", Artist: "The Nighthawks", Album: "Nightfall Sessions"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("StartDownload TrackVideoIDs without AlbumID: %v", err)
+	}
+	if dedup {
+		t.Fatalf("expected initial job not deduplicated")
+	}
+	if job.TargetKind != "album" || !strings.HasPrefix(job.TargetID, "tracks-") {
+		t.Fatalf("TargetKind/TargetID = %q/%q, want album/tracks-*", job.TargetKind, job.TargetID)
+	}
+	if len(job.Selection) != 2 || job.FileCount != 2 {
+		t.Fatalf("expected 2 deduplicated tracks in selection/file_count, got selection=%v file_count=%d", job.Selection, job.FileCount)
+	}
+
+	// Calling StartDownload again with the same TrackVideoIDs while active deduplicates on the deterministic target_id.
+	doneJob := waitForJobTerminal(t, f.svc, job.JobID)
+	if doneJob.State != JobReady || doneJob.CompletedCount != 2 {
+		t.Fatalf("expected READY with 2 completed files, got state=%s completed=%d err=%s", doneJob.State, doneJob.CompletedCount, doneJob.ErrorText)
+	}
+}

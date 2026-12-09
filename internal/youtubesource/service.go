@@ -2,6 +2,8 @@ package youtubesource
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -351,16 +353,9 @@ func (s *Service) normalizeSelection(ctx context.Context, req StartRequest) (tar
 		targetKind = "album"
 		targetID = aid
 		if len(req.TrackVideoIDs) > 0 {
-			seen := make(map[string]struct{}, len(req.TrackVideoIDs))
-			for _, raw := range req.TrackVideoIDs {
-				vid, verr := ValidateVideoID(raw)
-				if verr != nil {
-					return "", "", nil, verr
-				}
-				if _, dup := seen[vid]; !dup {
-					seen[vid] = struct{}{}
-					selection = append(selection, vid)
-				}
+			selection, err = normalizeTrackVideoIDs(req.TrackVideoIDs)
+			if err != nil {
+				return "", "", nil, err
 			}
 			return targetKind, targetID, selection, nil
 		}
@@ -377,11 +372,45 @@ func (s *Service) normalizeSelection(ctx context.Context, req StartRequest) (tar
 		return targetKind, targetID, selection, nil
 	}
 
+	if len(req.TrackVideoIDs) > 0 {
+		selection, err = normalizeTrackVideoIDs(req.TrackVideoIDs)
+		if err != nil {
+			return "", "", nil, err
+		}
+		if strings.TrimSpace(req.VideoID) != "" {
+			vid, verr := ValidateVideoID(req.VideoID)
+			if verr != nil {
+				return "", "", nil, verr
+			}
+			if len(selection) == 1 && selection[0] == vid {
+				return "track", vid, selection, nil
+			}
+		}
+		sum := sha256.Sum256([]byte(strings.Join(selection, ",")))
+		return "album", "tracks-" + hex.EncodeToString(sum[:8]), selection, nil
+	}
+
 	vid, verr := ValidateVideoID(req.VideoID)
 	if verr != nil {
 		return "", "", nil, verr
 	}
 	return "track", vid, []string{vid}, nil
+}
+
+func normalizeTrackVideoIDs(rawIDs []string) ([]string, error) {
+	seen := make(map[string]struct{}, len(rawIDs))
+	selection := make([]string, 0, len(rawIDs))
+	for _, raw := range rawIDs {
+		vid, verr := ValidateVideoID(raw)
+		if verr != nil {
+			return nil, verr
+		}
+		if _, dup := seen[vid]; !dup {
+			seen[vid] = struct{}{}
+			selection = append(selection, vid)
+		}
+	}
+	return selection, nil
 }
 
 // GetJob returns one job and its file rows.

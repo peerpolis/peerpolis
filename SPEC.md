@@ -1274,3 +1274,11 @@ Development is structured into seven incremental milestones. Each milestone prod
   * Additive SQLite columns on `library_items` populated automatically on `Promote` and `ScanRoot`.
   * Additive proto fields on `SearchHit`, `LibraryItemInfo`, `OpenArchiveStreamResponse`, `YouTubeCandidate`, and `OpenYouTubeStreamResponse`.
 * **Verification:** hermetic unit and gRPC tests across `internal/indexer`, `internal/library`, `internal/api`, `internal/archive`, and `internal/youtubesource`; `CGO_ENABLED=0` build, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
+
+### Milestone 22 (Core Repo): YouTube Per-Track Album Download Selection
+* **Goal:** Accept `StartYouTubeDownloadRequest` selections containing validated `track_video_ids` even when `album_id` is empty (such as per-track YouTube Music album fallbacks assembled without a structured YouTube playlist ID).
+* **Packages:** `internal/youtubesource/`, `internal/api/`.
+* **Deliverables:**
+  * `youtubesource.Service.normalizeSelection` validates and deduplicates `TrackVideoIDs` via shared `normalizeTrackVideoIDs` and assigns a deterministic filesystem-safe `"tracks-<hash>"` target ID with `targetKind = "album"` when `AlbumID` is omitted.
+  * Hermetic service and gRPC coverage in `internal/youtubesource/service_test.go` and `internal/api/m20_3_test.go`.
+* **Verification:** `TestStartDownloadTrackVideoIDsWithoutAlbumID`, `TestM20_3APIYouTubeRPCsHTTPStreamAndDiagnostics`, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.

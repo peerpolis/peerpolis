@@ -20,6 +20,22 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 
 
+## [0.37.0] - 2026-12-08
+
+### Milestone
+
+Milestone 22 — YouTube Per-Track Album Download Selection
+([SPEC.md §8 M22](SPEC.md#milestone-22-core-repo-youtube-per-track-album-download-selection)).
+
+### Fixed
+
+- Fixed `youtubesource.Service.normalizeSelection` rejecting `StartYouTubeDownload` requests that supply `TrackVideoIDs` with an empty `AlbumID` (resulting in `rpc error: code = InvalidArgument desc = start youtube download: youtube: invalid argument: invalid video_id`): validated and deduplicated `TrackVideoIDs` now start an `"album"` job using a deterministic `"tracks-<hash>"` target ID.
+
+### Verification
+
+- `TestStartDownloadTrackVideoIDsWithoutAlbumID`, `TestM20_3APIYouTubeRPCsHTTPStreamAndDiagnostics`, `make proto-check`, `make version-check`, and `make verify` pass.
+
+
 ## [0.36.0] - 2026-12-08
 
 ### Milestone

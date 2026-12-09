@@ -208,6 +208,35 @@ func TestM20_3APIYouTubeRPCsHTTPStreamAndDiagnostics(t *testing.T) {
 	if err != nil || remResp.GetRemovedPins() != 1 || remResp.GetRemovedFiles() != 1 {
 		t.Fatalf("RemoveYouTubeDownload: err=%v resp=%+v", err, remResp)
 	}
+
+	// 7. TrackVideoIds without AlbumId starts an album download cleanly (per-track album fallback).
+	perTrackResp, err := srv.StartYouTubeDownload(ctx, &pbv1.StartYouTubeDownloadRequest{
+		TrackVideoIds: []string{"dQw4w9WgXcQ", "aBc98765432"},
+		FormatPref:    "opus",
+		PinKind:       "deliberate",
+		MetadataHints: []*pbv1.YouTubeTrackHint{
+			{VideoId: "dQw4w9WgXcQ", Title: "Midnight Echoes", Artist: "The Nighthawks", Album: "Nightfall Sessions"},
+			{VideoId: "aBc98765432", Title: "Dawn Chorus", Artist: "The Nighthawks", Album: "Nightfall Sessions"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("StartYouTubeDownload per-track album without album_id: %v", err)
+	}
+	if perTrackResp.GetJob().GetTargetKind() != "album" || perTrackResp.GetJob().GetFileCount() != 2 {
+		t.Fatalf("unexpected per-track album job: %+v", perTrackResp.GetJob())
+	}
+	deadlinePerTrack := time.Now().Add(10 * time.Second)
+	var perTrackJob *pbv1.GetYouTubeJobResponse
+	for time.Now().Before(deadlinePerTrack) {
+		perTrackJob, err = srv.GetYouTubeJob(ctx, &pbv1.GetYouTubeJobRequest{JobId: perTrackResp.GetJobId()})
+		if err == nil && perTrackJob.GetJob().GetState() == pbv1.YouTubeJobState_YOUTUBE_JOB_STATE_READY {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if perTrackJob == nil || perTrackJob.GetJob().GetState() != pbv1.YouTubeJobState_YOUTUBE_JOB_STATE_READY || perTrackJob.GetJob().GetCompletedCount() != 2 {
+		t.Fatalf("per-track album job did not reach READY: %+v", perTrackJob)
+	}
 }
 
 type youtubeAPIDiagAdapter struct {
