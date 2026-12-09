@@ -219,10 +219,10 @@ func (s *Service) resolveDirectStream(ctx context.Context, ytPath, videoID, form
 	selector := formatSelectorFor(formatPref, false)
 	watchURL := "https://www.youtube.com/watch?v=" + videoID
 
-	res, err := ytdlp.New().
+	cmd := ytdlp.New().
 		SetExecutable(ytPath).
 		SetSeparateProcessGroup(true).
-		SetCancelMaxWait(3*time.Second).
+		SetCancelMaxWait(3 * time.Second).
 		NoPlaylist().
 		SkipDownload().
 		DumpSingleJSON().
@@ -230,8 +230,11 @@ func (s *Service) resolveDirectStream(ctx context.Context, ytPath, videoID, form
 		FormatSort(defaultAudioFormatSort).
 		NoWarnings().
 		NoColors().
-		SocketTimeout(15).
-		Run(ctx, watchURL)
+		SocketTimeout(15)
+	// Core M29: attach the configured cookie file (never logged) for age/consent
+	// restricted content and renewed sessions.
+	s.applyAuth(cmd)
+	res, err := cmd.Run(ctx, watchURL)
 	if err != nil {
 		return resolvedDirectStream{}, s.classifyCommandError(ctx, ctx, res, err)
 	}

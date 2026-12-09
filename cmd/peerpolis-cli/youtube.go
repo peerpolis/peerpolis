@@ -13,7 +13,7 @@ import (
 
 func runYouTubeCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: peerpolis-cli youtube <probe|install|search|album|download|jobs|job|cancel|retry|remove|config> [flags]")
+		return errors.New("usage: peerpolis-cli youtube <probe|session|install|search|album|playlist|download|jobs|job|cancel|retry|remove|config> [flags]")
 	}
 	switch args[0] {
 	case "probe":
@@ -28,6 +28,25 @@ func runYouTubeCommand(ctx context.Context, client pbv1.DaemonServiceClient, arg
 			resp.GetEnabled(), resp.GetState(), resp.GetYtDlpVersion(), resp.GetYtDlpSource(), resp.GetFfmpegAvailable())
 		if resp.GetMessage() != "" {
 			_, _ = fmt.Fprintf(out, "%s\n", resp.GetMessage())
+		}
+		return nil
+
+	case "session":
+		resp, err := client.GetYouTubeSession(ctx, &pbv1.GetYouTubeSessionRequest{})
+		if err != nil {
+			return fmt.Errorf("youtube session: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, _ = fmt.Fprintf(out, "state=%s enabled=%t binary=%s version=%s cookies_configured=%t cookies_present=%t api=%t\n",
+			resp.GetState(), resp.GetEnabled(), resp.GetBinaryState(), resp.GetBinaryVersion(),
+			resp.GetCookiesConfigured(), resp.GetCookiesPresent(), resp.GetYoutubeMusicApi())
+		if resp.GetReason() != "" {
+			_, _ = fmt.Fprintf(out, "reason: %s\n", resp.GetReason())
+		}
+		if resp.GetRenewalHint() != "" {
+			_, _ = fmt.Fprintf(out, "renewal: %s\n", resp.GetRenewalHint())
 		}
 		return nil
 
@@ -257,6 +276,37 @@ func runYouTubeCommand(ctx context.Context, client pbv1.DaemonServiceClient, arg
 			return writeJSON(out, upd)
 		}
 		_, _ = fmt.Fprintf(out, "enabled=%t format=%s\n", upd.GetConfig().GetEnabled(), upd.GetConfig().GetPreferredFormat())
+		return nil
+
+	case "playlist":
+		fs := flag.NewFlagSet("youtube playlist", flag.ContinueOnError)
+		cursor := fs.String("cursor", "", "opaque cursor from a previous page")
+		limit := fs.Uint("limit", 50, "page size (max 200)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		rest := fs.Args()
+		if len(rest) == 0 {
+			return errors.New("usage: peerpolis-cli youtube playlist <playlist-id-or-url> [--limit N] [--cursor C]")
+		}
+		resp, err := client.ResolveYouTubePlaylist(ctx, &pbv1.ResolveYouTubePlaylistRequest{
+			PlaylistId: rest[0], Cursor: *cursor, Limit: uint32(*limit),
+		})
+		if err != nil {
+			return fmt.Errorf("youtube playlist: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, _ = fmt.Fprintf(out, "playlist=%s title=%q channel=%q items=%d truncated=%t\n",
+			resp.GetPlaylistId(), resp.GetTitle(), resp.GetChannel(), len(resp.GetItems()), resp.GetTruncated())
+		for _, item := range resp.GetItems() {
+			_, _ = fmt.Fprintf(out, "%4d  %s  %8.1fs  %s — %s\n",
+				item.GetPosition()+1, item.GetVideoId(), float64(item.GetDurationMs())/1000.0, item.GetChannel(), item.GetTitle())
+		}
+		if resp.GetNextCursor() != "" {
+			_, _ = fmt.Fprintf(out, "next_cursor=%s\n", resp.GetNextCursor())
+		}
 		return nil
 
 	default:

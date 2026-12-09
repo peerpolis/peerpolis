@@ -433,6 +433,9 @@ func (s *Service) runMetadataQuery(
 	} else {
 		cmd.NoPlaylist()
 	}
+	// Core M29: attach the configured cookie file (never logged) so age/consent
+	// restricted content and renewed sessions work.
+	s.applyAuth(cmd)
 
 	var totalOutput int
 	cmd.LogFunc(func(l *ytdlp.ResultLog) {

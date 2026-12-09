@@ -172,6 +172,10 @@ service DaemonService {
   rpc WatchYouTubeJobs(WatchYouTubeJobsRequest) returns (stream YouTubeJobEvent);
   rpc GetYouTubeConfig(GetYouTubeConfigRequest) returns (GetYouTubeConfigResponse);
   rpc SetYouTubeConfig(SetYouTubeConfigRequest) returns (SetYouTubeConfigResponse);
+  // Core M29: credential-free session verdict (local checks only, no secrets).
+  rpc GetYouTubeSession(GetYouTubeSessionRequest) returns (GetYouTubeSessionResponse);
+  // Core M29: resolve a public YouTube Music playlist into ordered items, read-only.
+  rpc ResolveYouTubePlaylist(ResolveYouTubePlaylistRequest) returns (ResolveYouTubePlaylistResponse);
 }
 
 message PingRequest {}
@@ -2647,6 +2651,48 @@ message ProbeYouTubeResponse {
   string min_supported_version = 7;
   bool upgrade_recommended = 8;
   string message = 9;
+}
+
+// Core M29: session/credential diagnostics. Never carries cookie contents or paths.
+message GetYouTubeSessionRequest {}
+
+message GetYouTubeSessionResponse {
+  // ok | disabled | binary_missing | network | consent_wall | age_wall |
+  // private_unavailable | session_expired | unknown
+  string state = 1;
+  string reason = 2;
+  string binary_state = 3;
+  string binary_version = 4;
+  bool youtube_music_api = 5;
+  bool cookies_configured = 6;
+  bool cookies_present = 7;
+  bool enabled = 8;
+  string renewal_hint = 9;
+  int64 checked_at_unix = 10;
+}
+
+message ResolveYouTubePlaylistRequest {
+  string playlist_id = 1;  // bare id, or a URL carrying list=
+  string cursor = 2;       // opaque cursor from the previous page
+  uint32 limit = 3;        // default 50, max 200
+}
+
+message YouTubePlaylistItem {
+  string video_id = 1;
+  string title = 2;
+  string channel = 3;
+  uint64 duration_ms = 4;
+  uint32 position = 5;
+}
+
+message ResolveYouTubePlaylistResponse {
+  string playlist_id = 1;
+  string title = 2;
+  string channel = 3;
+  repeated YouTubePlaylistItem items = 4;
+  string next_cursor = 5;
+  uint32 total = 6;
+  bool truncated = 7;
 }
 
 message InstallYouTubeBinaryRequest {

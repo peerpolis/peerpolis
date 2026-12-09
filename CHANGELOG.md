@@ -14,6 +14,50 @@ All notable changes to PeerPolis Core are documented here. The format follows
   diagnostics and public playlist resolution) and 30 (library/staging audit and self-heal) in
   `SPEC.md` §8. Documentation only — no shipped behaviour changed.
 
+## [0.47.0] - 2026-12-09
+
+### Milestone
+
+Milestone 29 — YouTube Music Session Diagnostics & Public Playlist Resolution
+([SPEC.md §8 M29](SPEC.md#milestone-29-core-repo-youtube-music-session-diagnostics--public-playlist-resolution)).
+
+### Added
+
+- `[youtube].cookies_file`: an optional Netscape-format cookie export attached to every
+  yt-dlp invocation (search, playlist, stream, download). The file is read by yt-dlp only;
+  its path and contents are never logged, returned to clients or persisted in group state.
+- `GetYouTubeSession` RPC and `peerpolis-cli youtube session`: a credential-free verdict
+  (`ok`, `disabled`, `binary_missing`, `network`, `consent_wall`, `age_wall`,
+  `private_unavailable`, `session_expired`, `unknown`) with the binary state, whether a
+  cookie file is configured/present and documented renewal guidance.
+- `ResolveYouTubePlaylist` RPC and `peerpolis-cli youtube playlist`: ordered, read-only
+  resolution of a public `PL…` playlist (bare id or URL with `list=`) into video id,
+  title, channel, duration and page position, with an opaque cursor, a 200-item page cap
+  and a 5 000-item playlist cap.
+
+### Changed
+
+- The InnerTube browse path parses `musicPlaylistShelfRenderer` pages and both
+  continuation shapes (`continuationCommand.token` and
+  `continuations[].nextContinuationData.continuation`); the yt-dlp flat-playlist
+  extractor is the fallback and pages by offset when InnerTube is disabled.
+- Session failures are classified from the last upstream error (bounded to 15 minutes)
+  instead of being reported as generic failures; private/unavailable items are no longer
+  mistaken for expired credentials.
+
+### Fixed
+
+- Age/consent restricted content can use a real session instead of failing silently.
+- A playlist URL is accepted without weakening the identifier validation used by the rest
+  of the YouTube engine.
+
+### Verification
+
+- `TestM29SessionVerdictMatrix`, `TestM29SessionSecretNeverLoggedOrReturned`,
+  `TestM29PlaylistResolutionCapAndPagination`, `TestM29PlaylistResolutionHasNoDownloadSideEffect`,
+  `TestM29PlaylistPrivateAndAgeWalledCategories`, `TestM29PlaylistYtDlpFallback`,
+  `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
+
 ## [0.46.0] - 2026-12-09
 
 ### Milestone

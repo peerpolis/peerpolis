@@ -600,3 +600,61 @@ func maxInt(a, b int) int {
 	}
 	return b
 }
+
+// GetYouTubeSession returns the credential-free session verdict (Core M29). It is a
+// local, read-only check: no network call, no cookie content or path in the response.
+func (s *GRPCServer) GetYouTubeSession(ctx context.Context, _ *pbv1.GetYouTubeSessionRequest) (*pbv1.GetYouTubeSessionResponse, error) {
+	svc := s.youtube
+	if svc == nil {
+		return &pbv1.GetYouTubeSessionResponse{State: string(youtubesource.SessionDisabled)}, nil
+	}
+	st := svc.SessionStatus(ctx)
+	return &pbv1.GetYouTubeSessionResponse{
+		State:             string(st.State),
+		Reason:            st.Reason,
+		BinaryState:       st.BinaryState,
+		BinaryVersion:     st.BinaryVersion,
+		YoutubeMusicApi:   st.YouTubeMusicAPI,
+		CookiesConfigured: st.CookiesConfigured,
+		CookiesPresent:    st.CookiesPresent,
+		Enabled:           st.Enabled,
+		RenewalHint:       st.RenewalHint,
+		CheckedAtUnix:     st.CheckedAtUnix,
+	}, nil
+}
+
+// ResolveYouTubePlaylist resolves one page of a public YouTube Music playlist into
+// ordered items (Core M29). It never enqueues a download or touches the library.
+func (s *GRPCServer) ResolveYouTubePlaylist(ctx context.Context, req *pbv1.ResolveYouTubePlaylistRequest) (*pbv1.ResolveYouTubePlaylistResponse, error) {
+	svc, err := s.youtubeService()
+	if err != nil {
+		return nil, err
+	}
+	page, err := svc.ResolvePlaylist(ctx, youtubesource.PlaylistRequest{
+		PlaylistID: req.GetPlaylistId(),
+		Cursor:     req.GetCursor(),
+		Limit:      int(req.GetLimit()),
+	})
+	if err != nil {
+		return nil, mapYouTubeError("resolve youtube playlist", err)
+	}
+	items := make([]*pbv1.YouTubePlaylistItem, 0, len(page.Items))
+	for _, item := range page.Items {
+		items = append(items, &pbv1.YouTubePlaylistItem{
+			VideoId:    item.VideoID,
+			Title:      item.Title,
+			Channel:    item.Channel,
+			DurationMs: uint64(item.DurationMS),
+			Position:   uint32(item.Position),
+		})
+	}
+	return &pbv1.ResolveYouTubePlaylistResponse{
+		PlaylistId: page.PlaylistID,
+		Title:      page.Title,
+		Channel:    page.Channel,
+		Items:      items,
+		NextCursor: page.NextCursor,
+		Total:      uint32(page.Total),
+		Truncated:  page.Truncated,
+	}, nil
+}

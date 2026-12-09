@@ -291,6 +291,10 @@ func (s *Service) downloadSingleTrack(
 		SocketTimeout(30).
 		MaxFileSize(fmt.Sprintf("%d", maxBytes))
 
+	// Core M29: attach the configured cookie file (never logged) for age/consent
+	// restricted content and renewed sessions.
+	s.applyAuth(cmd)
+
 	if cap.FFmpegAvailable && cap.FFmpegPath != "" {
 		cmd.FFmpegLocation(filepath.Dir(cap.FFmpegPath))
 		if cfg.AllowRemux {

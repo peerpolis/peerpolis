@@ -49,6 +49,11 @@ type YouTubeConfig struct {
 	PreferOfficialMusic      bool   `toml:"prefer_official_music"`
 	RejectUnofficialLive     bool   `toml:"reject_unofficial_live"`
 	UseYouTubeMusicAPI       bool   `toml:"use_youtube_music_api"`
+	// CookiesFile is an optional Netscape-format cookie export used for age/consent
+	// restricted content and to renew a stale YouTube session (Core M29). The file is
+	// read by yt-dlp only; its path and contents are never logged, returned to clients
+	// or persisted in group state.
+	CookiesFile string `toml:"cookies_file"`
 }
 
 // DefaultYouTubeConfig returns conservative defaults for Core M20.3/M24.
@@ -82,6 +87,7 @@ func DefaultYouTubeConfig() YouTubeConfig {
 func (c *YouTubeConfig) Normalize() {
 	c.BinaryPath = strings.TrimSpace(c.BinaryPath)
 	c.FFmpegPath = strings.TrimSpace(c.FFmpegPath)
+	c.CookiesFile = strings.TrimSpace(c.CookiesFile)
 	c.UserAgent = strings.TrimSpace(c.UserAgent)
 	c.PreferredFormat = strings.ToLower(strings.TrimSpace(c.PreferredFormat))
 	if c.PreferredFormat == "" {

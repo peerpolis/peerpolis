@@ -65,6 +65,11 @@ type Service struct {
 	bytesDownloaded     atomic.Uint64
 	rateLimitedTotal    atomic.Uint64
 	streamRefreshes     atomic.Uint64
+
+	// Core M29: the last classified session/credential problem, bounded by
+	// sessionIssueTTL, so the status RPC explains a failure without extra network.
+	sessionMu sync.Mutex
+	lastIssue sessionIssue
 }
 
 // NewService constructs the YouTube Music source engine service.

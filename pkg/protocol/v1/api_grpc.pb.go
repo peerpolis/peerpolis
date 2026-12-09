@@ -139,6 +139,8 @@ const (
 	DaemonService_WatchYouTubeJobs_FullMethodName               = "/peerpolis.v1.DaemonService/WatchYouTubeJobs"
 	DaemonService_GetYouTubeConfig_FullMethodName               = "/peerpolis.v1.DaemonService/GetYouTubeConfig"
 	DaemonService_SetYouTubeConfig_FullMethodName               = "/peerpolis.v1.DaemonService/SetYouTubeConfig"
+	DaemonService_GetYouTubeSession_FullMethodName              = "/peerpolis.v1.DaemonService/GetYouTubeSession"
+	DaemonService_ResolveYouTubePlaylist_FullMethodName         = "/peerpolis.v1.DaemonService/ResolveYouTubePlaylist"
 )
 
 // DaemonServiceClient is the client API for DaemonService service.
@@ -291,6 +293,10 @@ type DaemonServiceClient interface {
 	WatchYouTubeJobs(ctx context.Context, in *WatchYouTubeJobsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[YouTubeJobEvent], error)
 	GetYouTubeConfig(ctx context.Context, in *GetYouTubeConfigRequest, opts ...grpc.CallOption) (*GetYouTubeConfigResponse, error)
 	SetYouTubeConfig(ctx context.Context, in *SetYouTubeConfigRequest, opts ...grpc.CallOption) (*SetYouTubeConfigResponse, error)
+	// Core M29: credential-free session verdict (local checks only, no secrets).
+	GetYouTubeSession(ctx context.Context, in *GetYouTubeSessionRequest, opts ...grpc.CallOption) (*GetYouTubeSessionResponse, error)
+	// Core M29: resolve a public YouTube Music playlist into ordered items, read-only.
+	ResolveYouTubePlaylist(ctx context.Context, in *ResolveYouTubePlaylistRequest, opts ...grpc.CallOption) (*ResolveYouTubePlaylistResponse, error)
 }
 
 type daemonServiceClient struct {
@@ -1555,6 +1561,26 @@ func (c *daemonServiceClient) SetYouTubeConfig(ctx context.Context, in *SetYouTu
 	return out, nil
 }
 
+func (c *daemonServiceClient) GetYouTubeSession(ctx context.Context, in *GetYouTubeSessionRequest, opts ...grpc.CallOption) (*GetYouTubeSessionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetYouTubeSessionResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetYouTubeSession_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ResolveYouTubePlaylist(ctx context.Context, in *ResolveYouTubePlaylistRequest, opts ...grpc.CallOption) (*ResolveYouTubePlaylistResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolveYouTubePlaylistResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ResolveYouTubePlaylist_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DaemonServiceServer is the server API for DaemonService service.
 // All implementations must embed UnimplementedDaemonServiceServer
 // for forward compatibility.
@@ -1705,6 +1731,10 @@ type DaemonServiceServer interface {
 	WatchYouTubeJobs(*WatchYouTubeJobsRequest, grpc.ServerStreamingServer[YouTubeJobEvent]) error
 	GetYouTubeConfig(context.Context, *GetYouTubeConfigRequest) (*GetYouTubeConfigResponse, error)
 	SetYouTubeConfig(context.Context, *SetYouTubeConfigRequest) (*SetYouTubeConfigResponse, error)
+	// Core M29: credential-free session verdict (local checks only, no secrets).
+	GetYouTubeSession(context.Context, *GetYouTubeSessionRequest) (*GetYouTubeSessionResponse, error)
+	// Core M29: resolve a public YouTube Music playlist into ordered items, read-only.
+	ResolveYouTubePlaylist(context.Context, *ResolveYouTubePlaylistRequest) (*ResolveYouTubePlaylistResponse, error)
 	mustEmbedUnimplementedDaemonServiceServer()
 }
 
@@ -2074,6 +2104,12 @@ func (UnimplementedDaemonServiceServer) GetYouTubeConfig(context.Context, *GetYo
 }
 func (UnimplementedDaemonServiceServer) SetYouTubeConfig(context.Context, *SetYouTubeConfigRequest) (*SetYouTubeConfigResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetYouTubeConfig not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetYouTubeSession(context.Context, *GetYouTubeSessionRequest) (*GetYouTubeSessionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetYouTubeSession not implemented")
+}
+func (UnimplementedDaemonServiceServer) ResolveYouTubePlaylist(context.Context, *ResolveYouTubePlaylistRequest) (*ResolveYouTubePlaylistResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResolveYouTubePlaylist not implemented")
 }
 func (UnimplementedDaemonServiceServer) mustEmbedUnimplementedDaemonServiceServer() {}
 func (UnimplementedDaemonServiceServer) testEmbeddedByValue()                       {}
@@ -4214,6 +4250,42 @@ func _DaemonService_SetYouTubeConfig_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_GetYouTubeSession_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetYouTubeSessionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetYouTubeSession(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetYouTubeSession_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetYouTubeSession(ctx, req.(*GetYouTubeSessionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ResolveYouTubePlaylist_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveYouTubePlaylistRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ResolveYouTubePlaylist(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ResolveYouTubePlaylist_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ResolveYouTubePlaylist(ctx, req.(*ResolveYouTubePlaylistRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DaemonService_ServiceDesc is the grpc.ServiceDesc for DaemonService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -4676,6 +4748,14 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetYouTubeConfig",
 			Handler:    _DaemonService_SetYouTubeConfig_Handler,
+		},
+		{
+			MethodName: "GetYouTubeSession",
+			Handler:    _DaemonService_GetYouTubeSession_Handler,
+		},
+		{
+			MethodName: "ResolveYouTubePlaylist",
+			Handler:    _DaemonService_ResolveYouTubePlaylist_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
