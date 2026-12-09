@@ -220,8 +220,11 @@ type SwarmEngine struct {
 	rateSamples map[string]swarmRateSample
 
 	// Milestone 11 state.
-	debridSwarms            map[string]*debridSwarm
-	debridInflight          map[string]*debridOpenCall
+	debridSwarms   map[string]*debridSwarm
+	debridInflight map[string]*debridOpenCall
+	// debridMaxOpenStreams overrides debridDefaultMaxOpenStreamsPerSwarm when > 0
+	// (tests and future configuration). M28.3.
+	debridMaxOpenStreams    int
 	transferBindings        map[string]*transferBinding
 	transfers               *TransferTracker
 	transferCloseGate       chan struct{}

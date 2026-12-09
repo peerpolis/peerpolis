@@ -2116,6 +2116,10 @@ func mapDebridGRPCError(op string, err error) error {
 		return status.Errorf(codes.Aborted, "%s: %v", op, err)
 	case errors.Is(err, data.ErrDebridStreamFailed):
 		return status.Errorf(codes.FailedPrecondition, "%s: %v", op, err)
+	case errors.Is(err, data.ErrDebridStreamLimitReached):
+		// M28.3: the per-torrent open-file cap is a retryable resource condition, not a
+		// malformed request; closing another file of the same torrent frees a slot.
+		return status.Errorf(codes.ResourceExhausted, "%s: %v", op, err)
 	case errors.Is(err, data.ErrDebridUpstream):
 		return status.Errorf(codes.Unavailable, "%s: %v", op, err)
 	case errors.Is(err, context.DeadlineExceeded):

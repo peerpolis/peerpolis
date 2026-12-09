@@ -45,6 +45,12 @@ const (
 	debridPriorityTail             = 1
 	debridPriorityReadahead        = 2
 	debridPrioritySequential       = 3
+	// debridDefaultMaxOpenStreamsPerSwarm bounds how many files of one info_hash may
+	// be open at once (M28.3). The client pins an album sequentially and keeps at most
+	// a handful of streams alive for playback, prefetch and a post-render check, so a
+	// full album plus headroom fits comfortably; a torrent with thousands of entries
+	// can no longer turn into thousands of streams, goroutines and regions.
+	debridDefaultMaxOpenStreamsPerSwarm = 32
 )
 
 var (
@@ -67,6 +73,9 @@ var (
 	// ErrDebridStreamFailed (M28.2) indicates a stream already failed and can never
 	// produce the requested bytes.
 	ErrDebridStreamFailed = errors.New("debrid: transfer failed")
+	// ErrDebridStreamLimitReached (M28.3) indicates the per-torrent open-stream cap was
+	// reached. The caller may retry after closing another file of the same torrent.
+	ErrDebridStreamLimitReached = errors.New("debrid: too many files of this torrent are open")
 	// ErrDebridUpstream indicates the Debrid HTTPS source failed.
 	ErrDebridUpstream = errors.New("debrid: upstream source failed")
 	// ErrDebridSizeMismatch indicates metainfo/upstream size disagreement.
@@ -143,6 +152,9 @@ type debridSwarm struct {
 	v2WatchOnce sync.Once
 	readyErr    error
 	closed      bool
+	// pendingOpens counts files reserved but not yet registered in streams, so the
+	// cap cannot be overshot by concurrent opens of different files.
+	pendingOpens int
 }
 
 type debridStream struct {
@@ -219,7 +231,6 @@ func (e *SwarmEngine) OpenDebridPublicStream(ctx context.Context, req DebridStre
 	if err := e.validateDebridFileIndex(parsed, req); err != nil {
 		return nil, err
 	}
-
 	openKey := parsed.requestedHash + "|" + strconv.Itoa(req.FileIndex)
 	if existing := e.lookupDebridStream(parsed, req.FileIndex); existing != nil {
 		return existing.info(), nil
@@ -258,6 +269,17 @@ func (e *SwarmEngine) OpenDebridPublicStream(ctx context.Context, req DebridStre
 			LibraryContentID:  hit.ContentID,
 			LibraryPath:       hit.AbsPath,
 		}, nil
+	}
+
+	// M28.3 fast path: an existing swarm already at its cap refuses before the probe,
+	// so a caller enumerating thousands of files cannot generate thousands of HEADs.
+	// It runs after the existing-stream and library-dedupe short-circuits, so re-opening
+	// an open file is never refused by the cap.
+	if swarm := e.lookupDebridSwarm(parsed); swarm != nil {
+		if open, atCap := swarm.atStreamCap(e.debridStreamLimit()); atCap {
+			return nil, fmt.Errorf("%w: %d of %d files open for this torrent",
+				ErrDebridStreamLimitReached, open, e.debridStreamLimit())
+		}
 	}
 
 	e.mu.Lock()
@@ -306,31 +328,20 @@ func (e *SwarmEngine) OpenDebridPublicStream(ctx context.Context, req DebridStre
 	if e.closed {
 		delete(e.debridInflight, openKey)
 		e.mu.Unlock()
-		stream.close()
-		if stream.cache != nil {
-			_ = stream.cache.CloseFile()
-		}
 		call.err = errors.New("debrid: swarm engine closed")
+		// The stream is already registered by createDebridStream: failing it detaches
+		// it, fails its transfer and closes its per-file cache.
+		stream.fail(call.err)
 		close(call.ready)
 		return nil, call.err
 	}
 	if e.debridClosingLocked(parsed.requestedHash, parsed.shortHash.HexString()) {
 		delete(e.debridInflight, openKey)
 		e.mu.Unlock()
-		stream.close()
-		if stream.cache != nil {
-			_ = stream.cache.CloseFile()
-		}
 		call.err = ErrDebridStreamClosing
+		stream.fail(call.err)
 		close(call.ready)
 		return nil, call.err
-	}
-	if swarm := stream.swarm; swarm != nil {
-		swarm.mu.Lock()
-		swarm.streams[stream.fileIndex] = stream
-		swarm.keys[parsed.requestedHash] = struct{}{}
-		swarm.mu.Unlock()
-		e.debridSwarms[parsed.requestedHash] = swarm
 	}
 	call.stream = stream
 	delete(e.debridInflight, openKey)
@@ -460,6 +471,28 @@ func (e *SwarmEngine) createDebridStream(
 		_ = dataFile.Close()
 		return nil, err
 	}
+	// M28.3: reserve one open-file slot on this torrent before any transfer, goroutine
+	// or region exists, so concurrent opens of different files cannot overshoot the cap.
+	if err := swarm.reserveStreamSlot(e.debridStreamLimit()); err != nil {
+		if stream.cache != nil {
+			_ = stream.cache.CloseFile()
+		}
+		if e.validateStreamCacheDir(cacheDir, "debrid") == nil {
+			_ = os.RemoveAll(cacheDir)
+		}
+		e.logger.Warn("debrid open refused: per-torrent stream limit reached",
+			"event", "debrid_open_refused",
+			"info_hash", parsed.requestedHash,
+			"err", safeDebridErrorMessage(err),
+		)
+		return nil, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			swarm.releasePendingStreamSlot()
+		}
+	}()
 	stream.swarm = swarm
 	stream.infoHash = parsed.requestedHash
 	if stream.filePath == "" {
@@ -494,11 +527,21 @@ func (e *SwarmEngine) createDebridStream(
 		kind:       pbv1.TransferSourceKind_TRANSFER_SOURCE_KIND_DEBRID_HYBRID,
 		debrid:     stream,
 	})
+	// Publish the stream and turn the reservation into an open slot in one critical
+	// section, so a lookup never observes a half-registered file.
+	swarm.mu.Lock()
+	swarm.commitStreamLocked(stream, parsed.requestedHash)
+	openStreams := len(swarm.streams)
+	swarm.mu.Unlock()
+	committed = true
+
 	e.logger.Info("opened debrid public stream",
 		"transfer_id", transferID,
 		"info_hash", parsed.requestedHash,
 		"file_index", req.FileIndex,
 		"size_bytes", size,
+		"open_streams", openStreams,
+		"max_open_streams", e.debridStreamLimit(),
 		"plane", "public",
 		"no_upload", e.publicNoUpload,
 	)
@@ -1635,6 +1678,129 @@ func (e *SwarmEngine) getOrCreateDebridSwarm(parsed *parsedExternalTorrent, disp
 		e.watchDebridSwarm(swarm)
 	}()
 	return swarm, nil
+}
+
+// lookupDebridSwarm resolves an existing Debrid swarm without creating one.
+func (e *SwarmEngine) lookupDebridSwarm(parsed *parsedExternalTorrent) *debridSwarm {
+	if e == nil {
+		return nil
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.lookupDebridSwarmLocked(parsed)
+}
+
+// atStreamCap reports the current open-file count and whether it reached limit.
+func (swarm *debridSwarm) atStreamCap(limit int) (int, bool) {
+	if swarm == nil {
+		return 0, false
+	}
+	if limit <= 0 {
+		limit = debridDefaultMaxOpenStreamsPerSwarm
+	}
+	swarm.mu.RLock()
+	defer swarm.mu.RUnlock()
+	open := len(swarm.streams) + swarm.pendingOpens
+	return open, open >= limit
+}
+
+// DebridSwarmStreamStats is the per-torrent open-stream diagnostic snapshot (M28.3).
+type DebridSwarmStreamStats struct {
+	InfoHash string
+	Open     int
+	Pending  int
+	Limit    int
+}
+
+// DebridStreamStats reports open and reserved file streams per Debrid torrent. It is a
+// read-only accessor over existing swarm state: no new subsystem and no proto field.
+func (e *SwarmEngine) DebridStreamStats() []DebridSwarmStreamStats {
+	if e == nil {
+		return nil
+	}
+	limit := e.debridStreamLimit()
+	e.mu.RLock()
+	swarms := make([]*debridSwarm, 0, len(e.debridSwarms))
+	seen := make(map[*debridSwarm]struct{}, len(e.debridSwarms))
+	hashes := make([]string, 0, len(e.debridSwarms))
+	for hash, swarm := range e.debridSwarms {
+		if swarm == nil {
+			continue
+		}
+		if _, ok := seen[swarm]; ok {
+			continue
+		}
+		seen[swarm] = struct{}{}
+		swarms = append(swarms, swarm)
+		hashes = append(hashes, hash)
+	}
+	e.mu.RUnlock()
+	out := make([]DebridSwarmStreamStats, 0, len(swarms))
+	for i, swarm := range swarms {
+		swarm.mu.RLock()
+		open, pending := len(swarm.streams), swarm.pendingOpens
+		swarm.mu.RUnlock()
+		out = append(out, DebridSwarmStreamStats{
+			InfoHash: hashes[i], Open: open, Pending: pending, Limit: limit,
+		})
+	}
+	return out
+}
+
+// debridStreamLimit returns the effective per-torrent open-file cap (M28.3).
+func (e *SwarmEngine) debridStreamLimit() int {
+	if e != nil && e.debridMaxOpenStreams > 0 {
+		return e.debridMaxOpenStreams
+	}
+	return debridDefaultMaxOpenStreamsPerSwarm
+}
+
+// reserveStreamSlot reserves room for one more file of this torrent. It counts both
+// registered streams and in-flight reservations, so concurrent opens cannot overshoot
+// the cap between the check and the registration.
+func (swarm *debridSwarm) reserveStreamSlot(limit int) error {
+	if swarm == nil {
+		return nil
+	}
+	if limit <= 0 {
+		limit = debridDefaultMaxOpenStreamsPerSwarm
+	}
+	swarm.mu.Lock()
+	defer swarm.mu.Unlock()
+	open := len(swarm.streams) + swarm.pendingOpens
+	if open >= limit {
+		return fmt.Errorf("%w: %d of %d files open for this torrent",
+			ErrDebridStreamLimitReached, open, limit)
+	}
+	swarm.pendingOpens++
+	return nil
+}
+
+// releasePendingStreamSlot drops an uncommitted reservation.
+func (swarm *debridSwarm) releasePendingStreamSlot() {
+	if swarm == nil {
+		return
+	}
+	swarm.mu.Lock()
+	if swarm.pendingOpens > 0 {
+		swarm.pendingOpens--
+	}
+	swarm.mu.Unlock()
+}
+
+// commitStreamLocked publishes a stream and converts its reservation into an open
+// slot. The caller must hold swarm.mu.
+func (swarm *debridSwarm) commitStreamLocked(stream *debridStream, key string) {
+	if swarm == nil || stream == nil {
+		return
+	}
+	swarm.streams[stream.fileIndex] = stream
+	if swarm.pendingOpens > 0 {
+		swarm.pendingOpens--
+	}
+	if key != "" {
+		swarm.keys[key] = struct{}{}
+	}
 }
 
 func (e *SwarmEngine) lookupDebridSwarmLocked(parsed *parsedExternalTorrent) *debridSwarm {

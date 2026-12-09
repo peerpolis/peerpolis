@@ -7,6 +7,50 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-09
+
+### Milestone
+
+Milestone 28.3 — Concurrent Open Cap per Debrid Swarm
+([SPEC.md §8 M28.3](SPEC.md#milestone-283-core-repo-concurrent-open-cap-per-debrid-swarm)).
+
+### Added
+
+- `ErrDebridStreamLimitReached` (mapped to gRPC `ResourceExhausted`) and
+  `debridDefaultMaxOpenStreamsPerSwarm = 32`, reconciled with the client's sequential
+  per-album pinning plus playback, prefetch and the post-render Debrid check.
+- `SwarmEngine.DebridStreamStats()`: a read-only per-torrent snapshot of open streams,
+  pending reservations and the effective cap for diagnostics (no proto field, no new
+  subsystem).
+
+### Changed
+
+- `OpenDebridPublicStream` reserves a slot on the torrent's `debridSwarm` before any
+  transfer, goroutine, region or per-file cache exists, so concurrent opens of different
+  files cannot overshoot the cap between the check and the registration; the reservation
+  is committed in the same critical section that publishes the stream.
+- A fast pre-check refuses an already-full swarm before the provider probe, placed after
+  the existing-stream and library-dedupe short-circuits so re-opening an open file is
+  never refused by the cap.
+- Reservations are released on every failure path, and registered streams free their slot
+  on close, eviction, failure and daemon shutdown.
+- The successful open log now carries `open_streams` / `max_open_streams`, and refusals
+  log a structured `debrid_open_refused` event with no source URL.
+
+### Fixed
+
+- A local client enumerating a torrent with thousands of entries could turn it into
+  thousands of open streams, goroutines, regions and stream-cache directories; the cap
+  bounds that per `info_hash` without affecting other torrents or the external public path.
+
+### Verification
+
+- `TestM28_3ConcurrentOpenCapPerSwarm`, `TestM28_3CapReleasesOnCloseAndEviction`,
+  `TestM28_3CapDoesNotAffectOtherTorrents`, `TestM28_3DefaultCapIsBoundedAndDocumented`,
+  `TestM28_3RefusalNeverCreatesATransfer`, `TestM28_3StreamStatsExposeOpenPendingAndLimit`,
+  `TestM28_3CapErrorIsResourceExhausted`, `TestM28_3CapErrorDiffersFromFailedStream`,
+  `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
+
 ### Documentation
 
 - Registered Milestones 28.1 (stream-cache accounting for the Debrid spill file), 28.2 (deterministic
