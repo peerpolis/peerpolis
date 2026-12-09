@@ -22,6 +22,7 @@ import (
 	infohash_v2 "github.com/anacrolix/torrent/types/infohash-v2"
 	"github.com/peerpolis/peerpolis/internal/contract"
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
+	"github.com/peerpolis/peerpolis/internal/fsutil"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 )
 
@@ -535,6 +536,11 @@ func (e *SwarmEngine) releaseStreamReader(as *activeSwarm, plan *StreamPiecePlan
 func (e *SwarmEngine) CleanStreamCache(ctx context.Context, maxAge time.Duration, maxBytes uint64) (reclaimedBytes uint64, evictedSwarms int, err error) {
 	now := e.clock().UTC()
 
+	// M28.1: a Debrid swarm whose last file was closed or failed keeps its sparse spill
+	// file and per-torrent directory alive with no stream to serve. Reclaiming it here
+	// makes the reclamation idempotent and keeps the byte budget honest.
+	reclaimedBytes += e.reclaimDeadDebridSwarms()
+
 	type cacheCandidate struct {
 		key        string
 		groupID    string
@@ -587,11 +593,31 @@ func (e *SwarmEngine) CleanStreamCache(ctx context.Context, maxAge time.Duration
 			isExternal: true,
 		})
 	}
+	// Debrid per-torrent spill files are sparse and live one level above the per-file
+	// directories, so they must be counted explicitly with allocated bytes (M28.1).
+	debridSpillBytes := uint64(0)
+	{
+		seenSwarms := make(map[*debridSwarm]struct{}, len(e.debridSwarms))
+		for _, swarm := range e.debridSwarms {
+			if swarm == nil {
+				continue
+			}
+			if _, ok := seenSwarms[swarm]; ok {
+				continue
+			}
+			seenSwarms[swarm] = struct{}{}
+			if swarm.spillPath == "" {
+				continue
+			}
+			debridSpillBytes += fsutil.AllocatedFileBytes(swarm.spillPath)
+		}
+		totalBytes += debridSpillBytes
+	}
 	for _, stream := range e.debridStreamsSnapshotLocked() {
 		if stream == nil || stream.cacheDir == "" {
 			continue
 		}
-		dirBytes := dirSizeBytes(stream.cacheDir)
+		dirBytes := fsutil.AllocatedDirBytes(stream.cacheDir)
 		totalBytes += dirBytes
 		if stream.activeReaders() > 0 {
 			continue
@@ -678,15 +704,22 @@ func (e *SwarmEngine) CleanStreamCache(ctx context.Context, maxAge time.Duration
 			e.mu.Lock()
 			e.markDebridClosingLocked(tombstones...)
 			e.mu.Unlock()
-			if _, derr := e.dropDebridStream(ctx, c.key, teardownComplete, true); derr != nil {
+			res, derr := e.dropDebridStream(ctx, c.key, teardownComplete, true)
+			if derr != nil {
 				errs = append(errs, derr)
 			}
 			e.mu.Lock()
 			e.clearDebridClosingLocked(tombstones...)
 			e.mu.Unlock()
-			reclaimedBytes += c.sizeBytes
-			if totalBytes >= c.sizeBytes {
-				totalBytes -= c.sizeBytes
+			// The teardown also removes the per-torrent spill file when it was the last
+			// file, so credit what was actually reclaimed (allocated bytes).
+			reclaimed := c.sizeBytes
+			if res.reclaimedBytes > reclaimed {
+				reclaimed = res.reclaimedBytes
+			}
+			reclaimedBytes += reclaimed
+			if totalBytes >= reclaimed {
+				totalBytes -= reclaimed
 			} else {
 				totalBytes = 0
 			}
@@ -850,4 +883,83 @@ func dirSizeBytes(dir string) uint64 {
 		return nil
 	})
 	return sum
+}
+
+// reclaimDeadDebridSwarms removes Debrid swarms that no longer own any file stream
+// (for example after every file failed or was closed) together with their per-torrent
+// directory and sparse spill file. It is idempotent: a swarm already removed from the
+// map is never revisited, and active swarms (open or reserved streams, or a teardown
+// in progress) are skipped.
+func (e *SwarmEngine) reclaimDeadDebridSwarms() uint64 {
+	if e == nil {
+		return 0
+	}
+	var (
+		dead       []*debridSwarm
+		deadHashes []string
+	)
+	e.mu.Lock()
+	seen := make(map[*debridSwarm]struct{}, len(e.debridSwarms))
+	for _, swarm := range e.debridSwarms {
+		if swarm == nil {
+			continue
+		}
+		if _, ok := seen[swarm]; ok {
+			continue
+		}
+		seen[swarm] = struct{}{}
+		swarm.mu.Lock()
+		empty := len(swarm.streams) == 0 && swarm.pendingOpens == 0 && !swarm.closed
+		keys := make([]string, 0, len(swarm.keys))
+		for key := range swarm.keys {
+			keys = append(keys, key)
+		}
+		swarm.mu.Unlock()
+		if !empty || e.debridClosingLocked(keys...) {
+			continue
+		}
+		dead = append(dead, swarm)
+		if len(keys) > 0 {
+			deadHashes = append(deadHashes, keys[0])
+		} else {
+			deadHashes = append(deadHashes, "")
+		}
+	}
+	for _, swarm := range dead {
+		for key, candidate := range e.debridSwarms {
+			if candidate == swarm {
+				delete(e.debridSwarms, key)
+			}
+		}
+		swarm.mu.Lock()
+		swarm.closed = true
+		swarm.mu.Unlock()
+	}
+	e.mu.Unlock()
+
+	var reclaimed uint64
+	for i, swarm := range dead {
+		swarm.mu.Lock()
+		t, st, dir := swarm.torrent, swarm.storage, swarm.cacheDir
+		swarm.mu.Unlock()
+		if t != nil {
+			t.Drop()
+		}
+		if st != nil {
+			_ = st.Close()
+		}
+		if dir != "" {
+			reclaimed += fsutil.AllocatedDirBytes(dir)
+			if err := os.RemoveAll(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+				e.logger.Warn("reclaim idle debrid swarm: remove cache dir",
+					"event", "debrid_swarm_reclaim_failed", "err", err)
+			}
+		}
+		e.logger.Info("reclaimed idle debrid swarm",
+			"event", "debrid_swarm_reclaimed",
+			"info_hash", deadHashes[i],
+			"reclaimed_bytes", reclaimed,
+		)
+	}
+	return reclaimed
 }

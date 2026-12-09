@@ -25,6 +25,7 @@ import (
 	"github.com/anacrolix/torrent/merkle"
 	"github.com/anacrolix/torrent/metainfo"
 	infohash_v2 "github.com/anacrolix/torrent/types/infohash-v2"
+	"github.com/peerpolis/peerpolis/internal/fsutil"
 	"github.com/peerpolis/peerpolis/internal/indexer"
 	"github.com/peerpolis/peerpolis/internal/library"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
@@ -3197,7 +3198,7 @@ func (e *SwarmEngine) dropDebridStream(ctx context.Context, transferID string, m
 			} else if !e.waitPromotionClaim(ctx, stream.cacheDir, 2*time.Second) {
 				res.warnings = append(res.warnings, "fill promotion in progress; stream cache retained")
 			} else {
-				res.reclaimedBytes = dirSizeBytes(stream.cacheDir)
+				res.reclaimedBytes = fsutil.AllocatedDirBytes(stream.cacheDir)
 				if err := os.RemoveAll(stream.cacheDir); err != nil && !errors.Is(err, os.ErrNotExist) {
 					res.warnings = append(res.warnings, "stream cache removal failed")
 					return res, fmt.Errorf("debrid: remove stream cache: %w", err)
@@ -3228,7 +3229,7 @@ func (e *SwarmEngine) dropDebridStream(ctx context.Context, transferID string, m
 			} else if !e.waitPromotionClaim(ctx, cacheDir, 2*time.Second) {
 				res.warnings = append(res.warnings, "fill promotion in progress; stream cache retained")
 			} else {
-				res.reclaimedBytes = dirSizeBytes(cacheDir)
+				res.reclaimedBytes = fsutil.AllocatedDirBytes(cacheDir)
 				if err := os.RemoveAll(cacheDir); err != nil && !errors.Is(err, os.ErrNotExist) {
 					res.warnings = append(res.warnings, "stream cache removal failed")
 					return res, fmt.Errorf("debrid: remove stream cache: %w", err)

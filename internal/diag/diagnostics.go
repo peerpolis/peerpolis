@@ -208,13 +208,16 @@ type CollectorConfig struct {
 // DiagnosticsSnapshot represents a point-in-time node telemetry snapshot suitable for both
 // gRPC GetDiagnostics responses and Prometheus /metrics exposition.
 type DiagnosticsSnapshot struct {
-	NATReachability           pbv1.NATReachability
-	ActiveRelayAddrs          []string
-	DCUtRUpgradesTotal        uint64
-	DHTRoutingTableSize       uint32
-	DHTAvgLookupMS            float64
-	UltrapeerHitRate          float64
-	StreamCacheBytes          uint64
+	NATReachability     pbv1.NATReachability
+	ActiveRelayAddrs    []string
+	DCUtRUpgradesTotal  uint64
+	DHTRoutingTableSize uint32
+	DHTAvgLookupMS      float64
+	UltrapeerHitRate    float64
+	StreamCacheBytes    uint64
+	// DebridSpillBytes (M28.1) is the allocated portion of StreamCacheBytes held by
+	// Debrid per-torrent sparse spill files. It is a breakdown, not an addition.
+	DebridSpillBytes          uint64
 	GroupPoolBytes            uint64
 	LastGCAt                  int64
 	LastGCReclaimedBytes      uint64
@@ -327,6 +330,11 @@ func (c *Collector) SnapshotPage(ctx context.Context, opts PageOptions) (*Diagno
 
 	if c.storage != nil {
 		snap.StreamCacheBytes, snap.GroupPoolBytes = c.storage.DiskUsage()
+		// M28.1: optional breakdown so older StorageTelemetryProvider implementations
+		// keep compiling while the storage GC exposes the sparse spill accounting.
+		if spill, ok := c.storage.(interface{ DebridSpillBytes() uint64 }); ok {
+			snap.DebridSpillBytes = spill.DebridSpillBytes()
+		}
 		if st, err := c.storage.GetStorageHygieneState(ctx); err == nil {
 			snap.LastGCAt = st.LastGCAt
 			snap.LastGCReclaimedBytes = st.LastGCReclaimedBytes

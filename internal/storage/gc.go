@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/peerpolis/peerpolis/internal/fsutil"
 )
 
 const (
@@ -71,6 +73,9 @@ type GCResult struct {
 	ReclaimedBytes   uint64
 	ReclaimedFiles   uint32
 	StreamCacheBytes uint64
+	// DebridSpillBytes is the allocated portion of StreamCacheBytes held by Debrid
+	// per-torrent sparse spill files (M28.1).
+	DebridSpillBytes uint64
 	GroupPoolBytes   uint64
 }
 
@@ -177,6 +182,7 @@ func (g *StorageGC) Run(ctx context.Context) error {
 					"reclaimed_bytes", res.ReclaimedBytes,
 					"reclaimed_files", res.ReclaimedFiles,
 					"stream_cache_bytes", res.StreamCacheBytes,
+					"debrid_spill_bytes", res.DebridSpillBytes,
 					"group_pool_bytes", res.GroupPoolBytes,
 				)
 			}
@@ -185,11 +191,32 @@ func (g *StorageGC) Run(ctx context.Context) error {
 }
 
 // DiskUsage returns current on-disk byte usage for stream_cache/ and group_pool/.
+// stream_cache/ is measured with allocated bytes because it contains the Debrid
+// per-torrent spill files, which are sparse: their apparent size can be orders of
+// magnitude larger than what they occupy (M28.1).
 func (g *StorageGC) DiskUsage() (streamCacheBytes, groupPoolBytes uint64) {
 	if g == nil {
 		return 0, 0
 	}
-	return DirSizeBytes(g.streamCacheDir), DirSizeBytes(g.groupPoolDir)
+	return fsutil.AllocatedDirBytes(g.streamCacheDir), DirSizeBytes(g.groupPoolDir)
+}
+
+// DebridSpillBytes reports the allocated bytes of every Debrid per-torrent spill file
+// under stream_cache/debrid/<info_hash>/data.spill. It is a breakdown of DiskUsage,
+// never an addition to it.
+func (g *StorageGC) DebridSpillBytes() uint64 {
+	if g == nil || strings.TrimSpace(g.streamCacheDir) == "" {
+		return 0
+	}
+	paths, err := filepath.Glob(filepath.Join(g.streamCacheDir, "debrid", "*", "data.spill"))
+	if err != nil {
+		return 0
+	}
+	var total uint64
+	for _, path := range paths {
+		total += fsutil.AllocatedFileBytes(path)
+	}
+	return total
 }
 
 // RunOnce executes a single garbage collection pass. When dryRun is true, reclaimable bytes and
@@ -334,7 +361,7 @@ func (g *StorageGC) RunOnce(ctx context.Context, dryRun bool) (*GCResult, error)
 		}
 	}
 
-	streamBytes := DirSizeBytes(g.streamCacheDir)
+	streamBytes := fsutil.AllocatedDirBytes(g.streamCacheDir)
 	poolBytes := DirSizeBytes(g.groupPoolDir)
 	completedAt := g.clock().UTC().Unix()
 
@@ -349,6 +376,7 @@ func (g *StorageGC) RunOnce(ctx context.Context, dryRun bool) (*GCResult, error)
 		ReclaimedBytes:   reclaimedBytes,
 		ReclaimedFiles:   reclaimedFiles,
 		StreamCacheBytes: streamBytes,
+		DebridSpillBytes: g.DebridSpillBytes(),
 		GroupPoolBytes:   poolBytes,
 	}, errors.Join(errs...)
 }

@@ -7,6 +7,63 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ## [Unreleased]
 
+### Documentation
+
+- Registered Milestones 28.1 (stream-cache accounting for the Debrid spill file), 28.2 (deterministic
+  out-of-range `file_index`), 28.3 (concurrent open cap per Debrid swarm), 29 (YouTube Music session
+  diagnostics and public playlist resolution) and 30 (library/staging audit and self-heal) in
+  `SPEC.md` §8. Documentation only — no shipped behaviour changed.
+
+## [0.46.0] - 2026-12-09
+
+### Milestone
+
+Milestone 28.1 — Stream-Cache Accounting for the Debrid Spill File
+([SPEC.md §8 M28.1](SPEC.md#milestone-281-core-repo-stream-cache-accounting-for-the-debrid-spill-file)).
+
+### Added
+
+- `internal/fsutil` with `AllocatedFileBytes` / `AllocatedDirBytes`: allocated-block
+  accounting for sparse files, with the documented apparent-size fallback on platforms
+  that do not expose block counts (Windows).
+- `StorageGC.DebridSpillBytes()` plus `GCResult.DebridSpillBytes`, and the Prometheus
+  gauge `peerpolis_storage_debrid_spill_bytes`, so the Debrid spill contribution is
+  reported separately from the rest of `stream_cache`.
+- `SwarmEngine` now reclaims Debrid swarms that no longer own any file stream (for
+  example after every file of a torrent failed) together with their per-torrent
+  directory and sparse spill file; the reclamation is idempotent and skips swarms with
+  open or reserved streams or a teardown in progress.
+
+### Changed
+
+- `CleanStreamCache` counts every Debrid per-file stream directory with allocated bytes
+  and counts each swarm's `data.spill` once, so a sparse spill is inside the cache
+  budget instead of invisible to it.
+- Debrid teardown reports reclaimed bytes with allocated accounting, and eviction credits
+  what the teardown actually reclaimed, including the spill file when the swarm drops.
+- Storage totals (`DiskUsage`, `GCResult.StreamCacheBytes`) use allocated bytes, so a
+  sparse spill no longer inflates reported disk usage; `group_pool` accounting is
+  unchanged.
+
+### Fixed
+
+- Large discographies no longer depend on a sparse-capable filesystem or on a backup
+  that materializes the spill file: the budget sees what the file occupies.
+- A Debrid swarm left with zero streams (the failure path added by M28.2) is reclaimed
+  by the next stream-cache pass instead of leaking its directory and spill file.
+
+### Verification
+
+- `TestM28_1AllocatedFileBytesPrefersBlocksForSparseFiles`,
+  `TestM28_1AllocatedDirBytesIncludesSpillAndRegularFiles`,
+  `TestM28_1AllocatedHelpersTolerateMissingPaths`,
+  `TestM28_1SpillCountsAgainstTheCacheBudget`, `TestM28_1SpillNeverEvictedWhileActive`,
+  `TestM28_1CacheBudgetReclaimDropsSpillIdempotently`,
+  `TestM28_1DebridSpillAccountingUsesAllocatedBytes`,
+  `TestM28_1DebridSpillBytesZeroWithoutSpill`,
+  `TestM28_1MetricsExposeDebridSpillBreakdown`, `CGO_ENABLED=0`, `-race`,
+  `make proto-check`, `make version-check`, and `make verify` pass.
+
 ## [0.45.0] - 2026-12-09
 
 ### Milestone
@@ -50,13 +107,6 @@ Milestone 28.3 — Concurrent Open Cap per Debrid Swarm
   `TestM28_3RefusalNeverCreatesATransfer`, `TestM28_3StreamStatsExposeOpenPendingAndLimit`,
   `TestM28_3CapErrorIsResourceExhausted`, `TestM28_3CapErrorDiffersFromFailedStream`,
   `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
-
-### Documentation
-
-- Registered Milestones 28.1 (stream-cache accounting for the Debrid spill file), 28.2 (deterministic
-  out-of-range `file_index`), 28.3 (concurrent open cap per Debrid swarm), 29 (YouTube Music session
-  diagnostics and public playlist resolution) and 30 (library/staging audit and self-heal) in
-  `SPEC.md` §8. Documentation only — no shipped behaviour changed.
 
 ## [0.44.0] - 2026-12-09
 

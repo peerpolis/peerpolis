@@ -318,9 +318,13 @@ func RenderNodeMetrics(snap *DiagnosticsSnapshot) string {
 	b.WriteString("# TYPE peerpolis_bandwidth_cap_download_bps gauge\n")
 	fmt.Fprintf(&b, "peerpolis_bandwidth_cap_download_bps %d\n", effDown)
 
-	b.WriteString("# HELP peerpolis_storage_stream_cache_bytes Current disk usage of storage/stream_cache/ in bytes.\n")
+	b.WriteString("# HELP peerpolis_storage_stream_cache_bytes Current disk usage of storage/stream_cache/ in bytes (allocated, so sparse Debrid spill files are not inflated).\n")
 	b.WriteString("# TYPE peerpolis_storage_stream_cache_bytes gauge\n")
 	fmt.Fprintf(&b, "peerpolis_storage_stream_cache_bytes %d\n", snap.StreamCacheBytes)
+
+	b.WriteString("# HELP peerpolis_storage_debrid_spill_bytes Allocated bytes of Debrid per-torrent sparse spill files (subset of stream_cache_bytes).\n")
+	b.WriteString("# TYPE peerpolis_storage_debrid_spill_bytes gauge\n")
+	fmt.Fprintf(&b, "peerpolis_storage_debrid_spill_bytes %d\n", snap.DebridSpillBytes)
 
 	b.WriteString("# HELP peerpolis_storage_group_pool_bytes Current disk usage of storage/group_pool/ in bytes.\n")
 	b.WriteString("# TYPE peerpolis_storage_group_pool_bytes gauge\n")
