@@ -1384,6 +1384,25 @@ Development is structured into seven incremental milestones. Each milestone prod
 * **Verification:** `TestM29SessionVerdictMatrix`, `TestM29SessionSecretNeverLoggedOrReturned`, `TestM29PlaylistResolutionCapAndPagination`, `TestM29PlaylistResolutionHasNoDownloadSideEffect`, `TestM29PlaylistPrivateAndAgeWalledCategories`, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
 
 ### Milestone 30 (Core Repo): Library/Staging Audit and Self-Heal
+* **Split note:** this umbrella is delivered in two parts. **M30.1** covers staging/temporary-file audit, the `library audit` command and its diagnostics. **M30.2** covers library-item reattachment, dangling refs, the scheduled background audit and the additive diagnostics counters. The umbrella's goal stays as stated below.
+
+### Milestone 30.1 (Core Repo): Staging & Temporary-File Audit
+* **Goal:** Detect and (with `--fix`) reclaim the temporary and dead-owner files that accumulate in a long-running staging area — promotion, storage and metainfo temporaries plus Debrid spill directories with no live owner — without ever touching a file an active reader/swarm owns or anything under a `ShareMount`.
+* **Packages:** `internal/storage/` (audit engine over `stream_cache/`, the library staging root and the manifests dir), `internal/api/` (additive `AuditLibrary` RPC), `proto/peerpolis/v1/api.proto` (additive), `cmd/peerpolis-cli/` (`library audit [--fix] [--json]`), `internal/diag/` (Prometheus gauges), tests.
+* **Deliverables:**
+  * An audit pass that reports orphaned `.tmp` files by owner class (promotion/storage/metainfo), Debrid spill directories whose swarm no longer owns a stream, and the bytes they occupy; a configurable grace period protects freshly created temporaries.
+  * Dry-run is the default and the report is machine-readable (`--json`); `--fix` deletes only what the pass classified as orphaned, is idempotent, and returns the same counters on a second run with zero deletions.
+  * Active-owner protection: directories in `ActiveStorageSnapshot` (stream caches, pool dirs, dedup roots) and `ShareMount` paths are never scanned destructively; a protected path can appear in the report but is never deleted.
+  * Diagnostics: last audit timestamp, orphans found/reclaimed and bytes reclaimed exposed as Prometheus gauges (no proto field in this part).
+* **Verification:** `TestM30AuditDetectsOrphanedTemporaries`, `TestM30AuditFixIsIdempotent`, `TestM30AuditNeverDeletesActiveStreams`, `TestM30AuditSkipsShareMounts`, `TestM30AuditDiagnosticsAndPrometheus`, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
+
+### Milestone 30.2 (Core Repo): Library Reattachment, Refs and Scheduled Audit
+* **Goal:** Complete the umbrella: reattach library items whose bytes moved, repair dangling pins/refs, run a bounded background audit on `[library]` schedule, and expose the counters in `GetDiagnosticsResponse`.
+* **Packages:** `internal/library/` (re-attach by content identity, reuse of `VerifyRefs`/`Consolidate`), `internal/storage/` (scheduler state), `internal/config/` (`[library].audit_interval`), `internal/api/` (additive diagnostics fields), `proto/peerpolis/v1/api.proto` (additive), tests.
+* **Deliverables:** reattachment by content hash where the bytes exist and an honest report where they do not; dangling pin/ref repair reusing the existing verifier; a bounded, overlap-safe background audit driven by `[library]`; additive `GetDiagnosticsResponse` counters (`last_audit_at`, `last_audit_orphans`, `last_audit_reclaimed_bytes`).
+* **Verification:** `TestM30AuditReattachesMovedItems`, `TestM30AuditRepairsDanglingRefs`, `TestM30ScheduledAuditIsBoundedAndOverlapSafe`, `TestM30AuditDiagnosticsCounters`, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
+
+### Milestone 30 (Old umbrella — superseded by 30.1/30.2)
 * **Goal:** Detect and repair the drift that accumulates in a long-running library and staging area — orphaned temporary files, items whose bytes moved or disappeared, stale pins and refs — and make the result observable, without ever touching user-owned share mounts or files a reader is using.
 * **Packages:** `internal/storage/` (`gc.go`, storage audit), `internal/library/` (scan/refs/pins), `internal/api/` (additive RPC fields), `cmd/peerpolis-cli/` (`library audit …`), `internal/config/` (`[library]` audit interval).
 * **Deliverables:**

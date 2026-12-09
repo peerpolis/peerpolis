@@ -9,6 +9,9 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ### Documentation
 
+- Split Milestone 30 into 30.1 (staging/temporary-file audit, `library audit` and
+  diagnostics gauges) and 30.2 (library reattachment, dangling refs, scheduled audit and
+  additive diagnostics counters). Documentation only — no shipped behaviour changed.
 - Registered Milestones 28.1 (stream-cache accounting for the Debrid spill file), 28.2 (deterministic
   out-of-range `file_index`), 28.3 (concurrent open cap per Debrid swarm), 29 (YouTube Music session
   diagnostics and public playlist resolution) and 30 (library/staging audit and self-heal) in
