@@ -2103,7 +2103,10 @@ func mapDebridGRPCError(op string, err error) error {
 	case errors.Is(err, data.ErrInvalidDebridSource),
 		errors.Is(err, data.ErrDebridSchemeNotAllowed),
 		errors.Is(err, data.ErrDebridLoopbackForbidden),
-		errors.Is(err, data.ErrDebridSizeMismatch):
+		errors.Is(err, data.ErrDebridSizeMismatch),
+		// M28.2: the selection is validated against cached metainfo before any stream
+		// is created, so an impossible file_index is a caller error, not a late transfer.
+		errors.Is(err, data.ErrDebridFileIndexOutOfRange):
 		return status.Errorf(codes.InvalidArgument, "%s: %v", op, err)
 	case errors.Is(err, data.ErrDebridTorrentConflict):
 		return status.Errorf(codes.AlreadyExists, "%s: %v", op, err)
@@ -2111,6 +2114,8 @@ func mapDebridGRPCError(op string, err error) error {
 		return status.Errorf(codes.NotFound, "%s: %v", op, err)
 	case errors.Is(err, data.ErrDebridStreamClosing):
 		return status.Errorf(codes.Aborted, "%s: %v", op, err)
+	case errors.Is(err, data.ErrDebridStreamFailed):
+		return status.Errorf(codes.FailedPrecondition, "%s: %v", op, err)
 	case errors.Is(err, data.ErrDebridUpstream):
 		return status.Errorf(codes.Unavailable, "%s: %v", op, err)
 	case errors.Is(err, context.DeadlineExceeded):

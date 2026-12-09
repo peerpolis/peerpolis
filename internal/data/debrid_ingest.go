@@ -60,6 +60,13 @@ var (
 	ErrDebridStreamNotFound = errors.New("debrid: transfer stream not found")
 	// ErrDebridStreamClosing indicates the swarm is being torn down by CloseTransfer.
 	ErrDebridStreamClosing = errors.New("debrid: transfer is closing")
+	// ErrDebridFileIndexOutOfRange (M28.2) indicates the requested file_index cannot
+	// exist in the torrent. It is detected synchronously whenever metainfo is cached,
+	// so callers get a deterministic error instead of a transfer that fails later.
+	ErrDebridFileIndexOutOfRange = errors.New("debrid: file_index out of range for this torrent")
+	// ErrDebridStreamFailed (M28.2) indicates a stream already failed and can never
+	// produce the requested bytes.
+	ErrDebridStreamFailed = errors.New("debrid: transfer failed")
 	// ErrDebridUpstream indicates the Debrid HTTPS source failed.
 	ErrDebridUpstream = errors.New("debrid: upstream source failed")
 	// ErrDebridSizeMismatch indicates metainfo/upstream size disagreement.
@@ -167,6 +174,9 @@ type debridStream struct {
 	promotionFailed   bool
 	closed            bool
 	failed            bool
+	// failErr keeps the first failure cause so a reader that arrives after the
+	// failure reports why instead of blocking on a pump that no longer runs.
+	failErr error
 
 	wg   sync.WaitGroup
 	done chan struct{}
@@ -202,6 +212,12 @@ func (e *SwarmEngine) OpenDebridPublicStream(ctx context.Context, req DebridStre
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidDebridSource, err)
+	}
+	// M28.2: when metainfo is already cached the file list is known here, so an
+	// impossible selection fails synchronously instead of returning a transfer that
+	// later dies in attachRegion (and leaves a dead stream resolvable by hash).
+	if err := e.validateDebridFileIndex(parsed, req); err != nil {
+		return nil, err
 	}
 
 	openKey := parsed.requestedHash + "|" + strconv.Itoa(req.FileIndex)
@@ -1301,13 +1317,25 @@ func (s *debridStream) fail(err error) {
 		return
 	}
 	s.failed = true
+	s.failErr = err
 	infoHash := s.infoHash
 	s.mu.Unlock()
+	// M28.2: a failed stream must stop being resolvable and must never remain the
+	// coverage region for its file. Otherwise a reader opened later resolves the dead
+	// stream and waits forever on blocks a stopped pump will never produce.
+	if s.engine != nil {
+		s.engine.detachFailedDebridStream(s)
+	}
 	if s.engine != nil && s.engine.transfers != nil {
 		s.engine.transfers.Fail(s.transferID, safeDebridErrorMessage(err))
 	}
 	if s.cancel != nil {
 		s.cancel()
+	}
+	// Unblock every waiter (readers and the block pump) on a cache that can never
+	// receive another block.
+	if s.cache != nil {
+		_ = s.cache.CloseFile()
 	}
 	s.engine.logger.Warn("debrid transfer failed",
 		"transfer_id", s.transferID,
@@ -1315,6 +1343,58 @@ func (s *debridStream) fail(err error) {
 		"file_index", s.fileIndex,
 		"err", safeDebridErrorMessage(err),
 	)
+}
+
+// detachFailedDebridStream removes a failed stream from its swarm and clears the
+// pieces its region no longer covers, in the same critical section that drops the
+// stream from the resolvable map.
+func (e *SwarmEngine) detachFailedDebridStream(s *debridStream) {
+	if e == nil || s == nil {
+		return
+	}
+	var (
+		swarm     *debridSwarm
+		detached  *debridRegion
+		remaining []*debridRegion
+	)
+	e.mu.Lock()
+	seen := make(map[*debridSwarm]struct{})
+	for _, candidate := range e.debridSwarms {
+		if candidate == nil {
+			continue
+		}
+		if _, ok := seen[candidate]; ok {
+			continue
+		}
+		seen[candidate] = struct{}{}
+		candidate.mu.Lock()
+		if candidate.streams[s.fileIndex] == s {
+			swarm = candidate
+			delete(candidate.streams, s.fileIndex)
+			if region, ok := candidate.detachRegionLocked(s.fileIndex); ok {
+				detached = region
+				remaining = candidate.remainingRegionsLocked()
+			}
+		}
+		candidate.mu.Unlock()
+		if swarm != nil {
+			break
+		}
+	}
+	e.mu.Unlock()
+	if detached == nil || swarm == nil {
+		return
+	}
+	swarm.mu.RLock()
+	t := swarm.torrent
+	swarm.mu.RUnlock()
+	if cleared := swarm.clearUncoveredPieces(t, detached.fileIndex, remaining); cleared > 0 {
+		e.logger.Info("debrid failed stream detached; unreadable pieces cleared",
+			"event", "debrid_failed_stream_detached",
+			"info_hash", s.infoHash,
+			"file_index", detached.fileIndex,
+			"cleared_pieces", cleared)
+	}
 }
 
 func (s *debridStream) close() {
@@ -1343,6 +1423,14 @@ func (s *debridStream) OpenReader(ctx context.Context) (io.ReadSeekCloser, FileM
 		return nil, FileMeta{}, fmt.Errorf("%w: source size unknown", ErrDebridUpstream)
 	}
 	s.mu.Lock()
+	if s.failed {
+		cause := s.failErr
+		s.mu.Unlock()
+		if cause != nil {
+			return nil, FileMeta{}, fmt.Errorf("%w: %v", ErrDebridStreamFailed, cause)
+		}
+		return nil, FileMeta{}, ErrDebridStreamFailed
+	}
 	if s.closed {
 		s.mu.Unlock()
 		return nil, FileMeta{}, ErrDebridStreamNotFound
@@ -1617,6 +1705,39 @@ func (e *SwarmEngine) buildDebridTorrentSpec(parsed *parsedExternalTorrent, disp
 	spec.Trackers = cleanTrackerTiers(parsed.spec.Trackers)
 	spec.PeerAddrs = append([]string(nil), parsed.spec.PeerAddrs...)
 	return spec, nil
+}
+
+// validateDebridFileIndex rejects a file selection that cannot exist, using the
+// locally cached torrent metainfo. Without cached metainfo the file list is only
+// known after BEP 9 resolves, so the asynchronous check in attachRegion remains
+// the backstop; with it, the caller gets a deterministic error before any provider
+// probe, stream, transfer or cache file is created.
+func (e *SwarmEngine) validateDebridFileIndex(parsed *parsedExternalTorrent, req DebridStreamRequest) error {
+	if e == nil || parsed == nil {
+		return nil
+	}
+	mi, ok := e.loadDebridMetaInfo(parsed)
+	if !ok || mi == nil {
+		return nil
+	}
+	info, err := mi.UnmarshalInfo()
+	if err != nil {
+		return nil
+	}
+	files := info.UpvertedFiles()
+	if req.FileIndex < 0 || req.FileIndex >= len(files) {
+		return fmt.Errorf("%w: file_index %d out of range [0,%d)",
+			ErrDebridFileIndexOutOfRange, req.FileIndex, len(files))
+	}
+	file := files[req.FileIndex]
+	if strings.Contains(file.Attr, "p") {
+		return fmt.Errorf("%w: file_index %d is a padding file", ErrDebridFileIndexOutOfRange, req.FileIndex)
+	}
+	if req.SizeBytes > 0 && file.Length > 0 && int64(req.SizeBytes) != file.Length {
+		return fmt.Errorf("%w: requested %d bytes, torrent file %d bytes",
+			ErrDebridSizeMismatch, req.SizeBytes, file.Length)
+	}
+	return nil
 }
 
 func (e *SwarmEngine) loadDebridMetaInfo(parsed *parsedExternalTorrent) (*metainfo.MetaInfo, bool) {

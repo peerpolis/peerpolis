@@ -14,6 +14,48 @@ All notable changes to PeerPolis Core are documented here. The format follows
   diagnostics and public playlist resolution) and 30 (library/staging audit and self-heal) in
   `SPEC.md` §8. Documentation only — no shipped behaviour changed.
 
+## [0.44.0] - 2026-12-09
+
+### Milestone
+
+Milestone 28.2 — Deterministic Out-of-Range Debrid `file_index`
+([SPEC.md §8 M28.2](SPEC.md#milestone-282-core-repo-deterministic-out-of-range-debrid-file_index)).
+
+### Added
+
+- `ErrDebridFileIndexOutOfRange` (mapped to gRPC `InvalidArgument`) and `ErrDebridStreamFailed`
+  (mapped to `FailedPrecondition`).
+
+### Changed
+
+- `OpenDebridPublicStream` validates `file_index` against locally cached metainfo — range, padding
+  attribute and the caller's `size_bytes` — before any provider probe, stream, transfer or per-file
+  cache directory is created.
+- A failed Debrid stream is detached from its shared swarm in the same critical section that marks it
+  failed: `lookupDebridStream`/`lookupDebridStreamByHash` never return it, its region stops counting
+  as coverage for siblings, and the pieces it no longer covers are cleared.
+- `debridStream.OpenReader` refuses a failed stream with a stable error instead of handing out a
+  reader that would wait on a pump that is no longer running; failure also closes the per-file block
+  cache so every waiter wakes up immediately.
+- The M28 selection-validation test now pins the synchronous contract instead of the old
+  "open succeeds, transfer dies later" behaviour.
+
+### Fixed
+
+- With cached metainfo, an out-of-range `file_index` no longer returns a successful open whose
+  failure only surfaces later as `TransferStatus ERROR`.
+- A reader opened after a stream failure no longer blocks forever on blocks that can never arrive,
+  and the loopback stream endpoint answers with an error instead of serving a dead transfer.
+
+### Verification
+
+- `TestM28_2OpenRejectsOutOfRangeWithCachedMetainfo`,
+  `TestM28_2SizeMismatchIsSynchronousWithCachedMetainfo`,
+  `TestM28_2FailedStreamIsNotResolvableAndNeverBlocksAReader`,
+  `TestM28_2OutOfRangeIsSynchronousGRPC`, `TestM28_2FailedStreamIsNotServedByTheStreamEndpoint`,
+  `TestM28OpenDebridPublicStreamSelectionValidation`, `CGO_ENABLED=0`, `-race`,
+  `make proto-check`, `make version-check`, and `make verify` pass.
+
 ## [0.43.0] - 2026-12-09
 
 ### Milestone

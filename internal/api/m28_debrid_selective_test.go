@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -77,9 +76,10 @@ func m28RequireGRPCState(t *testing.T, ctx context.Context, client pbv1.DaemonSe
 	return st
 }
 
-// TestM28OpenDebridPublicStreamSelectionValidation pins the selection validation surface: the
-// only synchronous selection error is a negative file_index (and a size mismatch); an
-// out-of-range index fails asynchronously in the transfer state.
+// TestM28OpenDebridPublicStreamSelectionValidation pins the selection validation surface:
+// a negative file_index, an out-of-range index against cached metainfo and a size mismatch
+// are all synchronous InvalidArgument errors (M28.2). The asynchronous attachRegion path
+// remains the backstop only when no metainfo is cached.
 func TestM28OpenDebridPublicStreamSelectionValidation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -105,34 +105,15 @@ func TestM28OpenDebridPublicStreamSelectionValidation(t *testing.T) {
 		t.Fatalf("m28: size mismatch code = %v, want InvalidArgument", status.Code(err))
 	}
 
-	// 3. An out-of-range index is only knowable after metainfo resolves: the open RPC may
-	//    succeed, but the transfer must terminate in ERROR with a sanitized message.
-	openResp, err := m28GRPCOpen(ctx, node.client, v1Hex, fixture, tracks, 99)
-	if err != nil {
-		if status.Code(err) != codes.InvalidArgument {
-			t.Fatalf("m28: out-of-range file_index failed unexpectedly: %v", err)
-		}
-		return
+	// 3. An out-of-range index is rejected synchronously because the fixture has cached
+	//    metainfo: the call fails with InvalidArgument and no transfer is created at all
+	//    (M28.2 replaced the old "open succeeds, transfer dies later" behaviour).
+	if _, err := m28GRPCOpen(ctx, node.client, v1Hex, fixture, tracks, 99); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("m28: out-of-range file_index code = %v, want InvalidArgument", status.Code(err))
 	}
-	var last *pbv1.TransferStatus
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
-		resp, gerr := node.client.GetTransferStatus(ctx, &pbv1.GetTransferStatusRequest{TransferId: openResp.GetTransferId()})
-		if gerr == nil && len(resp.GetTransfers()) > 0 {
-			last = resp.GetTransfers()[0]
-			if last.GetState() == pbv1.TransferState_TRANSFER_STATE_ERROR {
-				break
-			}
-		}
-		time.Sleep(25 * time.Millisecond)
+	if _, err := node.client.GetTransferStatus(ctx, &pbv1.GetTransferStatusRequest{InfoHash: v1Hex}); status.Code(err) != codes.NotFound {
+		t.Fatalf("m28: rejected out-of-range selection registered a transfer: %v", err)
 	}
-	if last == nil || last.GetState() != pbv1.TransferState_TRANSFER_STATE_ERROR {
-		t.Fatalf("m28: out-of-range file_index did not fail the transfer: %+v", last)
-	}
-	if msg := last.GetErrorMessage(); msg == "" || strings.Contains(msg, "?token=") {
-		t.Fatalf("m28: unexpected sanitized error message %q", msg)
-	}
-	_, _ = node.client.CloseTransfer(ctx, &pbv1.CloseTransferRequest{TransferId: openResp.GetTransferId()})
 }
 
 // TestM28OpenDebridPublicStreamLegacyRequestUnchanged proves the untouched 9-field request shape
