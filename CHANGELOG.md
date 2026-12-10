@@ -33,6 +33,35 @@ All notable changes to PeerPolis Core are documented here. The format follows
   versus P2 (service-time enumeration with a new RPC) in the design document §12; no
   code changed.
 
+## [0.51.0] - 2026-12-10
+
+### Milestone
+
+Milestone 32 — Swarm Peer Detail Telemetry
+([SPEC.md §8 M32](SPEC.md#milestone-32-core-repo-swarm-peer-detail-telemetry)).
+
+### Added
+
+- `ListSwarmPeers` RPC and `SwarmPeerDetail`/`ListSwarmPeersResponse` messages
+  (additive): per-swarm connected peers with short id, sanitized address, client name,
+  progress permille, download/upload rates and bytes, seeder/relay/encryption flags.
+  Unknown swarms return an empty page; caps default to 100 and max at 200.
+- `data.SwarmEngine.SwarmPeers` sampling the owning client's peer connections for a
+  group swarm, mapping rates/bytes/progress and sorting deterministically.
+- `peerpolis-cli swarm peers --group <id> --info-hash <hex> [--limit N] [--json]`.
+
+### Changed
+
+- Peer addresses are sanitized (IPv4 last octet, IPv6 tail groups, hostname suffix
+  masked) before leaving the daemon, matching the existing privacy posture.
+
+### Verification
+
+- `TestM32SwarmPeersDetailAndCaps`, `TestM32SwarmPeersSortedAndRedacted`,
+  `TestM32SwarmPeersEmptyForUnknownSwarm`, `TestM32SwarmPeersGRPC`;
+  `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and
+  `make verify` pass.
+
 ## [0.50.0] - 2026-12-10
 
 ### Milestone

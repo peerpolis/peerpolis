@@ -31,6 +31,7 @@ const (
 	DaemonService_ListShares_FullMethodName                     = "/peerpolis.v1.DaemonService/ListShares"
 	DaemonService_DownloadContent_FullMethodName                = "/peerpolis.v1.DaemonService/DownloadContent"
 	DaemonService_GetSwarmStatus_FullMethodName                 = "/peerpolis.v1.DaemonService/GetSwarmStatus"
+	DaemonService_ListSwarmPeers_FullMethodName                 = "/peerpolis.v1.DaemonService/ListSwarmPeers"
 	DaemonService_Search_FullMethodName                         = "/peerpolis.v1.DaemonService/Search"
 	DaemonService_CreateChannel_FullMethodName                  = "/peerpolis.v1.DaemonService/CreateChannel"
 	DaemonService_ListChannels_FullMethodName                   = "/peerpolis.v1.DaemonService/ListChannels"
@@ -166,6 +167,8 @@ type DaemonServiceClient interface {
 	ListShares(ctx context.Context, in *ListSharesRequest, opts ...grpc.CallOption) (*ListSharesResponse, error)
 	DownloadContent(ctx context.Context, in *DownloadContentRequest, opts ...grpc.CallOption) (*DownloadContentResponse, error)
 	GetSwarmStatus(ctx context.Context, in *GetSwarmStatusRequest, opts ...grpc.CallOption) (*GetSwarmStatusResponse, error)
+	// Core M32: read-only per-swarm peer detail for the Transfers surface.
+	ListSwarmPeers(ctx context.Context, in *ListSwarmPeersRequest, opts ...grpc.CallOption) (*ListSwarmPeersResponse, error)
 	// Milestone 3: Multi-Group Search (Pull) & Multi-Author Channels (Push)
 	Search(ctx context.Context, in *SearchRequest, opts ...grpc.CallOption) (*SearchResponse, error)
 	CreateChannel(ctx context.Context, in *CreateChannelRequest, opts ...grpc.CallOption) (*CreateChannelResponse, error)
@@ -424,6 +427,16 @@ func (c *daemonServiceClient) GetSwarmStatus(ctx context.Context, in *GetSwarmSt
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetSwarmStatusResponse)
 	err := c.cc.Invoke(ctx, DaemonService_GetSwarmStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ListSwarmPeers(ctx context.Context, in *ListSwarmPeersRequest, opts ...grpc.CallOption) (*ListSwarmPeersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSwarmPeersResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ListSwarmPeers_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1616,6 +1629,8 @@ type DaemonServiceServer interface {
 	ListShares(context.Context, *ListSharesRequest) (*ListSharesResponse, error)
 	DownloadContent(context.Context, *DownloadContentRequest) (*DownloadContentResponse, error)
 	GetSwarmStatus(context.Context, *GetSwarmStatusRequest) (*GetSwarmStatusResponse, error)
+	// Core M32: read-only per-swarm peer detail for the Transfers surface.
+	ListSwarmPeers(context.Context, *ListSwarmPeersRequest) (*ListSwarmPeersResponse, error)
 	// Milestone 3: Multi-Group Search (Pull) & Multi-Author Channels (Push)
 	Search(context.Context, *SearchRequest) (*SearchResponse, error)
 	CreateChannel(context.Context, *CreateChannelRequest) (*CreateChannelResponse, error)
@@ -1795,6 +1810,9 @@ func (UnimplementedDaemonServiceServer) DownloadContent(context.Context, *Downlo
 }
 func (UnimplementedDaemonServiceServer) GetSwarmStatus(context.Context, *GetSwarmStatusRequest) (*GetSwarmStatusResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetSwarmStatus not implemented")
+}
+func (UnimplementedDaemonServiceServer) ListSwarmPeers(context.Context, *ListSwarmPeersRequest) (*ListSwarmPeersResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSwarmPeers not implemented")
 }
 func (UnimplementedDaemonServiceServer) Search(context.Context, *SearchRequest) (*SearchResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Search not implemented")
@@ -2362,6 +2380,24 @@ func _DaemonService_GetSwarmStatus_Handler(srv interface{}, ctx context.Context,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(DaemonServiceServer).GetSwarmStatus(ctx, req.(*GetSwarmStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ListSwarmPeers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSwarmPeersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ListSwarmPeers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ListSwarmPeers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ListSwarmPeers(ctx, req.(*ListSwarmPeersRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -4376,6 +4412,10 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetSwarmStatus",
 			Handler:    _DaemonService_GetSwarmStatus_Handler,
+		},
+		{
+			MethodName: "ListSwarmPeers",
+			Handler:    _DaemonService_ListSwarmPeers_Handler,
 		},
 		{
 			MethodName: "Search",

@@ -2158,3 +2158,46 @@ func mapSessionGRPCError(op string, err error) error {
 		return status.Errorf(codes.Internal, "%s: %v", op, err)
 	}
 }
+
+// ListSwarmPeers returns bounded, sanitized per-swarm peer detail (Core M32).
+// An unknown swarm yields an empty list; malformed keys are InvalidArgument.
+func (s *GRPCServer) ListSwarmPeers(ctx context.Context, req *pbv1.ListSwarmPeersRequest) (*pbv1.ListSwarmPeersResponse, error) {
+	if s.swarm == nil {
+		return nil, status.Error(codes.FailedPrecondition, "data plane is not initialized")
+	}
+	if strings.TrimSpace(req.GetGroupId()) == "" || strings.TrimSpace(req.GetInfoHashV2Hex()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "group_id and info_hash_v2_hex are required")
+	}
+	infoHashV2, err := hex.DecodeString(strings.TrimSpace(req.GetInfoHashV2Hex()))
+	if err != nil || len(infoHashV2) != sha256.Size {
+		return nil, status.Error(codes.InvalidArgument, "info_hash_v2_hex must be a 64-character hex SHA-256 hash")
+	}
+	snap, err := s.swarm.SwarmPeers(ctx, req.GetGroupId(), infoHashV2, int(req.GetLimit()))
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list swarm peers: %v", err)
+	}
+	out := &pbv1.ListSwarmPeersResponse{
+		GroupId:        snap.GroupID,
+		InfoHashV2Hex:  snap.InfoHashV2Hex,
+		ClientPlane:    snap.ClientPlane,
+		ConnectedPeers: snap.Connected,
+		Peers:          make([]*pbv1.SwarmPeerDetail, 0, len(snap.Peers)),
+	}
+	for _, peer := range snap.Peers {
+		out.Peers = append(out.Peers, &pbv1.SwarmPeerDetail{
+			PeerIdShort:      peer.PeerIDShort,
+			Addr:             peer.Addr,
+			Client:           peer.Client,
+			ProgressPermille: peer.ProgressPermille,
+			DownloadRateBps:  peer.DownloadRateBps,
+			UploadRateBps:    peer.UploadRateBps,
+			DownloadedBytes:  peer.DownloadedBytes,
+			UploadedBytes:    peer.UploadedBytes,
+			Seeder:           peer.Seeder,
+			Relayed:          peer.Relayed,
+			Encrypted:        peer.Encrypted,
+			ConnectedAt:      peer.ConnectedAt,
+		})
+	}
+	return out, nil
+}

@@ -729,21 +729,44 @@ func runDownloadCommand(ctx context.Context, client pbv1.DaemonServiceClient, ar
 }
 
 func runSwarmCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
-	if len(args) == 0 || args[0] != "status" {
-		return errors.New("usage: peerpolis-cli swarm status --group <group_id> --info-hash <hex>")
+	if len(args) == 0 || (args[0] != "status" && args[0] != "peers") {
+		return errors.New("usage: peerpolis-cli swarm <status|peers> --group <group_id> --info-hash <hex> [--limit N]")
 	}
-	fs := flag.NewFlagSet("swarm status", flag.ContinueOnError)
+	command := args[0]
+	fs := flag.NewFlagSet("swarm "+command, flag.ContinueOnError)
 	var (
 		groupID    string
 		infoHashV2 string
+		limit      uint
 	)
 	fs.StringVar(&groupID, "group", "", "Group ID")
 	fs.StringVar(&infoHashV2, "info-hash", "", "64-character hex BEP 52 info_hash_v2")
+	fs.UintVar(&limit, "limit", 100, "Maximum peers (default 100, max 200)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
 	if groupID == "" || infoHashV2 == "" {
 		return errors.New("--group and --info-hash are required")
+	}
+	if command == "peers" {
+		resp, err := client.ListSwarmPeers(ctx, &pbv1.ListSwarmPeersRequest{
+			GroupId: groupID, InfoHashV2Hex: infoHashV2, Limit: uint32(limit),
+		})
+		if err != nil {
+			return fmt.Errorf("swarm peers: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, _ = fmt.Fprintf(out, "swarm %s plane=%s connected=%d shown=%d\n",
+			resp.GetInfoHashV2Hex(), resp.GetClientPlane(), resp.GetConnectedPeers(), len(resp.GetPeers()))
+		for _, peer := range resp.GetPeers() {
+			_, _ = fmt.Fprintf(out, "%s  %-22s %-12s %5.1f%%  down %8d B/s  up %8d B/s  seeder=%t relay=%t\n",
+				peer.GetPeerIdShort(), peer.GetAddr(), peer.GetClient(),
+				float64(peer.GetProgressPermille())/10.0, peer.GetDownloadRateBps(), peer.GetUploadRateBps(),
+				peer.GetSeeder(), peer.GetRelayed())
+		}
+		return nil
 	}
 	resp, err := client.GetSwarmStatus(ctx, &pbv1.GetSwarmStatusRequest{
 		GroupId:       groupID,

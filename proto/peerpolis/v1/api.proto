@@ -26,6 +26,8 @@ service DaemonService {
   rpc ListShares(ListSharesRequest) returns (ListSharesResponse);
   rpc DownloadContent(DownloadContentRequest) returns (DownloadContentResponse);
   rpc GetSwarmStatus(GetSwarmStatusRequest) returns (GetSwarmStatusResponse);
+  // Core M32: read-only per-swarm peer detail for the Transfers surface.
+  rpc ListSwarmPeers(ListSwarmPeersRequest) returns (ListSwarmPeersResponse);
 
   // Milestone 3: Multi-Group Search (Pull) & Multi-Author Channels (Push)
   rpc Search(SearchRequest) returns (SearchResponse);
@@ -984,6 +986,37 @@ message PortMappingStatus {
   string disabled_reason = 12;
   uint32 attempt_count = 13;
   int64 updated_at = 14;
+}
+
+// Core M32: read-only peer detail. Addresses are sanitized like
+// PeerConnectionInfo.remote_addr; no raw IP or full peer id leaves the daemon.
+message ListSwarmPeersRequest {
+  string group_id = 1;
+  string info_hash_v2_hex = 2;
+  uint32 limit = 3; // default 100, max 200
+}
+
+message SwarmPeerDetail {
+  string peer_id_short = 1;
+  string addr = 2;
+  string client = 3;
+  uint32 progress_permille = 4;
+  uint64 download_rate_bps = 5;
+  uint64 upload_rate_bps = 6;
+  uint64 downloaded_bytes = 7;
+  uint64 uploaded_bytes = 8;
+  bool seeder = 9;
+  bool relayed = 10;
+  bool encrypted = 11;     // best-effort: peer indicated MSE preference
+  int64 connected_at = 12; // best-effort, 0 when unknown
+}
+
+message ListSwarmPeersResponse {
+  string group_id = 1;
+  string info_hash_v2_hex = 2;
+  string client_plane = 3; // "private"|"public"
+  repeated SwarmPeerDetail peers = 4;
+  uint32 connected_peers = 5; // total before the limit
 }
 
 message SwarmBottleneckSummary {
