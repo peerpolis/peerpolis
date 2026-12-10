@@ -98,6 +98,15 @@ func (s *GRPCServer) SetLibraryConfig(_ context.Context, req *pbv1.SetLibraryCon
 	var nextPolicy config.LibraryConfig
 	if reqPolicy != nil {
 		nextPolicy = libraryConfigFromProto(reqPolicy)
+		// audit_interval_seconds is a restart-only schedule setting and is not part of
+		// LibraryPromotionPolicy. Preserve the running value so a policy edit cannot
+		// silently disable the in-memory schedule; PatchLibraryConfigFile leaves the
+		// on-disk key untouched.
+		s.libraryMu.RLock()
+		if s.libraryPolicySet {
+			nextPolicy.AuditIntervalSeconds = s.libraryPolicy.AuditIntervalSeconds
+		}
+		s.libraryMu.RUnlock()
 		nextPolicy.Normalize()
 		if err := nextPolicy.Validate(); err != nil {
 			return nil, status.Errorf(codes.InvalidArgument, "set library config: %v", err)
@@ -792,7 +801,8 @@ func (s *GRPCServer) VerifyLibraryRefs(ctx context.Context, req *pbv1.VerifyLibr
 	}, nil
 }
 
-// AuditLibrary reports (and with fix, reclaims) orphaned staging temporaries.
+// AuditLibrary reports (and with fix, reclaims) orphaned staging temporaries and,
+// when requested, reattaches moved library items and audits pins/refs.
 // Dry run is the default; active readers/swarms and ShareMounts are never touched.
 func (s *GRPCServer) AuditLibrary(ctx context.Context, req *pbv1.AuditLibraryRequest) (*pbv1.AuditLibraryResponse, error) {
 	if s.storageGC == nil {
@@ -801,31 +811,84 @@ func (s *GRPCServer) AuditLibrary(ctx context.Context, req *pbv1.AuditLibraryReq
 	if req.GetGraceSeconds() > maxAuditGraceSeconds {
 		return nil, status.Errorf(codes.InvalidArgument, "audit library: grace_seconds %d is too large", req.GetGraceSeconds())
 	}
-	opts := storage.AuditOptions{
-		Fix:   req.GetFix(),
-		Grace: time.Duration(req.GetGraceSeconds()) * time.Second,
+	opts := library.AuditOptions{
+		Fix:        req.GetFix(),
+		Grace:      time.Duration(req.GetGraceSeconds()) * time.Second,
+		Reattach:   req.GetReattach(),
+		RepairRefs: req.GetRepairRefs(),
+	}
+	if s.libraryAuditor == nil && (opts.Reattach || opts.RepairRefs) {
+		return nil, status.Error(codes.FailedPrecondition, "audit library: library auditor is not initialized")
+	}
+	if s.libraryAuditor != nil {
+		report, err := s.libraryAuditor.Trigger(ctx, opts)
+		if err != nil {
+			switch {
+			case errors.Is(err, library.ErrAuditAlreadyRunning):
+				return nil, status.Error(codes.Aborted, "audit library: already running")
+			case errors.Is(err, context.DeadlineExceeded):
+				return nil, status.Errorf(codes.DeadlineExceeded, "audit library: %v", err)
+			case errors.Is(err, context.Canceled):
+				return nil, status.Errorf(codes.Canceled, "audit library: %v", err)
+			case errors.Is(err, library.ErrRootInvalid), errors.Is(err, library.ErrRootUnowned):
+				return nil, status.Errorf(codes.FailedPrecondition, "audit library: %v", err)
+			default:
+				return nil, status.Errorf(codes.Internal, "audit library: %v", err)
+			}
+		}
+		return auditReportToProto(report), nil
+	}
+
+	// Staging-only fallback for servers that predate M30.2 or tests that attach
+	// only the storage GC. The new flags are rejected above.
+	stagingOpts := storage.AuditOptions{
+		Fix:   opts.Fix,
+		Grace: opts.Grace,
 	}
 	// Prefer the active library root (it can be relocated at runtime) over the
 	// root captured when the storage GC was constructed.
 	if s.library != nil {
-		opts.LibraryDir = s.library.Root()
+		stagingOpts.LibraryDir = s.library.Root()
 	}
-	report, err := s.storageGC.AuditStaging(ctx, opts)
+	report, err := s.storageGC.AuditStaging(ctx, stagingOpts)
 	if err != nil {
 		return nil, mapLibraryLookupError("audit library", err)
 	}
+	return auditReportToProto(library.AuditReport{
+		Fixed:   report.Fixed,
+		Staging: report,
+	}), nil
+}
+
+// auditReportToProto maps the combined M30.2 report onto the additive response.
+func auditReportToProto(report library.AuditReport) *pbv1.AuditLibraryResponse {
+	staging := report.Staging
 	resp := &pbv1.AuditLibraryResponse{
-		Fixed:          report.Fixed,
-		ScannedFiles:   report.ScannedFiles,
-		OrphanFiles:    report.OrphanFiles,
-		OrphanBytes:    report.OrphanBytes,
-		ReclaimedFiles: report.ReclaimedFiles,
-		ReclaimedBytes: report.ReclaimedBytes,
-		Protected:      append([]string(nil), report.Protected...),
+		Fixed:               report.Fixed,
+		ScannedFiles:        staging.ScannedFiles,
+		OrphanFiles:         staging.OrphanFiles,
+		OrphanBytes:         staging.OrphanBytes,
+		ReclaimedFiles:      staging.ReclaimedFiles,
+		ReclaimedBytes:      staging.ReclaimedBytes,
+		Protected:           append([]string(nil), staging.Protected...),
+		ReattachedItems:     report.Scan.Reattached,
+		MissingItems:        report.Scan.Missing,
+		DanglingPins:        report.Pins.Dangling,
+		ExpiredPins:         report.Pins.Expired,
+		RefsChecked:         report.Refs.Checked,
+		RefsDrift:           report.Refs.Drift,
+		RefsRepaired:        report.Refs.Repaired,
+		Truncated:           report.Scan.Truncated,
+		HashedFiles:         report.Scan.HashedFiles,
+		HashedBytes:         report.Scan.HashedBytes,
+		Warnings:            append([]string(nil), report.Warnings...),
+		LibraryScannedFiles: uint64(report.Scan.Scanned),
+		DuplicateFiles:      report.Scan.Orphans,
+		MissingBytesPins:    report.Pins.MissingBytes,
 	}
-	if len(report.Samples) > 0 {
-		resp.Samples = make([]*pbv1.AuditLibrarySample, 0, len(report.Samples))
-		for _, sample := range report.Samples {
+	if len(staging.Samples) > 0 {
+		resp.Samples = make([]*pbv1.AuditLibrarySample, 0, len(staging.Samples))
+		for _, sample := range staging.Samples {
 			resp.Samples = append(resp.Samples, &pbv1.AuditLibrarySample{
 				OwnerClass:   sample.OwnerClass,
 				Bytes:        sample.Bytes,
@@ -833,7 +896,7 @@ func (s *GRPCServer) AuditLibrary(ctx context.Context, req *pbv1.AuditLibraryReq
 			})
 		}
 	}
-	return resp, nil
+	return resp
 }
 
 // libraryKeyTarget resolves a proto key to a library.Resolve key, using the local catalog

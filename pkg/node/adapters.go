@@ -478,6 +478,15 @@ func (a *libraryTelemetryAdapter) LibraryTelemetry(ctx context.Context) (diag.Li
 			snap.LibraryAutoCachePins = stats.PinsAutoCache
 		}
 	}
+	if a.node.libraryAuditor != nil {
+		if state, ok := a.node.libraryAuditor.LastAuditState(); ok {
+			snap.AuditAvailable = true
+			snap.AuditAt = state.CompletedAt
+			snap.AuditOrphanFiles = state.OrphanFiles
+			snap.AuditOrphanBytes = state.OrphanBytes
+			snap.AuditReclaimedBytes = state.ReclaimedBytes
+		}
+	}
 	return snap, nil
 }
 

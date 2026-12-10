@@ -30,6 +30,8 @@ func PatchLibraryConfigFile(path string, cfg LibraryConfig) error {
 }
 
 func libraryConfigLines(cfg LibraryConfig) [][2]string {
+	// audit_interval_seconds is intentionally absent: it is a restart-only schedule
+	// setting, so patchTableKeys must leave an existing [library] value untouched.
 	return [][2]string{
 		{"auto_promote", strconv.FormatBool(cfg.AutoPromote)},
 		{"auto_promote_origins", formatTOMLStringArray(cfg.AutoPromoteOrigins)},

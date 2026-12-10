@@ -412,6 +412,12 @@ const (
 	DefaultLibraryAutoPromoteMinFreeBytes   = 2 << 30  // free-space floor after promotion
 	DefaultLibraryAutoPromoteMinFreePercent = 5
 	DefaultLibraryAutoPromotePinKind        = "auto_cache"
+	// DefaultLibraryAuditIntervalSeconds disables the background audit.
+	DefaultLibraryAuditIntervalSeconds = 0
+	// MinLibraryAuditIntervalSeconds prevents a pathological one-second audit loop.
+	MinLibraryAuditIntervalSeconds = 60
+	// MaxLibraryAuditIntervalSeconds caps the schedule at seven days.
+	MaxLibraryAuditIntervalSeconds = 7 * 24 * 60 * 60
 )
 
 // LibraryConfig configures unified-library retention policy. It is intentionally
@@ -434,6 +440,10 @@ type LibraryConfig struct {
 	AutoPromoteMinFreePercent uint64 `toml:"auto_promote_min_free_percent"`
 	// AutoPromotePinKind is the library pin kind for promoted content (auto_cache).
 	AutoPromotePinKind string `toml:"auto_promote_pin_kind"`
+	// AuditIntervalSeconds is the [library] background audit cadence. 0 disables the
+	// scheduler; a non-zero value must be between 60 and 604800 seconds. Changing it
+	// requires a daemon restart.
+	AuditIntervalSeconds uint64 `toml:"audit_interval_seconds"`
 }
 
 // DefaultLibraryConfig returns the conservative Milestone 19.1 auto-promotion policy.
@@ -508,6 +518,11 @@ func (c LibraryConfig) Validate() error {
 	}
 	if c.AutoPromoteMinFreePercent > 50 {
 		return fmt.Errorf("library.auto_promote_min_free_percent %d: must be <= 50", c.AutoPromoteMinFreePercent)
+	}
+	if c.AuditIntervalSeconds != 0 &&
+		(c.AuditIntervalSeconds < MinLibraryAuditIntervalSeconds || c.AuditIntervalSeconds > MaxLibraryAuditIntervalSeconds) {
+		return fmt.Errorf("library.audit_interval_seconds %d: must be 0 or between %d and %d",
+			c.AuditIntervalSeconds, MinLibraryAuditIntervalSeconds, MaxLibraryAuditIntervalSeconds)
 	}
 	if c.AutoPromoteMaxAlbumBytes > 0 && c.AutoPromoteMaxFileBytes > c.AutoPromoteMaxAlbumBytes {
 		return fmt.Errorf("library.auto_promote_max_file_bytes %d: must be <= max_album_bytes %d",

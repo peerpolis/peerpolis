@@ -3087,7 +3087,7 @@ Commands:
   library pins [--kind deliberate|auto_cache|prefetch|pool_seed] [--limit N] [--cursor <cursor>]
   library consolidate [--dry-run]
   library verify-refs [--repair]
-  library audit [--fix] [--json] [--grace 5m]
+  library audit [--fix] [--json] [--grace 5m] [--reattach] [--repair-refs]
   library import-legacy <path>... [--artist <text>] [--album-artist <text>] [--album <text>] [--title <text>] [--track N] [--disc N] [--year N] [--scope-type <type>] [--scope-id <id>] [--pin-id <id>]
   stremio url
   identity [export-mnemonic | recover --mnemonic "<24 words>" | social-split --threshold M --peers <uids> | social-recover --shares <files> | --peers <addrs> --owner <uid>]
@@ -3481,18 +3481,22 @@ func runLibraryCommand(ctx context.Context, client pbv1.DaemonServiceClient, arg
 	case "audit":
 		fs := flag.NewFlagSet("library audit", flag.ContinueOnError)
 		var (
-			fix      bool
-			grace    time.Duration
-			jsonFlag bool
+			fix        bool
+			grace      time.Duration
+			jsonFlag   bool
+			reattach   bool
+			repairRefs bool
 		)
 		fs.BoolVar(&fix, "fix", false, "Delete classified orphaned staging temporaries")
 		fs.DurationVar(&grace, "grace", 5*time.Minute, "Grace period protecting freshly created temporaries")
 		fs.BoolVar(&jsonFlag, "json", false, "Emit JSON output")
+		fs.BoolVar(&reattach, "reattach", false, "Reattach moved library items by content identity")
+		fs.BoolVar(&repairRefs, "repair-refs", false, "Repair pin/reference drift when --fix is also set")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
 		if fs.NArg() > 0 {
-			return errors.New("usage: peerpolis-cli library audit [--fix] [--json] [--grace 5m]")
+			return errors.New("usage: peerpolis-cli library audit [--fix] [--json] [--grace 5m] [--reattach] [--repair-refs]")
 		}
 		if grace < 0 {
 			return errors.New("library audit: --grace must not be negative")
@@ -3500,6 +3504,8 @@ func runLibraryCommand(ctx context.Context, client pbv1.DaemonServiceClient, arg
 		resp, err := client.AuditLibrary(ctx, &pbv1.AuditLibraryRequest{
 			Fix:          fix,
 			GraceSeconds: uint64(grace / time.Second),
+			Reattach:     reattach,
+			RepairRefs:   repairRefs,
 		})
 		if err != nil {
 			return fmt.Errorf("library audit: %w", err)
@@ -3542,6 +3548,23 @@ func runLibraryCommand(ctx context.Context, client pbv1.DaemonServiceClient, arg
 		_, err = fmt.Fprintf(out, "library audit: scanned_files=%d orphan_files=%d orphan_bytes=%d reclaimed_files=%d reclaimed_bytes=%d %s\n",
 			resp.GetScannedFiles(), resp.GetOrphanFiles(), resp.GetOrphanBytes(),
 			resp.GetReclaimedFiles(), resp.GetReclaimedBytes(), marker)
+		if reattach || repairRefs || resp.GetLibraryScannedFiles() > 0 || resp.GetRefsChecked() > 0 || resp.GetTruncated() {
+			if _, err := fmt.Fprintf(out, "library audit: library_scanned_files=%d reattached_items=%d missing_items=%d duplicate_files=%d hashed_files=%d hashed_bytes=%d truncated=%t\n",
+				resp.GetLibraryScannedFiles(), resp.GetReattachedItems(), resp.GetMissingItems(),
+				resp.GetDuplicateFiles(), resp.GetHashedFiles(), resp.GetHashedBytes(), resp.GetTruncated()); err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintf(out, "library audit: refs_checked=%d refs_drift=%d refs_repaired=%d dangling_pins=%d expired_pins=%d missing_bytes_pins=%d\n",
+				resp.GetRefsChecked(), resp.GetRefsDrift(), resp.GetRefsRepaired(),
+				resp.GetDanglingPins(), resp.GetExpiredPins(), resp.GetMissingBytesPins()); err != nil {
+				return err
+			}
+		}
+		for _, warning := range resp.GetWarnings() {
+			if _, err := fmt.Fprintf(out, "library audit: warning=%s\n", warning); err != nil {
+				return err
+			}
+		}
 		return err
 
 	case "import-legacy":

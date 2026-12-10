@@ -115,7 +115,7 @@ func (s *Service) Resolve(ctx context.Context, key Key) (*Item, string, bool, er
 	present := statErr == nil && st.Mode().IsRegular()
 	if !present {
 		if it.State != StateMissing {
-			if uerr := s.store.UpdateItemState(ctx, it.ContentID, StateMissing); uerr != nil {
+			if uerr := s.store.UpdateItemStateAt(ctx, it.ContentID, it.RelPath, StateMissing); uerr != nil {
 				s.logger.Warn("library: mark missing failed", "content_id", it.ContentID, "err", uerr)
 			}
 			it.State = StateMissing
@@ -123,7 +123,7 @@ func (s *Service) Resolve(ctx context.Context, key Key) (*Item, string, bool, er
 		return it, abs, false, nil
 	}
 	if it.State != StatePresent {
-		if uerr := s.store.UpdateItemState(ctx, it.ContentID, StatePresent); uerr != nil {
+		if uerr := s.store.UpdateItemStateAt(ctx, it.ContentID, it.RelPath, StatePresent); uerr != nil {
 			s.logger.Warn("library: mark present failed", "content_id", it.ContentID, "err", uerr)
 		}
 		it.State = StatePresent

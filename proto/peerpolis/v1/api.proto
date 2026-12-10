@@ -1272,6 +1272,11 @@ message GetDiagnosticsResponse {
   bool reachability_test_supported = 30;
   LibraryPromotionTelemetry library_promotion = 31;
   YouTubeTelemetry youtube = 32;
+  // Core M30.2: last bounded library/staging audit (process-scoped; 0 after restart
+  // until the first pass). Field 11 last_audit_at remains the M8 integrity audit.
+  int64  library_audit_at              = 33;
+  uint64 library_audit_orphans         = 34;
+  uint64 library_audit_reclaimed_bytes = 35;
 }
 
 message RunStorageGCRequest {
@@ -1918,6 +1923,8 @@ message VerifyLibraryRefsResponse {
 message AuditLibraryRequest {
   bool fix = 1;              // default false: dry run
   uint64 grace_seconds = 2;  // 0 = server default (5 minutes)
+  bool reattach = 3;         // run the content-identity reattachment pass
+  bool repair_refs = 4;      // repair pin/ref drift when fix is also true
 }
 
 message AuditLibraryResponse {
@@ -1929,6 +1936,20 @@ message AuditLibraryResponse {
   uint64 reclaimed_bytes = 6;
   repeated AuditLibrarySample samples = 7;  // bounded (max 50), never contains paths
   repeated string protected = 8;            // owner classes skipped, never paths
+  uint32 reattached_items      = 9;
+  uint32 missing_items         = 10;
+  uint32 dangling_pins         = 11;
+  uint32 expired_pins          = 12;
+  uint32 refs_checked          = 13;
+  uint32 refs_drift            = 14;
+  uint32 refs_repaired         = 15;
+  bool   truncated             = 16;
+  uint64 hashed_files          = 17;
+  uint64 hashed_bytes          = 18;
+  repeated string warnings     = 19;  // bounded reason codes, never paths
+  uint64 library_scanned_files = 20;
+  uint32 duplicate_files       = 21;
+  uint32 missing_bytes_pins    = 22;
 }
 
 message AuditLibrarySample {

@@ -159,6 +159,11 @@ type LibraryTelemetrySnapshot struct {
 	LibraryDedupeHits               uint64
 	LibraryDuplicatesPreventedBytes uint64
 	LibraryAutoCachePins            uint64
+	AuditAvailable                  bool
+	AuditAt                         int64
+	AuditOrphanFiles                uint64
+	AuditOrphanBytes                uint64
+	AuditReclaimedBytes             uint64
 }
 
 // LibraryTelemetryProvider supplies effective policy, runtime counters, and
@@ -225,30 +230,31 @@ type DiagnosticsSnapshot struct {
 	LastAuditCorruptedChunks uint64
 	LastAuditRepairedChunks  uint64
 	// Core M30.1: staging/temporary-file audit, exposed as Prometheus gauges only.
-	LibraryAuditAt            int64
-	LibraryAuditOrphanFiles   uint64
-	LibraryAuditOrphanBytes   uint64
-	ActiveSwarms              []*pbv1.SwarmBottleneckSummary
-	BandwidthPolicy           *pbv1.BandwidthPolicy
-	HeadlessSeedbox           bool
-	MetricsAddr               string
-	InternetReachability      pbv1.InternetReachability
-	InternetReachable         bool
-	PortMapping               *pbv1.PortMappingStatus
-	NATReachabilityForced     bool
-	ReachabilityTest          *ppnet.ReachabilityTestResult
-	ReachabilityMetrics       ppnet.ReachabilityMetrics
-	ReachabilityTestSupported bool
-	Connections               []ConnectionTelemetryEntry
-	ConnectionSummary         *pbv1.ConnectionSummary // full bounded set, built pre-pagination
-	Trackers                  []TrackerTelemetryEntry
-	TrackerStates             []TrackerStateCounter // full bounded set
-	ConnectionsTotal          uint32
-	TrackersTotal             uint32
-	ConnectionsLimit          uint32
-	TrackersLimit             uint32
-	LibraryPromotion          *LibraryTelemetrySnapshot
-	YouTube                   *YouTubeTelemetrySnapshot
+	LibraryAuditAt             int64
+	LibraryAuditOrphanFiles    uint64
+	LibraryAuditOrphanBytes    uint64
+	LibraryAuditReclaimedBytes uint64
+	ActiveSwarms               []*pbv1.SwarmBottleneckSummary
+	BandwidthPolicy            *pbv1.BandwidthPolicy
+	HeadlessSeedbox            bool
+	MetricsAddr                string
+	InternetReachability       pbv1.InternetReachability
+	InternetReachable          bool
+	PortMapping                *pbv1.PortMappingStatus
+	NATReachabilityForced      bool
+	ReachabilityTest           *ppnet.ReachabilityTestResult
+	ReachabilityMetrics        ppnet.ReachabilityMetrics
+	ReachabilityTestSupported  bool
+	Connections                []ConnectionTelemetryEntry
+	ConnectionSummary          *pbv1.ConnectionSummary // full bounded set, built pre-pagination
+	Trackers                   []TrackerTelemetryEntry
+	TrackerStates              []TrackerStateCounter // full bounded set
+	ConnectionsTotal           uint32
+	TrackersTotal              uint32
+	ConnectionsLimit           uint32
+	TrackersLimit              uint32
+	LibraryPromotion           *LibraryTelemetrySnapshot
+	YouTube                    *YouTubeTelemetrySnapshot
 }
 
 // Collector aggregates live telemetry across network, search, data, bandwidth, and storage subsystems.
@@ -418,6 +424,12 @@ func (c *Collector) SnapshotPage(ctx context.Context, opts PageOptions) (*Diagno
 			sort.Strings(lt.AutoPromoteOrigins)
 			lt.Counters.SkipsByReason = sortReasonCountSlice(lt.Counters.SkipsByReason)
 			lt.Counters.FailuresByReason = sortReasonCountSlice(lt.Counters.FailuresByReason)
+			if lt.AuditAvailable {
+				snap.LibraryAuditAt = lt.AuditAt
+				snap.LibraryAuditOrphanFiles = lt.AuditOrphanFiles
+				snap.LibraryAuditOrphanBytes = lt.AuditOrphanBytes
+				snap.LibraryAuditReclaimedBytes = lt.AuditReclaimedBytes
+			}
 			snap.LibraryPromotion = &lt
 		}
 	}
@@ -491,38 +503,41 @@ func (s *DiagnosticsSnapshot) ToProto() *pbv1.GetDiagnosticsResponse {
 		})
 	}
 	return &pbv1.GetDiagnosticsResponse{
-		NatReachability:           s.NATReachability,
-		ActiveRelayAddrs:          append([]string(nil), s.ActiveRelayAddrs...),
-		DcutrUpgradesTotal:        s.DCUtRUpgradesTotal,
-		DhtRoutingTableSize:       s.DHTRoutingTableSize,
-		DhtAvgLookupMs:            s.DHTAvgLookupMS,
-		UltrapeerHitRate:          s.UltrapeerHitRate,
-		StreamCacheBytes:          s.StreamCacheBytes,
-		GroupPoolBytes:            s.GroupPoolBytes,
-		LastGcAt:                  s.LastGCAt,
-		LastGcReclaimedBytes:      s.LastGCReclaimedBytes,
-		LastAuditAt:               s.LastAuditAt,
-		LastAuditCorruptedChunks:  s.LastAuditCorruptedChunks,
-		LastAuditRepairedChunks:   s.LastAuditRepairedChunks,
-		ActiveSwarms:              s.ActiveSwarms,
-		BandwidthPolicy:           s.BandwidthPolicy,
-		HeadlessSeedbox:           s.HeadlessSeedbox,
-		MetricsAddr:               s.MetricsAddr,
-		InternetReachability:      s.InternetReachability,
-		InternetReachable:         s.InternetReachable,
-		PortMapping:               s.PortMapping,
-		NatReachabilityForced:     s.NATReachabilityForced,
-		LastReachabilityTest:      ppnet.ReachabilityTestResultToProto(s.ReachabilityTest, time.Now()),
-		ReachabilityTestSupported: s.ReachabilityTestSupported,
-		Connections:               connections,
-		ConnectionSummary:         s.ConnectionSummary,
-		Trackers:                  trackers,
-		ConnectionsTotal:          s.ConnectionsTotal,
-		TrackersTotal:             s.TrackersTotal,
-		ConnectionsLimit:          s.ConnectionsLimit,
-		TrackersLimit:             s.TrackersLimit,
-		LibraryPromotion:          libraryPromotionToProto(s.LibraryPromotion),
-		Youtube:                   youtubeTelemetryToProto(s.YouTube),
+		NatReachability:            s.NATReachability,
+		ActiveRelayAddrs:           append([]string(nil), s.ActiveRelayAddrs...),
+		DcutrUpgradesTotal:         s.DCUtRUpgradesTotal,
+		DhtRoutingTableSize:        s.DHTRoutingTableSize,
+		DhtAvgLookupMs:             s.DHTAvgLookupMS,
+		UltrapeerHitRate:           s.UltrapeerHitRate,
+		StreamCacheBytes:           s.StreamCacheBytes,
+		GroupPoolBytes:             s.GroupPoolBytes,
+		LastGcAt:                   s.LastGCAt,
+		LastGcReclaimedBytes:       s.LastGCReclaimedBytes,
+		LastAuditAt:                s.LastAuditAt,
+		LastAuditCorruptedChunks:   s.LastAuditCorruptedChunks,
+		LastAuditRepairedChunks:    s.LastAuditRepairedChunks,
+		ActiveSwarms:               s.ActiveSwarms,
+		BandwidthPolicy:            s.BandwidthPolicy,
+		HeadlessSeedbox:            s.HeadlessSeedbox,
+		MetricsAddr:                s.MetricsAddr,
+		InternetReachability:       s.InternetReachability,
+		InternetReachable:          s.InternetReachable,
+		PortMapping:                s.PortMapping,
+		NatReachabilityForced:      s.NATReachabilityForced,
+		LastReachabilityTest:       ppnet.ReachabilityTestResultToProto(s.ReachabilityTest, time.Now()),
+		ReachabilityTestSupported:  s.ReachabilityTestSupported,
+		Connections:                connections,
+		ConnectionSummary:          s.ConnectionSummary,
+		Trackers:                   trackers,
+		ConnectionsTotal:           s.ConnectionsTotal,
+		TrackersTotal:              s.TrackersTotal,
+		ConnectionsLimit:           s.ConnectionsLimit,
+		TrackersLimit:              s.TrackersLimit,
+		LibraryPromotion:           libraryPromotionToProto(s.LibraryPromotion),
+		Youtube:                    youtubeTelemetryToProto(s.YouTube),
+		LibraryAuditAt:             s.LibraryAuditAt,
+		LibraryAuditOrphans:        s.LibraryAuditOrphanFiles,
+		LibraryAuditReclaimedBytes: s.LibraryAuditReclaimedBytes,
 	}
 }
 

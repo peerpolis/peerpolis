@@ -10470,8 +10470,13 @@ type GetDiagnosticsResponse struct {
 	ReachabilityTestSupported bool                        `protobuf:"varint,30,opt,name=reachability_test_supported,json=reachabilityTestSupported,proto3" json:"reachability_test_supported,omitempty"`
 	LibraryPromotion          *LibraryPromotionTelemetry  `protobuf:"bytes,31,opt,name=library_promotion,json=libraryPromotion,proto3" json:"library_promotion,omitempty"`
 	Youtube                   *YouTubeTelemetry           `protobuf:"bytes,32,opt,name=youtube,proto3" json:"youtube,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	// Core M30.2: last bounded library/staging audit (process-scoped; 0 after restart
+	// until the first pass). Field 11 last_audit_at remains the M8 integrity audit.
+	LibraryAuditAt             int64  `protobuf:"varint,33,opt,name=library_audit_at,json=libraryAuditAt,proto3" json:"library_audit_at,omitempty"`
+	LibraryAuditOrphans        uint64 `protobuf:"varint,34,opt,name=library_audit_orphans,json=libraryAuditOrphans,proto3" json:"library_audit_orphans,omitempty"`
+	LibraryAuditReclaimedBytes uint64 `protobuf:"varint,35,opt,name=library_audit_reclaimed_bytes,json=libraryAuditReclaimedBytes,proto3" json:"library_audit_reclaimed_bytes,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *GetDiagnosticsResponse) Reset() {
@@ -10726,6 +10731,27 @@ func (x *GetDiagnosticsResponse) GetYoutube() *YouTubeTelemetry {
 		return x.Youtube
 	}
 	return nil
+}
+
+func (x *GetDiagnosticsResponse) GetLibraryAuditAt() int64 {
+	if x != nil {
+		return x.LibraryAuditAt
+	}
+	return 0
+}
+
+func (x *GetDiagnosticsResponse) GetLibraryAuditOrphans() uint64 {
+	if x != nil {
+		return x.LibraryAuditOrphans
+	}
+	return 0
+}
+
+func (x *GetDiagnosticsResponse) GetLibraryAuditReclaimedBytes() uint64 {
+	if x != nil {
+		return x.LibraryAuditReclaimedBytes
+	}
+	return 0
 }
 
 type RunStorageGCRequest struct {
@@ -15817,6 +15843,8 @@ type AuditLibraryRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Fix           bool                   `protobuf:"varint,1,opt,name=fix,proto3" json:"fix,omitempty"`                                       // default false: dry run
 	GraceSeconds  uint64                 `protobuf:"varint,2,opt,name=grace_seconds,json=graceSeconds,proto3" json:"grace_seconds,omitempty"` // 0 = server default (5 minutes)
+	Reattach      bool                   `protobuf:"varint,3,opt,name=reattach,proto3" json:"reattach,omitempty"`                             // run the content-identity reattachment pass
+	RepairRefs    bool                   `protobuf:"varint,4,opt,name=repair_refs,json=repairRefs,proto3" json:"repair_refs,omitempty"`       // repair pin/ref drift when fix is also true
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -15865,18 +15893,46 @@ func (x *AuditLibraryRequest) GetGraceSeconds() uint64 {
 	return 0
 }
 
+func (x *AuditLibraryRequest) GetReattach() bool {
+	if x != nil {
+		return x.Reattach
+	}
+	return false
+}
+
+func (x *AuditLibraryRequest) GetRepairRefs() bool {
+	if x != nil {
+		return x.RepairRefs
+	}
+	return false
+}
+
 type AuditLibraryResponse struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	Fixed          bool                   `protobuf:"varint,1,opt,name=fixed,proto3" json:"fixed,omitempty"`
-	ScannedFiles   uint64                 `protobuf:"varint,2,opt,name=scanned_files,json=scannedFiles,proto3" json:"scanned_files,omitempty"`
-	OrphanFiles    uint64                 `protobuf:"varint,3,opt,name=orphan_files,json=orphanFiles,proto3" json:"orphan_files,omitempty"`
-	OrphanBytes    uint64                 `protobuf:"varint,4,opt,name=orphan_bytes,json=orphanBytes,proto3" json:"orphan_bytes,omitempty"`
-	ReclaimedFiles uint64                 `protobuf:"varint,5,opt,name=reclaimed_files,json=reclaimedFiles,proto3" json:"reclaimed_files,omitempty"`
-	ReclaimedBytes uint64                 `protobuf:"varint,6,opt,name=reclaimed_bytes,json=reclaimedBytes,proto3" json:"reclaimed_bytes,omitempty"`
-	Samples        []*AuditLibrarySample  `protobuf:"bytes,7,rep,name=samples,proto3" json:"samples,omitempty"`     // bounded (max 50), never contains paths
-	Protected      []string               `protobuf:"bytes,8,rep,name=protected,proto3" json:"protected,omitempty"` // owner classes skipped, never paths
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Fixed               bool                   `protobuf:"varint,1,opt,name=fixed,proto3" json:"fixed,omitempty"`
+	ScannedFiles        uint64                 `protobuf:"varint,2,opt,name=scanned_files,json=scannedFiles,proto3" json:"scanned_files,omitempty"`
+	OrphanFiles         uint64                 `protobuf:"varint,3,opt,name=orphan_files,json=orphanFiles,proto3" json:"orphan_files,omitempty"`
+	OrphanBytes         uint64                 `protobuf:"varint,4,opt,name=orphan_bytes,json=orphanBytes,proto3" json:"orphan_bytes,omitempty"`
+	ReclaimedFiles      uint64                 `protobuf:"varint,5,opt,name=reclaimed_files,json=reclaimedFiles,proto3" json:"reclaimed_files,omitempty"`
+	ReclaimedBytes      uint64                 `protobuf:"varint,6,opt,name=reclaimed_bytes,json=reclaimedBytes,proto3" json:"reclaimed_bytes,omitempty"`
+	Samples             []*AuditLibrarySample  `protobuf:"bytes,7,rep,name=samples,proto3" json:"samples,omitempty"`     // bounded (max 50), never contains paths
+	Protected           []string               `protobuf:"bytes,8,rep,name=protected,proto3" json:"protected,omitempty"` // owner classes skipped, never paths
+	ReattachedItems     uint32                 `protobuf:"varint,9,opt,name=reattached_items,json=reattachedItems,proto3" json:"reattached_items,omitempty"`
+	MissingItems        uint32                 `protobuf:"varint,10,opt,name=missing_items,json=missingItems,proto3" json:"missing_items,omitempty"`
+	DanglingPins        uint32                 `protobuf:"varint,11,opt,name=dangling_pins,json=danglingPins,proto3" json:"dangling_pins,omitempty"`
+	ExpiredPins         uint32                 `protobuf:"varint,12,opt,name=expired_pins,json=expiredPins,proto3" json:"expired_pins,omitempty"`
+	RefsChecked         uint32                 `protobuf:"varint,13,opt,name=refs_checked,json=refsChecked,proto3" json:"refs_checked,omitempty"`
+	RefsDrift           uint32                 `protobuf:"varint,14,opt,name=refs_drift,json=refsDrift,proto3" json:"refs_drift,omitempty"`
+	RefsRepaired        uint32                 `protobuf:"varint,15,opt,name=refs_repaired,json=refsRepaired,proto3" json:"refs_repaired,omitempty"`
+	Truncated           bool                   `protobuf:"varint,16,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	HashedFiles         uint64                 `protobuf:"varint,17,opt,name=hashed_files,json=hashedFiles,proto3" json:"hashed_files,omitempty"`
+	HashedBytes         uint64                 `protobuf:"varint,18,opt,name=hashed_bytes,json=hashedBytes,proto3" json:"hashed_bytes,omitempty"`
+	Warnings            []string               `protobuf:"bytes,19,rep,name=warnings,proto3" json:"warnings,omitempty"` // bounded reason codes, never paths
+	LibraryScannedFiles uint64                 `protobuf:"varint,20,opt,name=library_scanned_files,json=libraryScannedFiles,proto3" json:"library_scanned_files,omitempty"`
+	DuplicateFiles      uint32                 `protobuf:"varint,21,opt,name=duplicate_files,json=duplicateFiles,proto3" json:"duplicate_files,omitempty"`
+	MissingBytesPins    uint32                 `protobuf:"varint,22,opt,name=missing_bytes_pins,json=missingBytesPins,proto3" json:"missing_bytes_pins,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *AuditLibraryResponse) Reset() {
@@ -15963,6 +16019,104 @@ func (x *AuditLibraryResponse) GetProtected() []string {
 		return x.Protected
 	}
 	return nil
+}
+
+func (x *AuditLibraryResponse) GetReattachedItems() uint32 {
+	if x != nil {
+		return x.ReattachedItems
+	}
+	return 0
+}
+
+func (x *AuditLibraryResponse) GetMissingItems() uint32 {
+	if x != nil {
+		return x.MissingItems
+	}
+	return 0
+}
+
+func (x *AuditLibraryResponse) GetDanglingPins() uint32 {
+	if x != nil {
+		return x.DanglingPins
+	}
+	return 0
+}
+
+func (x *AuditLibraryResponse) GetExpiredPins() uint32 {
+	if x != nil {
+		return x.ExpiredPins
+	}
+	return 0
+}
+
+func (x *AuditLibraryResponse) GetRefsChecked() uint32 {
+	if x != nil {
+		return x.RefsChecked
+	}
+	return 0
+}
+
+func (x *AuditLibraryResponse) GetRefsDrift() uint32 {
+	if x != nil {
+		return x.RefsDrift
+	}
+	return 0
+}
+
+func (x *AuditLibraryResponse) GetRefsRepaired() uint32 {
+	if x != nil {
+		return x.RefsRepaired
+	}
+	return 0
+}
+
+func (x *AuditLibraryResponse) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+func (x *AuditLibraryResponse) GetHashedFiles() uint64 {
+	if x != nil {
+		return x.HashedFiles
+	}
+	return 0
+}
+
+func (x *AuditLibraryResponse) GetHashedBytes() uint64 {
+	if x != nil {
+		return x.HashedBytes
+	}
+	return 0
+}
+
+func (x *AuditLibraryResponse) GetWarnings() []string {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
+}
+
+func (x *AuditLibraryResponse) GetLibraryScannedFiles() uint64 {
+	if x != nil {
+		return x.LibraryScannedFiles
+	}
+	return 0
+}
+
+func (x *AuditLibraryResponse) GetDuplicateFiles() uint32 {
+	if x != nil {
+		return x.DuplicateFiles
+	}
+	return 0
+}
+
+func (x *AuditLibraryResponse) GetMissingBytesPins() uint32 {
+	if x != nil {
+		return x.MissingBytesPins
+	}
+	return 0
 }
 
 type AuditLibrarySample struct {
@@ -25569,7 +25723,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\rlibrary_bytes\x18\x16 \x01(\x04R\flibraryBytes\x12.\n" +
 	"\x13library_dedupe_hits\x18\x17 \x01(\x04R\x11libraryDedupeHits\x12K\n" +
 	"\"library_duplicates_prevented_bytes\x18\x18 \x01(\x04R\x1flibraryDuplicatesPreventedBytes\x125\n" +
-	"\x17library_auto_cache_pins\x18\x19 \x01(\x04R\x14libraryAutoCachePins\"\xad\x0e\n" +
+	"\x17library_auto_cache_pins\x18\x19 \x01(\x04R\x14libraryAutoCachePins\"\xce\x0f\n" +
 	"\x16GetDiagnosticsResponse\x12H\n" +
 	"\x10nat_reachability\x18\x01 \x01(\x0e2\x1d.peerpolis.v1.NATReachabilityR\x0fnatReachability\x12,\n" +
 	"\x12active_relay_addrs\x18\x02 \x03(\tR\x10activeRelayAddrs\x120\n" +
@@ -25604,7 +25758,10 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\x16last_reachability_test\x18\x1d \x01(\v2(.peerpolis.v1.PortReachabilityTestResultR\x14lastReachabilityTest\x12>\n" +
 	"\x1breachability_test_supported\x18\x1e \x01(\bR\x19reachabilityTestSupported\x12T\n" +
 	"\x11library_promotion\x18\x1f \x01(\v2'.peerpolis.v1.LibraryPromotionTelemetryR\x10libraryPromotion\x128\n" +
-	"\ayoutube\x18  \x01(\v2\x1e.peerpolis.v1.YouTubeTelemetryR\ayoutube\".\n" +
+	"\ayoutube\x18  \x01(\v2\x1e.peerpolis.v1.YouTubeTelemetryR\ayoutube\x12(\n" +
+	"\x10library_audit_at\x18! \x01(\x03R\x0elibraryAuditAt\x122\n" +
+	"\x15library_audit_orphans\x18\" \x01(\x04R\x13libraryAuditOrphans\x12A\n" +
+	"\x1dlibrary_audit_reclaimed_bytes\x18# \x01(\x04R\x1alibraryAuditReclaimedBytes\".\n" +
 	"\x13RunStorageGCRequest\x12\x17\n" +
 	"\adry_run\x18\x01 \x01(\bR\x06dryRun\"\xe3\x01\n" +
 	"\x14RunStorageGCResponse\x12!\n" +
@@ -26071,10 +26228,13 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\achecked\x18\x01 \x01(\rR\achecked\x12\x14\n" +
 	"\x05drift\x18\x02 \x01(\rR\x05drift\x12\x1a\n" +
 	"\brepaired\x18\x03 \x01(\rR\brepaired\x12\x18\n" +
-	"\adetails\x18\x04 \x03(\tR\adetails\"L\n" +
+	"\adetails\x18\x04 \x03(\tR\adetails\"\x89\x01\n" +
 	"\x13AuditLibraryRequest\x12\x10\n" +
 	"\x03fix\x18\x01 \x01(\bR\x03fix\x12#\n" +
-	"\rgrace_seconds\x18\x02 \x01(\x04R\fgraceSeconds\"\xc3\x02\n" +
+	"\rgrace_seconds\x18\x02 \x01(\x04R\fgraceSeconds\x12\x1a\n" +
+	"\breattach\x18\x03 \x01(\bR\breattach\x12\x1f\n" +
+	"\vrepair_refs\x18\x04 \x01(\bR\n" +
+	"repairRefs\"\xcd\x06\n" +
 	"\x14AuditLibraryResponse\x12\x14\n" +
 	"\x05fixed\x18\x01 \x01(\bR\x05fixed\x12#\n" +
 	"\rscanned_files\x18\x02 \x01(\x04R\fscannedFiles\x12!\n" +
@@ -26083,7 +26243,23 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\x0freclaimed_files\x18\x05 \x01(\x04R\x0ereclaimedFiles\x12'\n" +
 	"\x0freclaimed_bytes\x18\x06 \x01(\x04R\x0ereclaimedBytes\x12:\n" +
 	"\asamples\x18\a \x03(\v2 .peerpolis.v1.AuditLibrarySampleR\asamples\x12\x1c\n" +
-	"\tprotected\x18\b \x03(\tR\tprotected\"p\n" +
+	"\tprotected\x18\b \x03(\tR\tprotected\x12)\n" +
+	"\x10reattached_items\x18\t \x01(\rR\x0freattachedItems\x12#\n" +
+	"\rmissing_items\x18\n" +
+	" \x01(\rR\fmissingItems\x12#\n" +
+	"\rdangling_pins\x18\v \x01(\rR\fdanglingPins\x12!\n" +
+	"\fexpired_pins\x18\f \x01(\rR\vexpiredPins\x12!\n" +
+	"\frefs_checked\x18\r \x01(\rR\vrefsChecked\x12\x1d\n" +
+	"\n" +
+	"refs_drift\x18\x0e \x01(\rR\trefsDrift\x12#\n" +
+	"\rrefs_repaired\x18\x0f \x01(\rR\frefsRepaired\x12\x1c\n" +
+	"\ttruncated\x18\x10 \x01(\bR\ttruncated\x12!\n" +
+	"\fhashed_files\x18\x11 \x01(\x04R\vhashedFiles\x12!\n" +
+	"\fhashed_bytes\x18\x12 \x01(\x04R\vhashedBytes\x12\x1a\n" +
+	"\bwarnings\x18\x13 \x03(\tR\bwarnings\x122\n" +
+	"\x15library_scanned_files\x18\x14 \x01(\x04R\x13libraryScannedFiles\x12'\n" +
+	"\x0fduplicate_files\x18\x15 \x01(\rR\x0eduplicateFiles\x12,\n" +
+	"\x12missing_bytes_pins\x18\x16 \x01(\rR\x10missingBytesPins\"p\n" +
 	"\x12AuditLibrarySample\x12\x1f\n" +
 	"\vowner_class\x18\x01 \x01(\tR\n" +
 	"ownerClass\x12\x14\n" +

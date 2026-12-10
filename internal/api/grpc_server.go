@@ -45,6 +45,13 @@ type reachabilityRunner interface {
 	RunTest(ctx context.Context, req reach.Request) (*ppnet.ReachabilityTestResult, error)
 }
 
+// libraryAuditRunner is the Core M30.2 audit surface. The concrete
+// *library.Auditor satisfies it; tests can inject a fake.
+type libraryAuditRunner interface {
+	Trigger(ctx context.Context, opts library.AuditOptions) (library.AuditReport, error)
+	LastAuditState() (storage.LibraryAuditState, bool)
+}
+
 // GRPCServer exposes the local DaemonService Control API over Unix Domain Socket or loopback TCP.
 type GRPCServer struct {
 	pbv1.UnimplementedDaemonServiceServer
@@ -71,6 +78,7 @@ type GRPCServer struct {
 	reachability                reachabilityRunner
 	debridSourceConfigPath      string
 	library                     *library.Service
+	libraryAuditor              libraryAuditRunner
 	archive                     *archive.Service
 	archiveConfigPath           string
 	youtube                     *youtubesource.Service
@@ -164,6 +172,11 @@ func (s *GRPCServer) AttachLibrary(svc *library.Service, configPath string, poli
 		s.libraryPolicySet = true
 		s.libraryPolicyPendingRestart = false
 	}
+}
+
+// AttachLibraryAuditor wires the Core M30.2 bounded library/staging auditor.
+func (s *GRPCServer) AttachLibraryAuditor(auditor libraryAuditRunner) {
+	s.libraryAuditor = auditor
 }
 
 // SetLibraryPolicyApplier installs a live policy-reconfiguration callback used by

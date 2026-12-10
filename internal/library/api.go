@@ -191,11 +191,22 @@ type StageHint struct {
 
 // ScanReport summarizes one ScanRoot pass.
 type ScanReport struct {
-	Scanned    uint32
-	Reattached uint32
-	Missing    uint32
-	Orphans    uint32
-	Warnings   []string
+	Scanned         uint32
+	Reattached      uint32
+	Missing         uint32
+	Orphans         uint32
+	Warnings        []string
+	HashedFiles     uint64
+	HashedBytes     uint64
+	Truncated       bool
+	Incomplete      bool
+	BudgetReason    string
+	Unreadable      uint32
+	Skipped         uint32
+	Unmatched       uint32
+	ContentMismatch uint32
+	DBErrors        uint32
+	Deferred        uint32
 }
 
 // Stats summarizes the library.

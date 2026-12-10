@@ -17,6 +17,58 @@ All notable changes to PeerPolis Core are documented here. The format follows
   diagnostics and public playlist resolution) and 30 (library/staging audit and self-heal) in
   `SPEC.md` §8. Documentation only — no shipped behaviour changed.
 
+## [0.49.0] - 2026-12-09
+
+### Milestone
+
+Milestone 30.2 — Library Reattachment, Refs and Scheduled Audit
+([SPEC.md §8 M30.2](SPEC.md#milestone-302-core-repo-library-reattachment-refs-and-scheduled-audit)).
+
+### Added
+
+- Bounded content-identity reattachment in `internal/library`: a moved item whose bytes
+  still exist under the library root is matched by `sha256(file bytes)` and relocated
+  with `UpdateItemLocation`; a same-size different-content candidate is rejected.
+  Candidate hashing is size-prefiltered and capped at 100 000 walked files, 2 000
+  hashed files, 8 GiB and 2 minutes per pass.
+- Read-only pin audit (`dangling`, `expired`, `missing_bytes`) plus reuse of the
+  existing `VerifyRefs` verifier; reference repair runs only when the caller asks
+  for it, and pins are never deleted.
+- `[library].audit_interval_seconds` (default `0` disabled, 60 s–7 d), a 30-second
+  startup delay, and a process-wide `TryLock` guard so a scheduled pass and a manual
+  `library audit` cannot overlap. The scheduled pass self-heals (`fix`, `reattach`,
+  `repair_refs`); `SIGTERM` aborts without publishing counters.
+- Additive `AuditLibrary` request flags (`reattach`, `repair_refs`) and counters
+  (`reattached_items`, `missing_items`, `dangling_pins`, `expired_pins`,
+  `refs_checked`, `refs_drift`, `refs_repaired`, `truncated`, `hashed_files`,
+  `hashed_bytes`, `warnings`, `library_scanned_files`, `duplicate_files`,
+  `missing_bytes_pins`); `peerpolis-cli library audit` gains `--reattach` and
+  `--repair-refs`.
+- Additive `GetDiagnosticsResponse` fields 33-35: `library_audit_at`,
+  `library_audit_orphans` and `library_audit_reclaimed_bytes`. They are
+  process-scoped (zero after a restart until the first pass); no migration was added.
+
+### Changed
+
+- The audit never deletes canonical library bytes, item rows or pins. It skips
+  `ShareMount` subtrees and active reader/writer paths, and a truncated or unreadable
+  scan does not mark items missing.
+- Diagnostics gauges `peerpolis_library_audit_*` keep their M30.1 names and now read
+  the combined auditor result when available.
+
+### Verification
+
+- `TestM30AuditReattachesMovedItems`, `TestM30AuditRepairsDanglingRefs`,
+  `TestM30ScheduledAuditIsBoundedAndOverlapSafe`, `TestM30AuditDiagnosticsCounters`,
+  `TestM30AuditSameSizeWrongContentIsNotReattached`,
+  `TestM30AuditMissingBytesAreNotDeleted`,
+  `TestM30AuditShareMountAndActivePathsAreSkipped`,
+  `TestM30AuditBudgetStopsWithoutMarkingMissing`,
+  `TestM30AuditSchedulerDisabledAtZeroInterval`, `TestM30AuditConfigValidatesInterval`,
+  `TestM30AuditRestartDoesNotShowStaleCounters`, `TestM30AuditLibraryRPCFlagsAndAlreadyRunning`,
+  `TestM30AuditPermissionDeniedIsPartial`, `TestM30AuditDBFailureIsPartial`,
+  `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, and `make verify` pass.
+
 ## [0.48.0] - 2026-12-09
 
 ### Milestone

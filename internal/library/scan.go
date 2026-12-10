@@ -12,11 +12,31 @@ import (
 	"github.com/peerpolis/peerpolis/internal/indexer"
 )
 
+// scanOptions is the shared walker configuration. ScanRoot uses the M19 defaults;
+// the bounded audit uses HashSizeFilter, AdoptUnknown=false and explicit caps.
+type scanOptions struct {
+	DryRun          bool
+	AdoptUnknown    bool
+	HashSizeFilter  bool
+	SkipShareMounts []string
+	SkipActive      func(absPath string) bool
+	MaxScanFiles    uint64
+	MaxHashFiles    uint64
+	MaxHashBytes    uint64
+	HashFile        func(ctx context.Context, absPath string) (contentID string, size int64, err error)
+}
+
+var errScanTruncated = errors.New("library scan: budget exhausted")
+
 // ScanRoot walks the library root, re-attaches files that moved inside the root,
 // recovers lost index rows from album sidecars, marks vanished files missing (without
 // deleting pins), and reports duplicate physical copies instead of merging them.
 // When dryRun is true nothing on disk or in the database is modified.
 func (s *Service) ScanRoot(ctx context.Context, dryRun bool) (ScanReport, error) {
+	return s.scan(ctx, scanOptions{DryRun: dryRun, AdoptUnknown: true})
+}
+
+func (s *Service) scan(ctx context.Context, opts scanOptions) (ScanReport, error) {
 	rep := ScanReport{}
 	items, err := s.store.ListItems(ctx)
 	if err != nil {
@@ -31,6 +51,59 @@ func (s *Service) ScanRoot(ctx context.Context, dryRun bool) (ScanReport, error)
 	}
 	seenRel := make(map[string]struct{}, len(items))
 	now := s.now().Unix()
+
+	// The audit hashes only files whose size matches a missing item. Building the
+	// size set costs one stat per item and avoids a full-library hash walk.
+	missingSizes := map[int64]struct{}{}
+	if opts.HashSizeFilter {
+		for i := range items {
+			abs, jerr := JoinRoot(s.root, items[i].RelPath)
+			if jerr != nil {
+				continue
+			}
+			st, serr := os.Stat(abs)
+			if serr != nil || !st.Mode().IsRegular() {
+				missingSizes[items[i].SizeBytes] = struct{}{}
+			}
+		}
+	}
+
+	shareMounts := make([]string, 0, len(opts.SkipShareMounts))
+	for _, mount := range opts.SkipShareMounts {
+		if strings.TrimSpace(mount) == "" {
+			continue
+		}
+		abs, aerr := filepath.Abs(mount)
+		if aerr != nil {
+			abs = mount
+		}
+		shareMounts = append(shareMounts, filepath.Clean(abs))
+	}
+
+	hashFile := opts.HashFile
+	if hashFile == nil {
+		hashFile = IdentityFileContext
+	}
+	budgetHit := func(reason string) error {
+		rep.Truncated = true
+		rep.BudgetReason = reason
+		rep.Deferred++
+		return errScanTruncated
+	}
+	hashOne := func(hctx context.Context, abs string, size int64) (string, int64, error) {
+		if opts.MaxHashFiles > 0 && rep.HashedFiles >= opts.MaxHashFiles {
+			return "", 0, budgetHit("hash_files")
+		}
+		if opts.MaxHashBytes > 0 && rep.HashedBytes+uint64(max(size, 0)) > opts.MaxHashBytes {
+			return "", 0, budgetHit("hash_bytes")
+		}
+		contentID, hashedSize, herr := hashFile(hctx, abs)
+		rep.HashedFiles++
+		if hashedSize > 0 {
+			rep.HashedBytes += uint64(hashedSize)
+		}
+		return contentID, hashedSize, herr
+	}
 
 	sidecars := make(map[string]*AlbumSidecar)
 	loadSidecar := func(dir string) *AlbumSidecar {
@@ -50,6 +123,11 @@ func (s *Service) ScanRoot(ctx context.Context, dryRun bool) (ScanReport, error)
 
 	walkErr := filepath.WalkDir(s.root, func(abs string, d os.DirEntry, werr error) error {
 		if werr != nil {
+			if errors.Is(werr, os.ErrNotExist) {
+				return nil
+			}
+			rep.Incomplete = true
+			rep.Unreadable++
 			rep.Warnings = append(rep.Warnings, fmt.Sprintf("walk %s: %v", abs, werr))
 			return nil
 		}
@@ -70,6 +148,20 @@ func (s *Service) ScanRoot(ctx context.Context, dryRun bool) (ScanReport, error)
 			}
 			return nil
 		}
+		if withinAnyDir(abs, shareMounts) {
+			rep.Skipped++
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if opts.SkipActive != nil && opts.SkipActive(abs) {
+			rep.Skipped++
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if d.IsDir() {
 			return nil
 		}
@@ -77,8 +169,15 @@ func (s *Service) ScanRoot(ctx context.Context, dryRun bool) (ScanReport, error)
 			return nil
 		}
 		rep.Scanned++
+		if opts.MaxScanFiles > 0 && uint64(rep.Scanned) > opts.MaxScanFiles {
+			return budgetHit("scan_files")
+		}
 		info, ierr := d.Info()
 		if ierr != nil {
+			if errors.Is(ierr, os.ErrNotExist) {
+				return nil
+			}
+			rep.Unreadable++
 			rep.Warnings = append(rep.Warnings, fmt.Sprintf("stat %s: %v", rel, ierr))
 			return nil
 		}
@@ -86,37 +185,100 @@ func (s *Service) ScanRoot(ctx context.Context, dryRun bool) (ScanReport, error)
 			seenRel[rel] = struct{}{}
 			if it.SizeBytes != info.Size() {
 				// Size changed: confirm identity before deciding anything.
-				contentID, size, herr := IdentityFile(abs)
+				contentID, size, herr := hashOne(ctx, abs, info.Size())
 				if herr != nil {
+					if errors.Is(herr, errScanTruncated) {
+						return herr
+					}
+					rep.Unreadable++
 					rep.Warnings = append(rep.Warnings, herr.Error())
 					return nil
 				}
 				if contentID == it.ContentID {
-					if !dryRun {
-						_ = s.store.UpdateItemLocation(ctx, it.ContentID, rel, size, now)
+					if !opts.DryRun {
+						if uerr := s.store.UpdateItemLocation(ctx, it.ContentID, rel, size, now); uerr != nil {
+							rep.DBErrors++
+							rep.Warnings = append(rep.Warnings, uerr.Error())
+							return nil
+						}
 					}
+					it.SizeBytes = size
+					it.State = StatePresent
 					return nil
 				}
+				rep.ContentMismatch++
 				rep.Warnings = append(rep.Warnings,
 					fmt.Sprintf("%s changed on disk (indexed %s, found %s); leaving the index untouched", rel, it.ContentID, contentID))
 				return nil
 			}
 			if it.State == StateMissing {
-				it.State = StatePresent
-				if !dryRun {
-					_ = s.store.UpdateItemState(ctx, it.ContentID, StatePresent)
+				if !opts.DryRun {
+					if uerr := s.store.UpdateItemState(ctx, it.ContentID, StatePresent); uerr != nil {
+						rep.DBErrors++
+						rep.Warnings = append(rep.Warnings, uerr.Error())
+						return nil
+					}
 				}
+				it.State = StatePresent
 			}
 			return nil
 		}
 
+		if opts.HashSizeFilter {
+			if _, wanted := missingSizes[info.Size()]; !wanted {
+				rep.Skipped++
+				return nil
+			}
+		}
+
 		// Unindexed file: identify it once, then either re-attach, recover from the
 		// sidecar, or adopt it as a new item.
-		contentID, size, herr := IdentityFile(abs)
+		contentID, size, herr := hashOne(ctx, abs, info.Size())
 		if herr != nil {
+			if errors.Is(herr, errScanTruncated) {
+				return herr
+			}
+			rep.Unreadable++
 			rep.Warnings = append(rep.Warnings, herr.Error())
 			return nil
 		}
+		if existing, ok := byContent[contentID]; ok {
+			seenRel[rel] = struct{}{}
+			if _, atOld := seenRel[existing.RelPath]; atOld && existing.RelPath != rel {
+				rep.Orphans++
+				rep.Warnings = append(rep.Warnings,
+					fmt.Sprintf("duplicate copy of %s at %s (already indexed at %s)", contentID, rel, existing.RelPath))
+				return nil
+			}
+			oldAbs, _ := JoinRoot(s.root, existing.RelPath)
+			if _, statErr := os.Stat(oldAbs); statErr == nil && existing.RelPath != rel {
+				rep.Orphans++
+				rep.Warnings = append(rep.Warnings,
+					fmt.Sprintf("duplicate copy of %s at %s (kept %s)", contentID, rel, existing.RelPath))
+				return nil
+			}
+			if !opts.DryRun {
+				if uerr := s.store.UpdateItemLocation(ctx, existing.ContentID, rel, size, now); uerr != nil {
+					rep.DBErrors++
+					rep.Warnings = append(rep.Warnings, uerr.Error())
+					return nil
+				}
+			}
+			existing.RelPath = rel
+			existing.SizeBytes = size
+			existing.State = StatePresent
+			byRel[rel] = existing
+			rep.Reattached++
+			return nil
+		}
+
+		if !opts.AdoptUnknown {
+			rep.Unmatched++
+			return nil
+		}
+
+		// New physical file: rebuild metadata from the sidecar when possible, else
+		// from the directory layout.
 		sc := loadSidecar(filepath.Dir(abs))
 		var side *SidecarFile
 		if sc != nil {
@@ -133,38 +295,6 @@ func (s *Service) ScanRoot(ctx context.Context, dryRun bool) (ScanReport, error)
 				fmt.Sprintf("%s does not match its album sidecar (%s); trusting the file hash", rel, side.ContentID))
 			side = nil
 		}
-
-		if existing, ok := byContent[contentID]; ok {
-			seenRel[rel] = struct{}{}
-			if _, atOld := seenRel[existing.RelPath]; atOld && existing.RelPath != rel {
-				rep.Orphans++
-				rep.Warnings = append(rep.Warnings,
-					fmt.Sprintf("duplicate copy of %s at %s (already indexed at %s)", contentID, rel, existing.RelPath))
-				return nil
-			}
-			oldAbs, _ := JoinRoot(s.root, existing.RelPath)
-			if _, statErr := os.Stat(oldAbs); statErr == nil && existing.RelPath != rel {
-				rep.Orphans++
-				rep.Warnings = append(rep.Warnings,
-					fmt.Sprintf("duplicate copy of %s at %s (kept %s)", contentID, rel, existing.RelPath))
-				return nil
-			}
-			if !dryRun {
-				if uerr := s.store.UpdateItemLocation(ctx, existing.ContentID, rel, size, now); uerr != nil {
-					rep.Warnings = append(rep.Warnings, uerr.Error())
-					return nil
-				}
-			}
-			existing.RelPath = rel
-			existing.SizeBytes = size
-			existing.State = StatePresent
-			byRel[rel] = existing
-			rep.Reattached++
-			return nil
-		}
-
-		// New physical file: rebuild metadata from the sidecar when possible, else
-		// from the directory layout.
 		meta, origin, piecesRoot := metadataForAdoptedFile(rel, side, sc)
 		probed := indexer.ExtractMediaMetadata(abs)
 		if meta.MIME == "" && probed.MimeType != "" {
@@ -198,8 +328,9 @@ func (s *Service) ScanRoot(ctx context.Context, dryRun bool) (ScanReport, error)
 		}
 		seenRel[rel] = struct{}{}
 		byContent[contentID] = &it
-		if !dryRun {
+		if !opts.DryRun {
 			if uerr := s.store.UpsertItem(ctx, it); uerr != nil {
+				rep.DBErrors++
 				rep.Warnings = append(rep.Warnings, uerr.Error())
 				return nil
 			}
@@ -207,10 +338,17 @@ func (s *Service) ScanRoot(ctx context.Context, dryRun bool) (ScanReport, error)
 		return nil
 	})
 	if walkErr != nil {
+		if errors.Is(walkErr, errScanTruncated) {
+			return rep, nil
+		}
 		return rep, walkErr
+	}
+	if rep.Truncated || rep.Incomplete {
+		return rep, nil
 	}
 
 	// Any indexed item not observed at its recorded path is missing, not deleted.
+	// A truncated pass must not publish this conclusion.
 	for i := range items {
 		it := &items[i]
 		if _, ok := seenRel[it.RelPath]; ok {
@@ -224,13 +362,32 @@ func (s *Service) ScanRoot(ctx context.Context, dryRun bool) (ScanReport, error)
 			continue
 		}
 		rep.Missing++
-		if it.State != StateMissing && !dryRun {
+		if it.State != StateMissing && !opts.DryRun {
 			if uerr := s.store.UpdateItemState(ctx, it.ContentID, StateMissing); uerr != nil {
+				rep.DBErrors++
 				rep.Warnings = append(rep.Warnings, uerr.Error())
 			}
 		}
 	}
 	return rep, nil
+}
+
+// withinAnyDir reports whether candidate is equal to or inside one of dirs.
+func withinAnyDir(candidate string, dirs []string) bool {
+	if strings.TrimSpace(candidate) == "" {
+		return false
+	}
+	cleanCandidate := filepath.Clean(candidate)
+	for _, dir := range dirs {
+		if strings.TrimSpace(dir) == "" {
+			continue
+		}
+		cleanDir := filepath.Clean(dir)
+		if cleanCandidate == cleanDir || isWithin(cleanCandidate, cleanDir) {
+			return true
+		}
+	}
+	return false
 }
 
 // metadataForAdoptedFile derives metadata for a file discovered by the scanner.

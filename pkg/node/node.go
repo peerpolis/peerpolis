@@ -74,6 +74,7 @@ type Node struct {
 	storageCfg       *storage.StorageConfigService
 	debridSource     *source.Service
 	library          *library.Service
+	libraryAuditor   *library.Auditor
 	archive          *archive.Service
 	youtube          *youtubesource.Service
 
@@ -620,6 +621,32 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	}
 	n.storageGC = storageGC
 
+	if n.library != nil {
+		libraryAuditor, aerr := library.NewAuditor(library.AuditorConfig{
+			Service:  n.library,
+			Staging:  storageGC,
+			Interval: time.Duration(fileCfg.Library.AuditIntervalSeconds) * time.Second,
+			ShareMounts: func(auditCtx context.Context) ([]string, error) {
+				mounts, merr := n.repo.ListShareMounts(auditCtx, "")
+				if merr != nil {
+					return nil, merr
+				}
+				out := make([]string, 0, len(mounts))
+				for _, mount := range mounts {
+					if strings.TrimSpace(mount.LocalPath) != "" {
+						out = append(out, mount.LocalPath)
+					}
+				}
+				return out, nil
+			},
+			Logger: logger,
+		})
+		if aerr != nil {
+			return nil, fmt.Errorf("init library auditor: %w", aerr)
+		}
+		n.libraryAuditor = libraryAuditor
+	}
+
 	auditInterval := cfg.AuditInterval
 	if auditInterval <= 0 {
 		if fileCfg.Seedbox.AuditIntervalSeconds > 0 {
@@ -857,6 +884,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	grpcSrv.SetPrivateBTAddr(authTransport.DirectAddr())
 	grpcSrv.AttachGlobalShares(globalReconciler)
 	grpcSrv.AttachLibrary(n.library, paths.ConfigPath, fileCfg.Library)
+	grpcSrv.AttachLibraryAuditor(n.libraryAuditor)
 	grpcSrv.SetLibraryPolicyApplier(n.applyLibraryPolicy)
 	if n.archive != nil {
 		grpcSrv.AttachArchive(n.archive, paths.ConfigPath)
@@ -977,6 +1005,11 @@ func (n *Node) Start(ctx context.Context) error {
 	if n.integrityAuditor != nil {
 		eg.Go(func() error {
 			return n.integrityAuditor.Run(gctx)
+		})
+	}
+	if n.libraryAuditor != nil && n.libraryAuditor.Enabled() {
+		eg.Go(func() error {
+			return n.libraryAuditor.Run(gctx)
 		})
 	}
 	if n.metricsSrv != nil {

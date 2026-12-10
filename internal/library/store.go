@@ -210,6 +210,19 @@ func (s *Store) UpdateItemState(ctx context.Context, contentID string, state Sta
 	return nil
 }
 
+// UpdateItemStateAt flips the state only while the item still points at relPath.
+// It prevents a concurrent Resolve from writing a stale "missing" state after an
+// audit reattached the item to a new path.
+func (s *Store) UpdateItemStateAt(ctx context.Context, contentID, relPath string, state State) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE library_items SET state = ? WHERE content_id = ? AND rel_path = ?`,
+		string(state), contentID, relPath)
+	if err != nil {
+		return fmt.Errorf("library store: state %s at %s: %w", contentID, relPath, err)
+	}
+	return nil
+}
+
 // DeleteItem removes one item row by content id.
 func (s *Store) DeleteItem(ctx context.Context, contentID string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM library_items WHERE content_id = ?`, contentID)

@@ -1,6 +1,7 @@
 package library
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -25,12 +26,38 @@ func identity(r io.Reader) (string, int64, error) {
 
 // IdentityFile hashes one file without loading it into memory.
 func IdentityFile(absPath string) (contentID string, size int64, err error) {
+	return IdentityFileContext(context.Background(), absPath)
+}
+
+// IdentityFileContext hashes one file without loading it into memory, checking ctx
+// between 1 MiB chunks so a cancelled audit can stop mid-file.
+func IdentityFileContext(ctx context.Context, absPath string) (contentID string, size int64, err error) {
 	f, err := os.Open(absPath)
 	if err != nil {
 		return "", 0, fmt.Errorf("library identity: open %q: %w", absPath, err)
 	}
 	defer func() { _ = f.Close() }()
-	return identity(f)
+	h := sha256.New()
+	buf := make([]byte, 1<<20)
+	for {
+		if cerr := ctx.Err(); cerr != nil {
+			return "", size, fmt.Errorf("library identity: %w", cerr)
+		}
+		n, rerr := f.Read(buf)
+		if n > 0 {
+			if _, werr := h.Write(buf[:n]); werr != nil {
+				return "", size, fmt.Errorf("library identity: hash stream: %w", werr)
+			}
+			size += int64(n)
+		}
+		if errors.Is(rerr, io.EOF) {
+			break
+		}
+		if rerr != nil {
+			return "", size, fmt.Errorf("library identity: hash stream: %w", rerr)
+		}
+	}
+	return ContentIDPrefix + hex.EncodeToString(h.Sum(nil)), size, nil
 }
 
 // ValidateContentID reports whether id has the canonical "sha256:<64 hex>" shape.
