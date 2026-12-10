@@ -64,17 +64,27 @@ func (p *Provider) planItem(item Item, fileNames, formats []string, quality stri
 	default:
 		httpReason = seedReason
 	}
-	httpOption := &TransportOption{
-		Kind:                TransportHTTPFile,
-		Label:               "HTTP files",
-		Formats:             append([]string(nil), selectionFormats...),
-		Quality:             qualityLabel,
-		SelectedBytes:       selectedBytes,
-		EstimatedBytes:      selectedBytes,
-		FileCount:           len(selected),
-		Seedable:            httpSeedable,
-		RequiresPublicSwarm: httpSeedable,
-		Reason:              httpReason,
+	hasRealSelection := false
+	for _, f := range selected {
+		if !f.ZipMember && !f.ZipBundle {
+			hasRealSelection = true
+			break
+		}
+	}
+	var httpOption *TransportOption
+	if hasRealSelection {
+		httpOption = &TransportOption{
+			Kind:                TransportHTTPFile,
+			Label:               "HTTP files",
+			Formats:             append([]string(nil), selectionFormats...),
+			Quality:             qualityLabel,
+			SelectedBytes:       selectedBytes,
+			EstimatedBytes:      selectedBytes,
+			FileCount:           len(selected),
+			Seedable:            httpSeedable,
+			RequiresPublicSwarm: httpSeedable,
+			Reason:              httpReason,
+		}
 	}
 
 	var zipOption *TransportOption
@@ -98,17 +108,46 @@ func (p *Provider) planItem(item Item, fileNames, formats []string, quality stri
 		}
 	}
 
-	recommended := planRecommend(cfg, torrentOption, zipOption, httpOption, len(selected))
-	fallbackKind := planFallbackKind(cfg, recommended, torrentOption, zipOption, httpOption, len(selected))
+	var zipRangeOption *TransportOption
+	if item.Zip.Available && !hasRealSelection && len(item.Zip.Members) > 0 {
+		memberTotal := int64(0)
+		for _, member := range item.Zip.Members {
+			memberTotal += member.SizeBytes
+		}
+		// Strict subset only: when the selection covers the archive, the ranged
+		// directory read is pure overhead (measured 1.0013x on a single-member ZIP).
+		if selectedBytes < memberTotal {
+			zipRangeOption = &TransportOption{
+				Kind:                TransportHTTPZipRange,
+				Label:               "HTTP ZIP (ranged)",
+				Formats:             append([]string(nil), selectionFormats...),
+				Quality:             qualityLabel,
+				SelectedBytes:       selectedBytes,
+				EstimatedBytes:      selectedBytes + zipRangeOverheadEstimate,
+				FileCount:           len(selected),
+				Seedable:            httpSeedable,
+				RequiresPublicSwarm: httpSeedable,
+				Reason:              "zip_members_enumerated",
+			}
+		}
+	}
 
-	options := make([]TransportOption, 0, 3)
+	recommended := planRecommend(cfg, torrentOption, zipOption, zipRangeOption, httpOption, len(selected))
+	fallbackKind := planFallbackKind(cfg, recommended, torrentOption, zipOption, zipRangeOption, httpOption, len(selected))
+
+	options := make([]TransportOption, 0, 4)
 	if torrentOption != nil {
 		options = append(options, *torrentOption)
 	}
 	if zipOption != nil {
 		options = append(options, *zipOption)
 	}
-	options = append(options, *httpOption)
+	if zipRangeOption != nil {
+		options = append(options, *zipRangeOption)
+	}
+	if httpOption != nil {
+		options = append(options, *httpOption)
+	}
 	for i := range options {
 		options[i].Fallback = options[i].Kind == fallbackKind
 		options[i].Recommended = options[i].Kind == recommended.Kind
@@ -138,12 +177,18 @@ func planNormalizeQuality(quality string) string {
 // planSelectFiles applies file name/format filters, then chooses one format
 // family and one detail variant (preferring originals) for deterministic
 // selection.
-func planSelectFiles(item Item, fileNames, formats []string, quality string) []File {
+// planCandidateFiles selects media entries from item.Files and, for ZIP-only
+// items, from the enumerated members. It performs no bundle fallback.
+func planCandidateFiles(item Item, fileNames, formats []string) []File {
 	nameFilters := planNormalizeNameFilters(fileNames)
 	formatFilters := planNormalizeFormatFilters(formats)
-
 	candidates := make([]File, 0, len(item.Files))
 	for _, f := range item.Files {
+		// The archive container is offered as the http_zip transport, never as a
+		// media selection (M31.1).
+		if isZipFile(f) {
+			continue
+		}
 		if len(nameFilters) > 0 && !planNameMatches(f.Name, nameFilters) {
 			continue
 		}
@@ -151,6 +196,44 @@ func planSelectFiles(item Item, fileNames, formats []string, quality string) []F
 			continue
 		}
 		candidates = append(candidates, f)
+	}
+	if len(candidates) == 0 && len(item.Zip.Members) > 0 {
+		for _, member := range item.Zip.Members {
+			file, ok := planZipMemberFile(member)
+			if !ok {
+				continue
+			}
+			if len(nameFilters) > 0 && !planNameMatches(file.Name, nameFilters) {
+				continue
+			}
+			if len(formatFilters) > 0 && !planFormatMatches(file, formatFilters) {
+				continue
+			}
+			candidates = append(candidates, file)
+		}
+	}
+	return candidates
+}
+
+func planSelectFiles(item Item, fileNames, formats []string, quality string) []File {
+	nameFilters := planNormalizeNameFilters(fileNames)
+	formatFilters := planNormalizeFormatFilters(formats)
+	candidates := planCandidateFiles(item, fileNames, formats)
+	if len(candidates) == 0 && item.Zip.Available {
+		// M31.1 fallback: the directory could not be enumerated, so the plan can
+		// only offer the whole-archive transport and its extraction.
+		zipName := fileByNameOrZip(item, nil)
+		if zipName == "" {
+			zipName = item.Identifier + ".zip"
+		}
+		return []File{{
+			Name:      zipName,
+			Format:    "zip",
+			MimeType:  "application/zip",
+			SizeBytes: item.ItemSize,
+			Source:    "zip_bundle",
+			ZipBundle: true,
+		}}
 	}
 	if len(candidates) == 0 {
 		return nil
@@ -535,10 +618,7 @@ func planZipSeedState(item Item, cfg RuntimeConfig) (bool, string) {
 }
 
 // planRecommend chooses the recommended transport from the available options.
-func planRecommend(cfg RuntimeConfig, torrentOption, zipOption, httpOption *TransportOption, selectedCount int) TransportOption {
-	if httpOption == nil {
-		return TransportOption{}
-	}
+func planRecommend(cfg RuntimeConfig, torrentOption, zipOption, zipRangeOption, httpOption *TransportOption, selectedCount int) TransportOption {
 	preference := strings.ToLower(strings.TrimSpace(cfg.DefaultTransport))
 	switch preference {
 	case "torrent":
@@ -549,28 +629,69 @@ func planRecommend(cfg RuntimeConfig, torrentOption, zipOption, httpOption *Tran
 		if zipOption != nil {
 			return *zipOption
 		}
-		return *httpOption
+		if zipRangeOption != nil {
+			return *zipRangeOption
+		}
+		if httpOption != nil {
+			return *httpOption
+		}
+		return TransportOption{}
 	case "http_file":
-		return *httpOption
+		if httpOption != nil {
+			return *httpOption
+		}
+		if zipRangeOption != nil {
+			return *zipRangeOption
+		}
+		if zipOption != nil {
+			return *zipOption
+		}
+		return TransportOption{}
 	}
-	// auto (or unset): torrent first, then ZIP for multi-file selections.
+	// auto (or unset): torrent first, then the ZIP family for multi-file
+	// selections (ranged when the item is ZIP-only and the selection is a strict
+	// subset), then per-file HTTP.
 	if torrentOption != nil {
 		return *torrentOption
 	}
-	if selectedCount > 1 && zipOption != nil {
+	if selectedCount > 1 {
+		if zipRangeOption != nil {
+			return *zipRangeOption
+		}
+		if zipOption != nil {
+			return *zipOption
+		}
+	}
+	if httpOption != nil {
+		return *httpOption
+	}
+	if zipRangeOption != nil {
+		return *zipRangeOption
+	}
+	if zipOption != nil {
 		return *zipOption
 	}
-	return *httpOption
+	return TransportOption{}
 }
 
 // planFallbackKind selects the fallback option when HTTP fallback is enabled.
-func planFallbackKind(cfg RuntimeConfig, recommended TransportOption, torrentOption, zipOption, httpOption *TransportOption, selectedCount int) TransportKind {
+func planFallbackKind(cfg RuntimeConfig, recommended TransportOption, torrentOption, zipOption, zipRangeOption, httpOption *TransportOption, selectedCount int) TransportKind {
 	if !cfg.HTTPFallback {
 		return ""
 	}
 	switch recommended.Kind {
 	case TransportTorrent:
+		if selectedCount > 1 && zipRangeOption != nil {
+			return TransportHTTPZipRange
+		}
 		if selectedCount > 1 && zipOption != nil {
+			return TransportHTTPZip
+		}
+		if httpOption != nil {
+			return TransportHTTPFile
+		}
+	case TransportHTTPZipRange:
+		if zipOption != nil {
 			return TransportHTTPZip
 		}
 		if httpOption != nil {
@@ -582,4 +703,26 @@ func planFallbackKind(cfg RuntimeConfig, recommended TransportOption, torrentOpt
 		}
 	}
 	return ""
+}
+
+// zipRangeOverheadEstimate is the conservative directory + tail + block overhead
+// for a ranged ZIP plan (measured 68 KiB on a 24-member fixture; capped per plan by
+// the 32 MiB central-directory bound).
+const zipRangeOverheadEstimate = 1 << 20
+
+// planZipMemberFile projects a ZIP member into a selectable File.
+func planZipMemberFile(member ZipRangeMember) (File, bool) {
+	ext := strings.ToLower(path.Ext(member.Name))
+	media, ok := zipMediaByExt[ext]
+	if !ok {
+		return File{}, false
+	}
+	return File{
+		Name:      member.Name,
+		Format:    media.format,
+		MimeType:  media.mime,
+		SizeBytes: member.SizeBytes,
+		Source:    "zip_member",
+		ZipMember: true,
+	}, true
 }

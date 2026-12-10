@@ -83,6 +83,67 @@ type Provider struct {
 	mu           sync.Mutex
 	cache        map[string]providerCacheEntry
 	pieceLengths map[string]int64
+
+	// M31.1: ZIP-only items have no member list in their metadata, so the planner
+	// enumerates the central directory once per (identifier, size) and caches it.
+	zipMu      sync.Mutex
+	zipMembers map[string]zipMembersCacheEntry
+}
+
+type zipMembersCacheEntry struct {
+	members []ZipRangeMember
+	expires time.Time
+}
+
+const zipMembersCacheTTL = 10 * time.Minute
+
+// enumerateZipMembers reads the ZIP central directory over HTTP Range for a
+// ZIP-only item. It never downloads member data and caches failures out of band.
+func (p *Provider) enumerateZipMembers(ctx context.Context, item Item) ([]ZipRangeMember, error) {
+	if p == nil || p.HTTP == nil {
+		return nil, errors.New("archive: zip enumeration needs an HTTP client")
+	}
+	if !item.Zip.Available {
+		return nil, errors.New("archive: item has no ZIP artifact")
+	}
+	zipName := fileByNameOrZip(item, nil)
+	if zipName == "" {
+		return nil, fmt.Errorf("%w: no ZIP file entry", ErrZipRangeCentralDirInvalid)
+	}
+	key := item.Identifier + "|" + strconv.FormatInt(item.ItemSize, 10)
+	now := p.now()
+	p.zipMu.Lock()
+	if entry, ok := p.zipMembers[key]; ok && now.Before(entry.expires) {
+		members := append([]ZipRangeMember(nil), entry.members...)
+		p.zipMu.Unlock()
+		return members, nil
+	}
+	p.zipMu.Unlock()
+
+	url := p.downloadURL(item.Identifier, zipName)
+	probe, err := p.HTTP.Probe(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	if probe.Size == 0 || !probe.AcceptRanges {
+		return nil, fmt.Errorf("%w: server does not honor Range", ErrZipRangeUnsupported)
+	}
+	zr, err := OpenZipRange(ctx, p.HTTP, url, int64(probe.Size), httpsource.RangeReaderOptions{}, DefaultExtractOptions())
+	if err != nil {
+		return nil, err
+	}
+	members := zr.Members()
+	_ = zr.Close()
+	if len(members) == 0 {
+		return nil, fmt.Errorf("%w: no media members", ErrZipRangeCentralDirInvalid)
+	}
+	p.zipMu.Lock()
+	if p.zipMembers == nil {
+		p.zipMembers = make(map[string]zipMembersCacheEntry)
+	}
+	p.zipMembers[key] = zipMembersCacheEntry{members: append([]ZipRangeMember(nil), members...), expires: now.Add(zipMembersCacheTTL)}
+	p.zipMu.Unlock()
+	return members, nil
 }
 
 type providerCacheEntry struct {
@@ -761,7 +822,13 @@ func (p *Provider) Plan(ctx context.Context, identifier string, fileNames, forma
 // PlanItem builds transport options for an already resolved item. It performs
 // no network calls: everything it needs is on the Item and provider state.
 func (p *Provider) PlanItem(ctx context.Context, item Item, fileNames, formats []string, quality string) (Plan, error) {
-	_ = ctx
+	// M31.1: a ZIP-only item has no selectable file entries. Enumerate its central
+	// directory (bounded and cached) so the planner can offer the ranged transport.
+	if item.Zip.Available && len(planCandidateFiles(item, fileNames, formats)) == 0 {
+		if members, err := p.enumerateZipMembers(ctx, item); err == nil && len(members) > 0 {
+			item.Zip.Members = members
+		}
+	}
 	return p.planItem(item, fileNames, formats, quality)
 }
 

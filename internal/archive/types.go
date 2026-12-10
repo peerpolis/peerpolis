@@ -32,6 +32,9 @@ const (
 	TransportTorrent  TransportKind = "torrent"
 	TransportHTTPFile TransportKind = "http_file"
 	TransportHTTPZip  TransportKind = "http_zip"
+	// TransportHTTPZipRange reads the ZIP central directory over HTTP Range and
+	// fetches only the selected members (M31.1).
+	TransportHTTPZipRange TransportKind = "http_zip_range"
 )
 
 // FileState is the per-file job state.
@@ -88,6 +91,13 @@ type File struct {
 	Year        int
 	DurationMS  int64
 	BitrateKbps int
+	// ZipMember marks a File projected from ZipInfo.Members: it has no per-file
+	// HTTP URL and must not build the http_file transport (M31.1).
+	ZipMember bool
+	// ZipBundle marks the whole-archive fallback selection used when a ZIP-only
+	// item's directory cannot be enumerated; it only supports the whole-ZIP
+	// transport (M31.1).
+	ZipBundle bool
 	// TorrentFileIndex is -1 when the file is not present in the archive torrent.
 	TorrentFileIndex  int
 	Seedable          bool
@@ -123,6 +133,10 @@ type ZipInfo struct {
 	Available bool
 	Formats   []string
 	Kind      string // compress|uploader|none
+	// Members is populated for ZIP-only items by the bounded, cached directory
+	// probe (M31.1); it is empty when the item exposes per-file entries or the
+	// directory could not be read.
+	Members []ZipRangeMember
 }
 
 // Item is an archive item with files and source hints.
