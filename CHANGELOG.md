@@ -30,6 +30,56 @@ All notable changes to PeerPolis Core are documented here. The format follows
   versus P2 (service-time enumeration with a new RPC) in the design document §12; no
   code changed.
 
+## [0.50.0] - 2026-12-10
+
+### Milestone
+
+Milestone 31.1 — Ranged ZIP Member Fetch
+([SPEC.md §8 M31.1](SPEC.md#milestone-311-core-repo-ranged-zip-member-fetch)).
+
+### Added
+
+- `internal/httpsource.RangeReaderAt`: a windowed `io.ReaderAt` over HTTP `Range`
+  with aligned 64 KiB blocks, an 8 MiB cache, 1 MiB readahead, cancellation and
+  request/byte/cache-hit counters.
+- `internal/archive.ZipRange`: reads the EOCD and central directory of a remote ZIP
+  through that reader, applies the existing `ZipCaps`, and fetches individual members
+  with CRC verification, rejecting encrypted entries and unsupported methods with the
+  frozen `zip_range_*`/`zip_member_*` vocabulary.
+- Plan-time member enumeration (P1): `PlanItem` probes the central directory once per
+  `(identifier, item_size)`, caches it for 10 minutes, and exposes the members in
+  `ZipInfo.Members`; `planSelectFiles` falls back to them for ZIP-only items.
+- `TransportHTTPZipRange` plan option for strict subsets, with a conservative 1 MiB
+  overhead estimate and the truthful `zip_members_enumerated` reason.
+- `[archive] zip_range_enabled|block_bytes|cache_bytes|readahead_bytes` (enabled by
+  default, validated ranges) and the additive
+  `ARCHIVE_TRANSPORT_KIND_HTTP_ZIP_RANGE` enum value.
+
+### Changed
+
+- A ranged service path fetches only the selected members into `_staging`, reuses the
+  existing `importExtracted` pipeline and matched-HTTP seeding, and downgrades to the
+  whole-ZIP transport (persisted on the job) when Range is unavailable or the
+  directory cannot be read.
+- A ZIP-only item whose directory cannot be enumerated now plans a single
+  whole-archive bundle selection instead of failing with "no candidates".
+- The `.zip` container is never offered as a media selection; the planner offers the
+  whole-ZIP transport separately.
+
+### Verification
+
+- `TestM31RangeReaderServesArbitraryOffsets`, `TestM31RangeReaderCacheAvoidsRefetch`,
+  `TestM31RangeReaderBoundsReadaheadRequests`, `TestM31RangeReaderRejectsOutOfBounds`,
+  `TestM31RangeReaderSurfacesRangeUnsupported`, `TestM31RangeReaderStopsOnCancellation`,
+  `TestM31ZipRangeReadsCentralDirectoryOnly`, `TestM31ZipRangeFetchesOnlySelectedMembers`,
+  `TestM31ZipRangeRejectsEncryptedAndOversizedEntries`,
+  `TestM31ZipRangeRejectsUnsupportedMethod`, `TestM31ZipRangeChecksumMismatch`,
+  `TestM31ZipRangeMemberNotFound`, `TestM31ZipRangeEnumeratesMembersAtPlanTime`,
+  `TestM31ZipRangePlanWholeSelectionStaysOnFullZip`,
+  `TestM31ZipRangePlanFallsBackToFullZipWhenRangeUnsupported`; the existing ZIP/plan/
+  service/config/API suites; `CGO_ENABLED=0`, `-race`, `make proto-check`,
+  `make version-check`, and `make verify` pass.
+
 ## [0.49.0] - 2026-12-09
 
 ### Milestone

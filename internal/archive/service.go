@@ -206,6 +206,8 @@ func (s *Service) runtimeConfig() RuntimeConfig {
 		AutoCacheMaxAlbumBytes: c.AutoCacheMaxAlbumBytes, AutoCachePromptOverBytes: c.AutoCachePromptOverBytes,
 		CacheMaxBytes: c.CacheMaxBytes, CacheTTLSeconds: c.CacheTTLSeconds,
 		RequestTimeoutSeconds: c.RequestTimeoutSeconds, UserAgent: c.UserAgent,
+		ZipRangeEnabled: c.ZipRangeEnabled, ZipRangeBlockBytes: c.ZipRangeBlockBytes,
+		ZipRangeCacheBytes: c.ZipRangeCacheBytes, ZipRangeReadaheadBytes: c.ZipRangeReadaheadBytes,
 	}
 }
 
@@ -544,6 +546,15 @@ func (s *Service) executeJob(ctx context.Context, jobID string) {
 		return
 	}
 	selected := job.Selection
+	if job.Transport == TransportHTTPZipRange {
+		if s.executeZipRange(ctx, &job, item, stage.Dir, eg, fail) {
+			return
+		}
+		// The ranged path could not start (no Range support, unreadable directory,
+		// disabled). Downgrade to the whole-ZIP transport so watchers see the truth.
+		job.Transport = TransportHTTPZip
+		_ = s.store.UpdateJob(ctx, job)
+	}
 	if job.Transport == TransportHTTPZip {
 		job.State = JobFetching
 		job.UpdatedAt = s.now()
@@ -1419,4 +1430,101 @@ func (s *Service) executeTorrent(ctx context.Context, job *Job, item Item, stage
 	s.persistJobFiles(ctx, job)
 	_ = s.store.UpdateJob(ctx, *job)
 	s.emit(*job)
+}
+
+// zipURLForJob resolves the whole-ZIP artifact URL used by both ZIP transports.
+func (s *Service) zipURLForJob(ctx context.Context, item Item, selected []string) string {
+	if zipFile := fileByNameOrZip(item, selected); zipFile != "" {
+		return s.provider.downloadURL(item.Identifier, zipFile)
+	}
+	if item.Zip.Available || item.Zip.Kind == "compress" {
+		formats := append([]string(nil), item.Zip.Formats...)
+		if plan, err := s.provider.PlanItem(ctx, item, nil, nil, ""); err == nil {
+			for _, opt := range plan.Options {
+				if opt.Kind == TransportHTTPZip {
+					formats = opt.Formats
+					break
+				}
+			}
+		}
+		return compressZipURL(s.provider.downloadURLBase(), item.Identifier, formats)
+	}
+	return ""
+}
+
+// executeZipRange fetches only the selected members of a remote ZIP (M31.1). It
+// returns false when the caller must fall back to the whole-ZIP transport; a
+// failure after a member was written is reported and returns true.
+func (s *Service) executeZipRange(ctx context.Context, job *Job, item Item, stageDir string, eg config.ArchiveConfig, fail func(string, string)) bool {
+	if !eg.ZipRangeEnabled {
+		return false
+	}
+	zipURL := s.zipURLForJob(ctx, item, job.Selection)
+	if zipURL == "" {
+		return false
+	}
+	probe, err := s.http.Probe(ctx, zipURL)
+	if err != nil || probe.Size == 0 || !probe.AcceptRanges {
+		return false
+	}
+	opts := httpsource.RangeReaderOptions{
+		BlockBytes:     int(eg.ZipRangeBlockBytes),
+		CacheBytes:     int(eg.ZipRangeCacheBytes),
+		ReadaheadBytes: int(eg.ZipRangeReadaheadBytes),
+	}
+	zr, err := OpenZipRange(ctx, s.http, zipURL, int64(probe.Size), opts, DefaultExtractOptions())
+	if err != nil {
+		s.logger.Debug("archive zip range unavailable", "event", "zip_range_fallback", "err", err)
+		return false
+	}
+	defer func() { _ = zr.Close() }()
+
+	selected := append([]string(nil), job.Selection...)
+	if len(selected) == 0 {
+		for _, member := range zr.Members() {
+			selected = append(selected, member.Name)
+		}
+	}
+	job.State = JobFetching
+	job.UpdatedAt = s.now()
+	_ = s.store.UpdateJob(ctx, *job)
+
+	extracted := make([]ExtractedFile, 0, len(selected))
+	for _, name := range selected {
+		rel := strings.TrimPrefix(path.Clean(strings.ReplaceAll(name, "\\", "/")), "./")
+		media, ok := zipMediaByExt[strings.ToLower(path.Ext(rel))]
+		if !ok {
+			continue
+		}
+		dst := filepath.Join(stageDir, "extracted", filepath.FromSlash(rel))
+		member, ferr := zr.FetchMember(ctx, rel, dst)
+		if ferr != nil {
+			fail("zip_range", "Ranged ZIP member fetch failed.")
+			return true
+		}
+		extracted = append(extracted, ExtractedFile{
+			RelPath:   rel,
+			AbsPath:   dst,
+			Format:    media.format,
+			MimeType:  media.mime,
+			SizeBytes: member.SizeBytes,
+		})
+	}
+	if len(extracted) == 0 {
+		fail("zip_range", "No selected member was found in the archive.")
+		return true
+	}
+	if ierr := s.importExtracted(ctx, job, item, stageDir, extracted); ierr != nil {
+		fail("import", "Library import failed.")
+		return true
+	}
+	s.seedIfEligible(ctx, job, item)
+	job.State = JobCompleted
+	job.BytesDone = job.TotalBytes
+	job.UpdatedAt = s.now()
+	job.FinishedAt = s.now()
+	s.persistJobFiles(ctx, job)
+	_ = s.store.UpdateJob(ctx, *job)
+	s.emit(*job)
+	return true
 }

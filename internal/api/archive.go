@@ -374,6 +374,8 @@ func transportKindToProto(k archive.TransportKind) pbv1.ArchiveTransportKind {
 		return pbv1.ArchiveTransportKind_ARCHIVE_TRANSPORT_KIND_HTTP_FILE
 	case archive.TransportHTTPZip:
 		return pbv1.ArchiveTransportKind_ARCHIVE_TRANSPORT_KIND_HTTP_ZIP
+	case archive.TransportHTTPZipRange:
+		return pbv1.ArchiveTransportKind_ARCHIVE_TRANSPORT_KIND_HTTP_ZIP_RANGE
 	default:
 		return pbv1.ArchiveTransportKind_ARCHIVE_TRANSPORT_KIND_UNSPECIFIED
 	}

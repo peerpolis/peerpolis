@@ -223,24 +223,29 @@ func (p Paths) EnsureDirs() error {
 // archive.org provider. The provider is off by default; every network path is
 // still subject to the host policy below.
 type ArchiveConfig struct {
-	Enabled                  bool              `toml:"enabled"`
-	DefaultTransport         string            `toml:"default_transport"` // torrent|http_file|http_zip|auto
-	HTTPFallback             bool              `toml:"http_fallback"`
-	SeedTorrentDefault       bool              `toml:"seed_torrent_default"`
-	SeedHTTPMatched          bool              `toml:"seed_http_matched"` // M20.1 default true
-	MaxConcurrentJobs        int               `toml:"max_concurrent_jobs"`
-	MaxConcurrentDownloads   int               `toml:"max_concurrent_downloads"`
-	MaxFileBytes             uint64            `toml:"max_file_bytes"`
-	MaxAlbumBytes            uint64            `toml:"max_album_bytes"`
-	AutoCacheEnabled         bool              `toml:"auto_cache_enabled"`
-	AutoCacheMaxTotalBytes   uint64            `toml:"auto_cache_max_total_bytes"`
-	AutoCacheMaxAlbumBytes   uint64            `toml:"auto_cache_max_album_bytes"`
-	AutoCachePromptOverBytes uint64            `toml:"auto_cache_prompt_over_bytes"`
-	CacheMaxBytes            uint64            `toml:"cache_max_bytes"`
-	CacheTTLSeconds          uint64            `toml:"cache_ttl_seconds"`
-	RequestTimeoutSeconds    uint64            `toml:"request_timeout_seconds"`
-	UserAgent                string            `toml:"user_agent"`
-	HTTPPolicy               ArchiveHTTPPolicy `toml:"http_policy"`
+	Enabled                  bool   `toml:"enabled"`
+	DefaultTransport         string `toml:"default_transport"` // torrent|http_file|http_zip|auto
+	HTTPFallback             bool   `toml:"http_fallback"`
+	SeedTorrentDefault       bool   `toml:"seed_torrent_default"`
+	SeedHTTPMatched          bool   `toml:"seed_http_matched"` // M20.1 default true
+	MaxConcurrentJobs        int    `toml:"max_concurrent_jobs"`
+	MaxConcurrentDownloads   int    `toml:"max_concurrent_downloads"`
+	MaxFileBytes             uint64 `toml:"max_file_bytes"`
+	MaxAlbumBytes            uint64 `toml:"max_album_bytes"`
+	AutoCacheEnabled         bool   `toml:"auto_cache_enabled"`
+	AutoCacheMaxTotalBytes   uint64 `toml:"auto_cache_max_total_bytes"`
+	AutoCacheMaxAlbumBytes   uint64 `toml:"auto_cache_max_album_bytes"`
+	AutoCachePromptOverBytes uint64 `toml:"auto_cache_prompt_over_bytes"`
+	CacheMaxBytes            uint64 `toml:"cache_max_bytes"`
+	CacheTTLSeconds          uint64 `toml:"cache_ttl_seconds"`
+	RequestTimeoutSeconds    uint64 `toml:"request_timeout_seconds"`
+	UserAgent                string `toml:"user_agent"`
+	// Core M31.1: ranged ZIP member fetching for ZIP-only archive items.
+	ZipRangeEnabled        bool              `toml:"zip_range_enabled"`
+	ZipRangeBlockBytes     uint64            `toml:"zip_range_block_bytes"`
+	ZipRangeCacheBytes     uint64            `toml:"zip_range_cache_bytes"`
+	ZipRangeReadaheadBytes uint64            `toml:"zip_range_readahead_bytes"`
+	HTTPPolicy             ArchiveHTTPPolicy `toml:"http_policy"`
 }
 
 // ArchiveHTTPPolicy is the allowlist/denylist policy for external HTTP hosts,
@@ -268,6 +273,10 @@ const (
 	DefaultArchiveCacheTTLSeconds          = 7 * 24 * 60 * 60
 	DefaultArchiveRequestTimeoutSeconds    = 60
 	DefaultArchiveHTTPPolicyMode           = "denylist"
+	// Core M31.1 ranged ZIP defaults.
+	DefaultArchiveZipRangeBlockBytes     uint64 = 64 << 10
+	DefaultArchiveZipRangeCacheBytes     uint64 = 8 << 20
+	DefaultArchiveZipRangeReadaheadBytes uint64 = 1 << 20
 )
 
 // Normalize fills zero values with conservative defaults.
@@ -306,6 +315,15 @@ func (c *ArchiveConfig) Normalize() {
 	if c.RequestTimeoutSeconds == 0 {
 		c.RequestTimeoutSeconds = DefaultArchiveRequestTimeoutSeconds
 	}
+	if c.ZipRangeBlockBytes == 0 {
+		c.ZipRangeBlockBytes = DefaultArchiveZipRangeBlockBytes
+	}
+	if c.ZipRangeCacheBytes == 0 {
+		c.ZipRangeCacheBytes = DefaultArchiveZipRangeCacheBytes
+	}
+	if c.ZipRangeReadaheadBytes == 0 {
+		c.ZipRangeReadaheadBytes = DefaultArchiveZipRangeReadaheadBytes
+	}
 	c.HTTPPolicy.Normalize()
 }
 
@@ -322,6 +340,15 @@ func (p *ArchiveHTTPPolicy) Normalize() {
 
 // Validate checks the archive configuration ranges and host-policy vocabularies.
 func (c ArchiveConfig) Validate() error {
+	if c.ZipRangeBlockBytes < 4<<10 || c.ZipRangeBlockBytes > 1<<20 {
+		return fmt.Errorf("archive.zip_range_block_bytes %d: must be between 4096 and 1048576", c.ZipRangeBlockBytes)
+	}
+	if c.ZipRangeCacheBytes < c.ZipRangeBlockBytes || c.ZipRangeCacheBytes > 64<<20 {
+		return fmt.Errorf("archive.zip_range_cache_bytes %d: must be between the block size and 67108864", c.ZipRangeCacheBytes)
+	}
+	if c.ZipRangeReadaheadBytes > 8<<20 {
+		return fmt.Errorf("archive.zip_range_readahead_bytes %d: must be <= 8388608", c.ZipRangeReadaheadBytes)
+	}
 	switch c.DefaultTransport {
 	case "torrent", "http_file", "http_zip", "auto":
 	default:
@@ -926,6 +953,10 @@ func DefaultConfig() Config {
 			CacheMaxBytes:            DefaultArchiveCacheMaxBytes,
 			CacheTTLSeconds:          DefaultArchiveCacheTTLSeconds,
 			RequestTimeoutSeconds:    DefaultArchiveRequestTimeoutSeconds,
+			ZipRangeEnabled:          true,
+			ZipRangeBlockBytes:       DefaultArchiveZipRangeBlockBytes,
+			ZipRangeCacheBytes:       DefaultArchiveZipRangeCacheBytes,
+			ZipRangeReadaheadBytes:   DefaultArchiveZipRangeReadaheadBytes,
 			HTTPPolicy: ArchiveHTTPPolicy{
 				Mode:      DefaultArchiveHTTPPolicyMode,
 				Allowlist: []string{"archive.org", "*.archive.org"},

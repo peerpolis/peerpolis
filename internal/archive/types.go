@@ -213,6 +213,10 @@ type RuntimeConfig struct {
 	CacheTTLSeconds          uint64
 	RequestTimeoutSeconds    uint64
 	UserAgent                string
+	ZipRangeEnabled          bool
+	ZipRangeBlockBytes       uint64
+	ZipRangeCacheBytes       uint64
+	ZipRangeReadaheadBytes   uint64
 }
 
 // JobFile is one durable per-file row.

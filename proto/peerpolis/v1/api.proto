@@ -2313,6 +2313,8 @@ enum ArchiveTransportKind {
   ARCHIVE_TRANSPORT_KIND_TORRENT = 1;
   ARCHIVE_TRANSPORT_KIND_HTTP_FILE = 2;
   ARCHIVE_TRANSPORT_KIND_HTTP_ZIP = 3;
+  // Core M31.1: central-directory read over HTTP Range, per-member fetch.
+  ARCHIVE_TRANSPORT_KIND_HTTP_ZIP_RANGE = 4;
 }
 
 enum ArchiveJobState {
