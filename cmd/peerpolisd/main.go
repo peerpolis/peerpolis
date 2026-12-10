@@ -15,6 +15,16 @@ import (
 	"github.com/peerpolis/peerpolis/pkg/node"
 )
 
+// cidrList is a repeatable --ip-filter-cidr flag.
+type cidrList []string
+
+func (c *cidrList) String() string { return strings.Join(*c, ",") }
+
+func (c *cidrList) Set(value string) error {
+	*c = append(*c, strings.TrimSpace(value))
+	return nil
+}
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "peerpolisd: %v\n", err)
@@ -45,6 +55,12 @@ func run(args []string) error {
 		portMappingLease    int
 		enableStremioBridge bool
 		stremioToken        string
+		proxyURL            string
+		proxyKillSwitch     bool
+		proxyAllowInbound   bool
+		ipFilterMode        string
+		ipFilterFile        string
+		ipFilterCIDRs       cidrList
 		showVersion         bool
 	)
 	fs.StringVar(&dataDir, "data-dir", "", "Override XDG data directory")
@@ -65,6 +81,12 @@ func run(args []string) error {
 	fs.StringVar(&metricsAddr, "metrics-addr", "", "Optional loopback-only Prometheus /metrics listen address (e.g. 127.0.0.1:17422)")
 	fs.StringVar(&portMapping, "port-mapping", "", "Port mapping strategy: auto, upnp, natpmp, or off (default: config.toml/auto)")
 	fs.IntVar(&portMappingLease, "port-mapping-lease-seconds", 0, "Requested UPnP/NAT-PMP mapping lease in seconds (default: config.toml/3600, valid 60-86400)")
+	fs.StringVar(&proxyURL, "proxy-url", "", "Egress proxy URL: socks5://, socks5h:// or http:// (no inline credentials)")
+	fs.BoolVar(&proxyKillSwitch, "proxy-kill-switch", false, "Fail closed when the proxy is unavailable (no direct fallback)")
+	fs.BoolVar(&proxyAllowInbound, "proxy-allow-inbound", false, "Keep port mapping enabled while proxied (inbound stays direct)")
+	fs.StringVar(&ipFilterMode, "ip-filter-mode", "", "Peer IP filter mode: off, deny, or allow")
+	fs.StringVar(&ipFilterFile, "ip-filter-file", "", "Peer IP filter CIDR file path")
+	fs.Var(&ipFilterCIDRs, "ip-filter-cidr", "Peer IP filter CIDR (repeatable)")
 	fs.BoolVar(&enableStremioBridge, "enable-stremio-bridge", false, "Enable opt-in loopback-only Stremio Addon Protocol v3 HTTP bridge")
 	fs.StringVar(&stremioToken, "stremio-token", "", "Optional high-entropy token for Stremio bridge (auto-generated if empty)")
 	fs.BoolVar(&showVersion, "version", false, "Print build version and exit")
@@ -100,6 +122,12 @@ func run(args []string) error {
 		MetricsAddr:             metricsAddr,
 		PortMapping:             portMapping,
 		PortMappingLeaseSeconds: portMappingLease,
+		ProxyURL:                proxyURL,
+		ProxyKillSwitch:         proxyKillSwitch,
+		ProxyAllowInbound:       proxyAllowInbound,
+		IPFilterMode:            ipFilterMode,
+		IPFilterCIDRs:           ipFilterCIDRs,
+		IPFilterFile:            ipFilterFile,
 		EnableStremioBridge:     enableStremioBridge,
 		StremioToken:            stremioToken,
 		Logger:                  logger,

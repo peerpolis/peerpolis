@@ -355,12 +355,14 @@ func (g *BandwidthGovernor) WrapWriter(ctx context.Context, w io.Writer) io.Writ
 }
 
 // WrapTCPTransport constructs a standard go-libp2p TCP transport wrapped with dynamic stream rate limiting.
+// Extra tcp.Option values (for example the exclusive M33 proxy dialer) are passed through.
 func (g *BandwidthGovernor) WrapTCPTransport(
 	upgrader transport.Upgrader,
 	rcmgr libp2pnet.ResourceManager,
 	sharedTCP *tcpreuse.ConnMgr,
+	opts ...tcp.Option,
 ) (transport.Transport, error) {
-	inner, err := tcp.NewTCPTransport(upgrader, rcmgr, sharedTCP)
+	inner, err := tcp.NewTCPTransport(upgrader, rcmgr, sharedTCP, opts...)
 	if err != nil {
 		return nil, err
 	}

@@ -76,6 +76,12 @@ service DaemonService {
   // Milestone 8: Production NAT Traversal, Bandwidth Governance, Storage Hygiene & Diagnostics
   rpc GetBandwidthPolicy(GetBandwidthPolicyRequest) returns (GetBandwidthPolicyResponse);
   rpc SetBandwidthPolicy(SetBandwidthPolicyRequest) returns (SetBandwidthPolicyResponse);
+
+  // Core M33: P2P network controls & transfer governance
+  rpc GetNetworkPolicy(GetNetworkPolicyRequest) returns (GetNetworkPolicyResponse);
+  rpc SetNetworkPolicy(SetNetworkPolicyRequest) returns (SetNetworkPolicyResponse);
+  rpc SetSwarmSeedGoal(SetSwarmSeedGoalRequest) returns (SetSwarmSeedGoalResponse);
+  rpc ReloadNetworkFilter(ReloadNetworkFilterRequest) returns (ReloadNetworkFilterResponse);
   rpc GetDiagnostics(GetDiagnosticsRequest) returns (GetDiagnosticsResponse);
   rpc RunStorageGC(RunStorageGCRequest) returns (RunStorageGCResponse);
   rpc RunIntegrityAudit(RunIntegrityAuditRequest) returns (RunIntegrityAuditResponse);
@@ -331,6 +337,14 @@ message SwarmStatus {
   bool complete = 11;
   uint64 bytes_uploaded = 12;
   uint64 bytes_downloaded = 13;
+  // Core M33 seed goals (session-scoped).
+  bool   paused = 14;
+  string pause_reason = 15;        // ratio_goal | time_goal | user
+  double seed_ratio = 16;
+  bool   ratio_defined = 17;
+  uint64 seeding_seconds = 18;
+  double seed_goal_ratio = 19;
+  uint64 seed_goal_seconds = 20;
 }
 
 message AddShareRequest {
@@ -892,6 +906,148 @@ message BandwidthPolicy {
   uint64 effective_download_bps = 5;      // Read-only computed active download cap
   string active_window_label = 6;         // Read-only active window label or "global"
   int64 updated_at = 7;                   // Unix timestamp (seconds)
+  // Core M33 limit classes. 0 = unlimited; a non-zero upload value must be >= 16384
+  // (Public Reciprocity floor). SetNetworkPolicy writes these; SetBandwidthPolicy
+  // keeps legacy semantics and never clears them.
+  uint64 per_transfer_upload_bps = 8;
+  uint64 per_transfer_download_bps = 9;
+  uint64 per_peer_upload_bps = 10;
+  uint64 per_peer_download_bps = 11;
+}
+
+// ==========================================
+// Core M33: P2P Network Controls & Transfer Governance
+// ==========================================
+
+message PlaneBandwidth {
+  string plane = 1;        // "private" | "public"
+  uint64 upload_bps = 2;
+  uint64 download_bps = 3;
+}
+
+message ProxyPolicy {
+  bool   enabled = 1;
+  // READ-ONLY and always redacted to scheme://host:port (never userinfo, path,
+  // query, or fragment). Setting it accepts socks5://, socks5h:// or http://.
+  string url = 2;
+  // READ-ONLY: whether a proxy account is configured. The credential itself is
+  // never returned by any RPC.
+  bool   credentials_configured = 3;
+  bool   kill_switch = 4;
+  bool   auto_recover = 5;
+  bool   disable_ipv6_targets = 6;
+  bool   allow_inbound = 7;
+  // READ-ONLY: unconfigured | starting | healthy | degraded | down | bypass
+  string state = 8;
+  // WRITE-ONLY (SetNetworkPolicy only): kept in memory for the daemon session and
+  // never persisted, logged, or returned. Use [network.proxy].password_file for
+  // an at-rest credential.
+  optional string password = 9;
+  // WRITE-ONLY (SetNetworkPolicy only): replaces the in-memory account name.
+  optional string username = 10;
+}
+
+message IPFilterPolicy {
+  string mode = 1;                 // off | deny | allow
+  repeated string cidrs = 2;
+  string file = 3;
+  uint32 reload_seconds = 4;
+  // READ-ONLY
+  uint32 loaded_entries = 5;
+  int64  loaded_at = 6;
+  string last_error = 7;
+  string applies_to = 8;           // always "new_connections"
+}
+
+message SeedGoalPolicy {
+  bool   enabled = 1;
+  string mode = 2;                 // ratio | time | either | both
+  double ratio = 3;                // 0 = no ratio goal
+  uint64 time_seconds = 4;         // 0 = no time goal
+}
+
+message OpenQueuePolicy {
+  uint32 max_wait_ms = 1;
+  uint32 max_depth = 2;
+}
+
+message NetworkPolicy {
+  BandwidthPolicy bandwidth = 1;
+  ProxyPolicy     proxy = 2;
+  IPFilterPolicy  ip_filter = 3;
+  SeedGoalPolicy  seed_goals = 4;
+  OpenQueuePolicy open_queue = 5;
+  repeated PlaneBandwidth planes = 6;
+  // READ-ONLY effective global values with the active schedule window applied.
+  uint64 effective_upload_bps = 7;
+  uint64 effective_download_bps = 8;
+  string active_window_label = 9;
+  int64  updated_at = 10;
+}
+
+message SwarmQueueDepth {
+  string info_hash = 1;
+  uint32 open = 2;
+  uint32 pending = 3;
+  uint32 waiting = 4;
+  uint32 limit = 5;
+  int64  oldest_wait_ms = 6;
+}
+
+message NetworkStatus {
+  string proxy_state = 1;
+  int64  proxy_last_probe_at = 2;
+  uint32 proxy_consecutive_failures = 3;
+  repeated string unsupported_transports_disabled = 4;
+  uint32 open_queue_depth = 5;
+  uint32 open_queue_waiters = 6;
+  repeated SwarmQueueDepth queue = 7;
+  uint64 filtered_outbound_total = 8;
+  uint64 filtered_inbound_total = 9;
+  uint64 kill_switch_blocks_total = 10;
+  uint64 proxy_dials_total = 11;
+  uint64 proxy_dial_failures_total = 12;
+  uint64 seed_goal_hits_total = 13;
+  uint32 paused_swarms = 14;
+  // M33 reports false: anacrolix/torrent v1.63.0 exposes only client-wide rate
+  // limiters, so a per-transfer speed cap cannot be enforced on the public
+  // BitTorrent piece pipeline. Per-peer caps are enforced.
+  bool   per_transfer_enforced_on_public_plane = 15;
+}
+
+message GetNetworkPolicyRequest {}
+
+message GetNetworkPolicyResponse {
+  NetworkPolicy policy = 1;
+}
+
+message SetNetworkPolicyRequest {
+  NetworkPolicy policy = 1;
+}
+
+message SetNetworkPolicyResponse {
+  NetworkPolicy policy = 1;
+}
+
+message SetSwarmSeedGoalRequest {
+  // Canonical lowercase hex (40-char v1 or 64-char v2).
+  string info_hash = 1;
+  string group_id = 2;
+  optional double ratio = 3;
+  optional uint64 time_seconds = 4;
+  optional string mode = 5;
+  bool clear_override = 6;
+  bool resume = 7;
+}
+
+message SetSwarmSeedGoalResponse {
+  NetworkPolicy policy = 1;
+}
+
+message ReloadNetworkFilterRequest {}
+
+message ReloadNetworkFilterResponse {
+  IPFilterPolicy ip_filter = 1;
 }
 
 message GetBandwidthPolicyRequest {}
@@ -1310,6 +1466,9 @@ message GetDiagnosticsResponse {
   int64  library_audit_at              = 33;
   uint64 library_audit_orphans         = 34;
   uint64 library_audit_reclaimed_bytes = 35;
+  // Core M33: effective network policy (redacted) and live control counters.
+  NetworkPolicy network_policy = 36;
+  NetworkStatus network_status = 37;
 }
 
 message RunStorageGCRequest {
@@ -1450,6 +1609,9 @@ message TransferStatus {
   uint32 peers = 15;
   string error_message = 16;       // Sanitized; never raw URLs, paths, query strings, or headers
   int64 updated_at_ms = 17;
+  // Core M33: the backing swarm is paused by a seed goal.
+  bool   paused = 18;
+  string pause_reason = 19;
 }
 
 message OpenDebridPublicStreamRequest {
@@ -1462,6 +1624,11 @@ message OpenDebridPublicStreamRequest {
   string https_url = 7;
   string mime_type = 8;
   map<string, string> http_headers = 9;
+  // Core M33: bounded wait for a per-torrent open slot instead of an immediate
+  // refusal. Absent = daemon policy ([transfer.open_queue].max_wait_ms);
+  // 0 = never wait (the M28.3 immediate RESOURCE_EXHAUSTED behaviour);
+  // N > 0 = wait at most min(N, daemon max) milliseconds.
+  optional uint32 wait_for_slot_ms = 10;
 }
 
 message OpenDebridPublicStreamResponse {

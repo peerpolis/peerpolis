@@ -7,6 +7,75 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-10
+
+### Milestone
+- [Core M33 — P2P Network Controls & Transfer Governance](SPEC.md#milestone-33-core-repo-p2p-network-controls--transfer-governance)
+
+### Added
+- **Composable limits.** A four-class model (`global` -> `plane` -> `transfer` -> `peer`)
+  whose effective value is the minimum of every non-zero cap in the chain, with the
+  16 KiB/s Public Reciprocity floor applied after the minimum. Per-peer caps are enforced
+  byte-for-byte on every accepted and dialed BitTorrent connection through a daemon-owned
+  paced `net.Conn`; the global `BandwidthGovernor` remains the only schedule evaluator.
+- **Bounded FIFO wait queue for the M28.3 open cap.** `OpenDebridPublicStream` now accepts
+  an optional `wait_for_slot_ms`: absent uses the daemon policy (`[transfer.open_queue]`,
+  5 s / depth 64), `0` keeps the exact M28.3 immediate refusal, `N` waits at most
+  `min(N, max)` milliseconds. Grants are FIFO reservations taken under the swarm mutex, so
+  a newcomer can never steal a freed slot; cancellation never leaks a reservation.
+- **Seed ratio/time goals that pause without dropping.** Session-scoped goals
+  (`[transfer.seed_goals]`, `SetSwarmSeedGoal`) stop upload via
+  `torrent.DisallowDataUpload` only on a complete swarm with no local reader, keep the
+  torrent and its connections, report `paused`/`pause_reason`/`seed_ratio` truthfully, and
+  resume on a raised or cleared goal. A swarm that becomes incomplete resumes immediately:
+  M33 can never produce a leech-only public swarm. An incomplete swarm is never paused.
+- **SOCKS5/HTTP-CONNECT egress proxy with a fail-closed kill switch.**
+  `[network.proxy]` proxies tracker HTTP(S)/WS dials, public peer TCP, the private plane's
+  authenticated libp2p streams, and the libp2p TCP transport (the exclusive
+  `tcp.WithDialerForAddr` hook). Mainline DHT, uTP, QUIC, mDNS, webseeds, port mapping and
+  `udp://` trackers are disabled while proxied because they cannot traverse the tunnel; the
+  effective plan is reported in `NetworkStatus.unsupported_transports_disabled`. When the
+  proxy is down and the kill switch is armed, every plane refuses to dial and no direct
+  socket is ever created. Inbound TCP, relayed inbound and the daemon's own
+  Debrid/archive/YouTube HTTPS are explicitly **not** proxied and are documented as such.
+- **CIDR allow/deny IP filter with live reload.** Applied through the anacrolix blocklist
+  (before a peer is added, before an outbound dial, and on inbound accept) plus a libp2p
+  `ConnectionGater` and an accept-time pre-filter, so a blocked range cannot connect in
+  either direction. Loopback is always allowed because ISOLATED peers are mapped onto
+  127.x. Reloading swaps an atomic snapshot: no client rebuild, no dropped swarm. Filtering
+  applies to new connection decisions only.
+- **Additive API and CLI.** `GetNetworkPolicy`, `SetNetworkPolicy`, `SetSwarmSeedGoal`,
+  `ReloadNetworkFilter`; `GetDiagnostics` fields 36 (`network_policy`) and 37
+  (`network_status`); `SwarmStatus` fields 14-20 and `TransferStatus` fields 18-19 for
+  truthful pause reporting; `peerpolis-cli network show|set|status|queue|filter|proxy|seed`;
+  and `peerpolis_network_*` Prometheus families.
+- **Credentials are never readable.** A proxy password can come from a 0600
+  `[network.proxy].password_file` or a write-only `SetNetworkPolicy` field kept in memory
+  for the session. The proxy URL is always redacted to `scheme://host:port`, inline
+  credentials are rejected, and no RPC, log line, diagnostic or metric ever carries the
+  secret.
+
+### Changed
+- The daemon probes the configured proxy once, bounded, **before** the host and the
+  BitTorrent clients receive a dialer, so no swarm work can start while the proxy state is
+  unknown.
+- While a proxy is configured, the private plane no longer creates or uses a direct TCP
+  listener or direct dial fallback, and the control plane registers TCP only.
+- `SetBandwidthPolicy` keeps its legacy field semantics: it never clears the new
+  per-transfer/per-peer caps, so an older client cannot wipe an M33 policy.
+
+### Verification
+- `TestM33PerTransferLimitComposesWithGlobal`, `TestM33WaitQueueFairAndCancellable`,
+  `TestM33SeedGoalPausesWithoutDropping`, `TestM33ProxyTransportFailsClosed`,
+  `TestM33IPFilterBlocksBeforeDial`, `TestM33KillSwitchNeverFallsBackToDirect`,
+  `TestM33PolicyIsRedactedInDiagnostics` plus the hermetic SOCKS5/CONNECT wire tests, the
+  filter-reload, pacing, config-matrix, backward-compatibility, live-application, metrics
+  redaction and no-new-migration guards.
+- `CGO_ENABLED=0 go build ./...`, `CGO_ENABLED=0 go test ./...`, `go test -race`, `go vet`,
+  `make proto-check`, `make version-check`, `make verify`. No SQLite migration was added.
+
+## [Unreleased]
+
 ### Documentation
 
 - Registered Milestones **33** (P2P network controls and transfer governance),

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	ppnet "github.com/peerpolis/peerpolis/internal/network"
 )
 
 const (
@@ -25,6 +26,23 @@ const (
 	DefaultUltrapeerQueryTTL uint32 = 3
 	// DefaultLargeGroupPeerThreshold is the peer count threshold above which non-public groups enable Ultrapeer routing.
 	DefaultLargeGroupPeerThreshold = 5000
+
+	// Core M33 defaults. Proxy and filter are off; transfer limits are unlimited
+	// and seed goals are disabled, so an untouched config keeps M0-M32 behaviour.
+	DefaultProxyHealthIntervalSeconds = 5
+	DefaultProxyHealthTimeoutSeconds  = 2
+	DefaultProxyFailureThreshold      = 3
+	DefaultProxyRecoverBackoffSeconds = 30
+	DefaultOpenQueueMaxWaitMS         = 5000
+	DefaultOpenQueueMaxDepth          = 64
+	MaxOpenQueueMaxWaitMS             = 120000
+	MaxOpenQueueMaxDepth              = 1024
+	MaxFilterReloadSeconds            = 3600
+	MinProxyHealthIntervalSeconds     = 1
+	MaxProxyHealthIntervalSeconds     = 300
+	MinProxyHealthTimeoutSeconds      = 1
+	MaxProxyHealthTimeoutSeconds      = 60
+	MaxProxyFailureThreshold          = 20
 )
 
 // Paths holds all XDG-compliant filesystem locations defined in SPEC.md Section 5.1.
@@ -380,6 +398,7 @@ type Config struct {
 	DataPlane DataPlaneConfig `toml:"data_plane"`
 	Search    SearchConfig    `toml:"search"`
 	Network   NetworkConfig   `toml:"network"`
+	Transfer  TransferConfig  `toml:"transfer"`
 	Seedbox   SeedboxConfig   `toml:"seedbox"`
 	Stremio   StremioConfig   `toml:"stremio"`
 	Source    SourceConfig    `toml:"source"`
@@ -395,6 +414,7 @@ func (c *Config) Normalize() {
 		c.Storage.PerGroupPoolCaps = map[string]uint64{}
 	}
 	c.Network.Normalize()
+	c.Transfer.Normalize()
 	c.Source.Normalize()
 	c.Library.Normalize()
 	c.Archive.Normalize()
@@ -405,6 +425,9 @@ func (c *Config) Normalize() {
 // Validate checks all config sections and cross-section invariants.
 func (c Config) Validate() error {
 	if err := c.Network.Validate(); err != nil {
+		return err
+	}
+	if err := c.Transfer.Validate(); err != nil {
 		return err
 	}
 	if err := c.Source.Validate(); err != nil {
@@ -750,6 +773,80 @@ func (c SourceConfig) Validate() error {
 
 // NetworkConfig configures NAT traversal relays, DHT bootstrap peers, optional
 // loopback metrics, and Milestone 16 port mapping.
+// ProxyConfig configures the Core M33 SOCKS5/HTTP egress proxy. Off by default:
+// a daemon with proxy.enabled=false behaves exactly as it did before M33.
+type ProxyConfig struct {
+	// Enabled decides client/transport construction, so changing it requires a restart.
+	Enabled bool `toml:"enabled"`
+	// URL is socks5://, socks5h:// or http://. Inline credentials are rejected.
+	URL string `toml:"url"`
+	// Username is the proxy account name (not a secret).
+	Username string `toml:"username"`
+	// PasswordFile is a 0600 file whose first line is the proxy password. It is
+	// the only at-rest credential and it is never logged or returned by an RPC.
+	PasswordFile string `toml:"password_file"`
+	// KillSwitch makes proxy unavailability fail closed on every plane.
+	KillSwitch bool `toml:"kill_switch"`
+	// AutoRecover re-arms automatically after a successful health probe.
+	AutoRecover bool `toml:"auto_recover"`
+	// DisableIPv6Targets refuses IPv6 peer targets (recommended with an IPv4 proxy).
+	DisableIPv6Targets bool `toml:"disable_ipv6_targets"`
+	// AllowInbound keeps UPnP/NAT-PMP port mapping enabled while proxied.
+	AllowInbound             bool   `toml:"allow_inbound"`
+	HealthIntervalSeconds    uint32 `toml:"health_interval_seconds"`
+	HealthTimeoutSeconds     uint32 `toml:"health_timeout_seconds"`
+	FailureThreshold         uint32 `toml:"failure_threshold"`
+	RecoverBackoffMaxSeconds uint32 `toml:"recover_backoff_max_seconds"`
+	ProbeTarget              string `toml:"probe_target"`
+}
+
+// IPFilterConfig configures the Core M33 CIDR allow/deny filter.
+type IPFilterConfig struct {
+	// Mode is off (default), deny, or allow.
+	Mode string `toml:"mode"`
+	// CIDRs is an inline prefix list.
+	CIDRs []string `toml:"cidrs"`
+	// File is an optional CIDR file (one prefix per line, '#' comments).
+	File string `toml:"file"`
+	// ReloadSeconds re-reads File on a cadence; 0 = manual reload only.
+	ReloadSeconds uint32 `toml:"reload_seconds"`
+}
+
+// TransferLimitsConfig configures the Core M33 per-transfer/per-peer/per-plane caps.
+// Every value is 0 (unlimited) by default and, when non-zero, must respect the
+// 16 KiB/s upload floor.
+type TransferLimitsConfig struct {
+	PerTransferUploadBps   uint64 `toml:"per_transfer_upload_bps"`
+	PerTransferDownloadBps uint64 `toml:"per_transfer_download_bps"`
+	PerPeerUploadBps       uint64 `toml:"per_peer_upload_bps"`
+	PerPeerDownloadBps     uint64 `toml:"per_peer_download_bps"`
+	PrivateUploadBps       uint64 `toml:"private_upload_bps"`
+	PrivateDownloadBps     uint64 `toml:"private_download_bps"`
+	PublicUploadBps        uint64 `toml:"public_upload_bps"`
+	PublicDownloadBps      uint64 `toml:"public_download_bps"`
+}
+
+// OpenQueueConfig configures the Core M33 bounded wait for the M28.3 open cap.
+type OpenQueueConfig struct {
+	MaxWaitMS uint32 `toml:"max_wait_ms"`
+	MaxDepth  uint32 `toml:"max_depth"`
+}
+
+// SeedGoalsConfig configures the Core M33 session seed ratio/time goals.
+type SeedGoalsConfig struct {
+	Enabled     bool    `toml:"enabled"`
+	Mode        string  `toml:"mode"`
+	Ratio       float64 `toml:"ratio"`
+	TimeSeconds uint64  `toml:"time_seconds"`
+}
+
+// TransferConfig groups the Core M33 transfer-governance settings.
+type TransferConfig struct {
+	Limits    TransferLimitsConfig `toml:"limits"`
+	OpenQueue OpenQueueConfig      `toml:"open_queue"`
+	SeedGoals SeedGoalsConfig      `toml:"seed_goals"`
+}
+
 type NetworkConfig struct {
 	RelayAddrs     []string `toml:"relay_addrs"`
 	BootstrapPeers []string `toml:"bootstrap_peers"`
@@ -761,6 +858,9 @@ type NetworkConfig struct {
 	// PortMappingLeaseSeconds is the requested mapping lease (default 3600,
 	// valid 60..86400; 0 = default). Gateways may report a shorter lifetime.
 	PortMappingLeaseSeconds int `toml:"port_mapping_lease_seconds"`
+	// Core M33 egress controls.
+	Proxy  ProxyConfig    `toml:"proxy"`
+	Filter IPFilterConfig `toml:"filter"`
 }
 
 const (
@@ -775,7 +875,7 @@ const (
 )
 
 // Normalize trims and lowercases the mapping mode (empty = auto) and maps a
-// zero lease to the default.
+// zero lease to the default. It also applies the Core M33 proxy/filter defaults.
 func (c *NetworkConfig) Normalize() {
 	mode := strings.ToLower(strings.TrimSpace(c.PortMapping))
 	if mode == "" {
@@ -785,6 +885,55 @@ func (c *NetworkConfig) Normalize() {
 	if c.PortMappingLeaseSeconds == 0 {
 		c.PortMappingLeaseSeconds = DefaultPortMappingLeaseSeconds
 	}
+	c.Proxy.Normalize()
+	c.Filter.Normalize()
+}
+
+// Normalize applies the Core M33 proxy defaults.
+func (c *ProxyConfig) Normalize() {
+	c.URL = strings.TrimSpace(c.URL)
+	c.Username = strings.TrimSpace(c.Username)
+	c.PasswordFile = strings.TrimSpace(c.PasswordFile)
+	c.ProbeTarget = strings.TrimSpace(c.ProbeTarget)
+	if c.HealthIntervalSeconds == 0 {
+		c.HealthIntervalSeconds = DefaultProxyHealthIntervalSeconds
+	}
+	if c.HealthTimeoutSeconds == 0 {
+		c.HealthTimeoutSeconds = DefaultProxyHealthTimeoutSeconds
+	}
+	if c.FailureThreshold == 0 {
+		c.FailureThreshold = DefaultProxyFailureThreshold
+	}
+	if c.RecoverBackoffMaxSeconds == 0 {
+		c.RecoverBackoffMaxSeconds = DefaultProxyRecoverBackoffSeconds
+	}
+}
+
+// Normalize applies the Core M33 filter defaults.
+func (c *IPFilterConfig) Normalize() {
+	mode, err := ppnet.ParseFilterMode(c.Mode)
+	if err != nil {
+		// Keep the raw value so Validate reports the actionable error.
+		c.Mode = strings.ToLower(strings.TrimSpace(c.Mode))
+		return
+	}
+	c.Mode = string(mode)
+	c.File = strings.TrimSpace(c.File)
+}
+
+// Normalize applies the Core M33 transfer-governance defaults.
+func (c *TransferConfig) Normalize() {
+	if c.OpenQueue.MaxWaitMS == 0 {
+		c.OpenQueue.MaxWaitMS = DefaultOpenQueueMaxWaitMS
+	}
+	if c.OpenQueue.MaxDepth == 0 {
+		c.OpenQueue.MaxDepth = DefaultOpenQueueMaxDepth
+	}
+	mode := strings.ToLower(strings.TrimSpace(c.SeedGoals.Mode))
+	if mode == "" {
+		mode = "either"
+	}
+	c.SeedGoals.Mode = mode
 }
 
 // Validate checks the normalized network settings.
@@ -797,6 +946,116 @@ func (c NetworkConfig) Validate() error {
 	if c.PortMappingLeaseSeconds < MinPortMappingLeaseSeconds || c.PortMappingLeaseSeconds > MaxPortMappingLeaseSeconds {
 		return fmt.Errorf("network.port_mapping_lease_seconds: %d out of range (expected 0 or %d..%d)",
 			c.PortMappingLeaseSeconds, MinPortMappingLeaseSeconds, MaxPortMappingLeaseSeconds)
+	}
+	if err := c.Proxy.Validate(); err != nil {
+		return err
+	}
+	return c.Filter.Validate()
+}
+
+// Validate checks the Core M33 proxy settings and their cross-field invariants.
+func (c ProxyConfig) Validate() error {
+	if c.FailureThreshold > MaxProxyFailureThreshold {
+		return fmt.Errorf("network.proxy.failure_threshold: %d out of range (expected 1..%d)", c.FailureThreshold, MaxProxyFailureThreshold)
+	}
+	if c.HealthIntervalSeconds < MinProxyHealthIntervalSeconds || c.HealthIntervalSeconds > MaxProxyHealthIntervalSeconds {
+		return fmt.Errorf("network.proxy.health_interval_seconds: %d out of range (expected %d..%d)",
+			c.HealthIntervalSeconds, MinProxyHealthIntervalSeconds, MaxProxyHealthIntervalSeconds)
+	}
+	if c.HealthTimeoutSeconds < MinProxyHealthTimeoutSeconds || c.HealthTimeoutSeconds > MaxProxyHealthTimeoutSeconds {
+		return fmt.Errorf("network.proxy.health_timeout_seconds: %d out of range (expected %d..%d)",
+			c.HealthTimeoutSeconds, MinProxyHealthTimeoutSeconds, MaxProxyHealthTimeoutSeconds)
+	}
+	if c.RecoverBackoffMaxSeconds < c.HealthIntervalSeconds {
+		return fmt.Errorf("network.proxy.recover_backoff_max_seconds: %d must be >= health_interval_seconds (%d)",
+			c.RecoverBackoffMaxSeconds, c.HealthIntervalSeconds)
+	}
+	if !c.Enabled {
+		if c.KillSwitch {
+			return errors.New("network.proxy.kill_switch: requires network.proxy.enabled=true")
+		}
+		if c.URL != "" {
+			return errors.New("network.proxy.url: set only when network.proxy.enabled=true")
+		}
+		if c.PasswordFile != "" {
+			return errors.New("network.proxy.password_file: set only when network.proxy.enabled=true")
+		}
+		return nil
+	}
+	if _, _, err := ppnet.ParseProxyURL(c.URL); err != nil {
+		return fmt.Errorf("network.proxy.url: %w", err)
+	}
+	if c.PasswordFile != "" {
+		info, err := os.Stat(c.PasswordFile)
+		if err != nil {
+			return fmt.Errorf("network.proxy.password_file: %w", err)
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			return fmt.Errorf("network.proxy.password_file: %q must not be group/world readable (chmod 600)", c.PasswordFile)
+		}
+	}
+	return nil
+}
+
+// Validate checks the Core M33 CIDR filter settings. An unparsable list or file
+// is a hard error: a daemon must never start with a filter it cannot enforce.
+func (c IPFilterConfig) Validate() error {
+	mode, err := ppnet.ParseFilterMode(c.Mode)
+	if err != nil {
+		return fmt.Errorf("network.filter.mode: %w", err)
+	}
+	if c.ReloadSeconds > MaxFilterReloadSeconds {
+		return fmt.Errorf("network.filter.reload_seconds: %d out of range (expected 0..%d)", c.ReloadSeconds, MaxFilterReloadSeconds)
+	}
+	prefixes, err := ppnet.ParseCIDRs(c.CIDRs)
+	if err != nil {
+		return fmt.Errorf("network.filter.cidrs: %w", err)
+	}
+	if c.File != "" {
+		filePrefixes, ferr := ppnet.LoadCIDRFile(c.File)
+		if ferr != nil {
+			return fmt.Errorf("network.filter.file: %w", ferr)
+		}
+		prefixes = append(prefixes, filePrefixes...)
+	}
+	if mode != ppnet.FilterOff && len(prefixes) == 0 {
+		return fmt.Errorf("network.filter: mode %q needs at least one CIDR or a file", mode)
+	}
+	return nil
+}
+
+// Validate checks the Core M33 transfer-governance settings.
+func (c TransferConfig) Validate() error {
+	limits := ppnet.Policy{
+		Planes: map[string]ppnet.Spec{
+			ppnet.PlanePrivate: {UploadBps: c.Limits.PrivateUploadBps, DownloadBps: c.Limits.PrivateDownloadBps},
+			ppnet.PlanePublic:  {UploadBps: c.Limits.PublicUploadBps, DownloadBps: c.Limits.PublicDownloadBps},
+		},
+		PerTransfer: ppnet.Spec{UploadBps: c.Limits.PerTransferUploadBps, DownloadBps: c.Limits.PerTransferDownloadBps},
+		PerPeer:     ppnet.Spec{UploadBps: c.Limits.PerPeerUploadBps, DownloadBps: c.Limits.PerPeerDownloadBps},
+	}
+	if err := limits.Validate(); err != nil {
+		return fmt.Errorf("transfer.limits: %w", err)
+	}
+	if c.OpenQueue.MaxWaitMS > MaxOpenQueueMaxWaitMS {
+		return fmt.Errorf("transfer.open_queue.max_wait_ms: %d out of range (expected 0..%d)", c.OpenQueue.MaxWaitMS, MaxOpenQueueMaxWaitMS)
+	}
+	if c.OpenQueue.MaxDepth == 0 || c.OpenQueue.MaxDepth > MaxOpenQueueMaxDepth {
+		return fmt.Errorf("transfer.open_queue.max_depth: %d out of range (expected 1..%d)", c.OpenQueue.MaxDepth, MaxOpenQueueMaxDepth)
+	}
+	switch c.SeedGoals.Mode {
+	case "ratio", "time", "either", "both":
+	default:
+		return fmt.Errorf("transfer.seed_goals.mode: invalid value %q (expected ratio, time, either, or both)", c.SeedGoals.Mode)
+	}
+	if c.SeedGoals.Ratio < 0 {
+		return fmt.Errorf("transfer.seed_goals.ratio: %v must be >= 0", c.SeedGoals.Ratio)
+	}
+	if c.SeedGoals.Enabled && c.SeedGoals.Ratio <= 0 && c.SeedGoals.TimeSeconds == 0 {
+		return errors.New("transfer.seed_goals: enabled requires ratio > 0 or time_seconds > 0")
+	}
+	if c.SeedGoals.Enabled && c.SeedGoals.Mode == "both" && (c.SeedGoals.Ratio <= 0 || c.SeedGoals.TimeSeconds == 0) {
+		return errors.New("transfer.seed_goals: mode both requires ratio > 0 and time_seconds > 0")
 	}
 	return nil
 }
@@ -905,6 +1164,19 @@ func DefaultConfig() Config {
 		Network: NetworkConfig{
 			PortMapping:             DefaultPortMappingMode,
 			PortMappingLeaseSeconds: DefaultPortMappingLeaseSeconds,
+			Proxy: ProxyConfig{
+				AutoRecover:              true,
+				DisableIPv6Targets:       true,
+				HealthIntervalSeconds:    DefaultProxyHealthIntervalSeconds,
+				HealthTimeoutSeconds:     DefaultProxyHealthTimeoutSeconds,
+				FailureThreshold:         DefaultProxyFailureThreshold,
+				RecoverBackoffMaxSeconds: DefaultProxyRecoverBackoffSeconds,
+			},
+			Filter: IPFilterConfig{Mode: string(ppnet.FilterOff)},
+		},
+		Transfer: TransferConfig{
+			OpenQueue: OpenQueueConfig{MaxWaitMS: DefaultOpenQueueMaxWaitMS, MaxDepth: DefaultOpenQueueMaxDepth},
+			SeedGoals: SeedGoalsConfig{Mode: "either"},
 		},
 		DataPlane: DataPlaneConfig{
 			PrivateDirectAddr:    "0.0.0.0:0",

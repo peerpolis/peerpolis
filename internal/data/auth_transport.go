@@ -19,6 +19,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/protocol"
+	ppnet "github.com/peerpolis/peerpolis/internal/network"
 )
 
 const (
@@ -70,7 +71,14 @@ type AuthTransportConfig struct {
 	// DirectListenAddr optionally binds a direct TCP listener guarded by the SwarmAuthToken preamble
 	// (e.g. "127.0.0.1:0"). Empty disables the direct TCP listener (libp2p /peerpolis/bt/1.0.0 only).
 	DirectListenAddr string
-	Logger           *slog.Logger
+	// ProxyOnly (Core M33) removes the direct TCP dial fallback: isolated peers are
+	// reachable only through the authenticated libp2p stream, which rides the
+	// proxied TCP transport, so a proxied daemon never dials a peer directly.
+	ProxyOnly bool
+	// Limits (Core M33) paces private-plane connections with the composed
+	// per-peer / per-transfer / per-plane / global caps. Nil keeps M2 behaviour.
+	Limits *ppnet.Limits
+	Logger *slog.Logger
 }
 
 // AuthTransport implements torrent.Dialer and torrent.Listener for privateClient, enforcing
@@ -93,6 +101,8 @@ type AuthTransport struct {
 	routesByAddr map[string]peerRoute       // key: virtualAddr.String()
 	routesByKey  map[string]*net.TCPAddr    // key: groupID + "|" + hex(infoHashV2) + "|" + peerKey
 	admissionFn  PeerAdmissionFunc
+	limits       *ppnet.Limits
+	proxyOnly    bool
 	closed       bool
 
 	nextOutID atomic.Uint32
@@ -118,6 +128,8 @@ func NewAuthTransport(libp2pHost host.Host, cfg AuthTransportConfig) (*AuthTrans
 		swarms:       make(map[string]registeredSwarm),
 		routesByAddr: make(map[string]peerRoute),
 		routesByKey:  make(map[string]*net.TCPAddr),
+		limits:       cfg.Limits,
+		proxyOnly:    cfg.ProxyOnly,
 	}
 
 	if cfg.DirectListenAddr != "" {
@@ -306,10 +318,23 @@ func (t *AuthTransport) Dial(ctx context.Context, addr string) (net.Conn, error)
 					_ = s.Reset()
 					lastErr = err
 				} else {
+					if paced := t.pacePrivateConn(conn); paced != nil {
+						return paced, nil
+					}
 					return conn, nil
 				}
 			}
 		}
+	}
+
+	// Core M33: a proxied daemon must not create a direct socket to a peer. The
+	// authenticated libp2p stream above is proxied transitively, so with ProxyOnly
+	// there is no fallback at all.
+	if t.proxyOnly {
+		if lastErr == nil {
+			lastErr = errors.New("auth transport: direct dial disabled (proxy-only mode)")
+		}
+		return nil, fmt.Errorf("%w: %s: %v", ErrUnknownRoute, addr, lastErr)
 	}
 
 	// 2. Fallback: direct TCP dial with identical SwarmAuthToken preamble.
@@ -325,17 +350,34 @@ func (t *AuthTransport) Dial(ctx context.Context, addr string) (net.Conn, error)
 			lastErr = err
 			continue
 		}
-		return &virtualAddrConn{
+		wrapped := net.Conn(&virtualAddrConn{
 			Conn:       rawConn,
 			localAddr:  t.localAdr,
 			remoteAddr: route.virtualAddr,
-		}, nil
+		})
+		if paced := t.pacePrivateConn(wrapped); paced != nil {
+			return paced, nil
+		}
+		return wrapped, nil
 	}
 
 	if lastErr == nil {
 		lastErr = errors.New("auth transport: no reachable endpoint for peer")
 	}
 	return nil, lastErr
+}
+
+// pacePrivateConn applies the composed M33 private-plane caps to one peer
+// connection. A nil result means "unlimited, use the connection unchanged".
+func (t *AuthTransport) pacePrivateConn(conn net.Conn) net.Conn {
+	if t == nil || t.limits == nil || conn == nil {
+		return nil
+	}
+	pacer := t.limits.NewConnPacer(ppnet.ClassPeer, ppnet.PlanePrivate)
+	if pacer == nil {
+		return nil
+	}
+	return pacer.Wrap(conn)
 }
 
 // Accept implements torrent.Listener for privateClient, yielding only connections that passed

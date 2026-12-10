@@ -68,6 +68,10 @@ const (
 	DaemonService_RecoverFromSocialShares_FullMethodName        = "/peerpolis.v1.DaemonService/RecoverFromSocialShares"
 	DaemonService_GetBandwidthPolicy_FullMethodName             = "/peerpolis.v1.DaemonService/GetBandwidthPolicy"
 	DaemonService_SetBandwidthPolicy_FullMethodName             = "/peerpolis.v1.DaemonService/SetBandwidthPolicy"
+	DaemonService_GetNetworkPolicy_FullMethodName               = "/peerpolis.v1.DaemonService/GetNetworkPolicy"
+	DaemonService_SetNetworkPolicy_FullMethodName               = "/peerpolis.v1.DaemonService/SetNetworkPolicy"
+	DaemonService_SetSwarmSeedGoal_FullMethodName               = "/peerpolis.v1.DaemonService/SetSwarmSeedGoal"
+	DaemonService_ReloadNetworkFilter_FullMethodName            = "/peerpolis.v1.DaemonService/ReloadNetworkFilter"
 	DaemonService_GetDiagnostics_FullMethodName                 = "/peerpolis.v1.DaemonService/GetDiagnostics"
 	DaemonService_RunStorageGC_FullMethodName                   = "/peerpolis.v1.DaemonService/RunStorageGC"
 	DaemonService_RunIntegrityAudit_FullMethodName              = "/peerpolis.v1.DaemonService/RunIntegrityAudit"
@@ -211,6 +215,11 @@ type DaemonServiceClient interface {
 	// Milestone 8: Production NAT Traversal, Bandwidth Governance, Storage Hygiene & Diagnostics
 	GetBandwidthPolicy(ctx context.Context, in *GetBandwidthPolicyRequest, opts ...grpc.CallOption) (*GetBandwidthPolicyResponse, error)
 	SetBandwidthPolicy(ctx context.Context, in *SetBandwidthPolicyRequest, opts ...grpc.CallOption) (*SetBandwidthPolicyResponse, error)
+	// Core M33: P2P network controls & transfer governance
+	GetNetworkPolicy(ctx context.Context, in *GetNetworkPolicyRequest, opts ...grpc.CallOption) (*GetNetworkPolicyResponse, error)
+	SetNetworkPolicy(ctx context.Context, in *SetNetworkPolicyRequest, opts ...grpc.CallOption) (*SetNetworkPolicyResponse, error)
+	SetSwarmSeedGoal(ctx context.Context, in *SetSwarmSeedGoalRequest, opts ...grpc.CallOption) (*SetSwarmSeedGoalResponse, error)
+	ReloadNetworkFilter(ctx context.Context, in *ReloadNetworkFilterRequest, opts ...grpc.CallOption) (*ReloadNetworkFilterResponse, error)
 	GetDiagnostics(ctx context.Context, in *GetDiagnosticsRequest, opts ...grpc.CallOption) (*GetDiagnosticsResponse, error)
 	RunStorageGC(ctx context.Context, in *RunStorageGCRequest, opts ...grpc.CallOption) (*RunStorageGCResponse, error)
 	RunIntegrityAudit(ctx context.Context, in *RunIntegrityAuditRequest, opts ...grpc.CallOption) (*RunIntegrityAuditResponse, error)
@@ -806,6 +815,46 @@ func (c *daemonServiceClient) SetBandwidthPolicy(ctx context.Context, in *SetBan
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SetBandwidthPolicyResponse)
 	err := c.cc.Invoke(ctx, DaemonService_SetBandwidthPolicy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetNetworkPolicy(ctx context.Context, in *GetNetworkPolicyRequest, opts ...grpc.CallOption) (*GetNetworkPolicyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetNetworkPolicyResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetNetworkPolicy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) SetNetworkPolicy(ctx context.Context, in *SetNetworkPolicyRequest, opts ...grpc.CallOption) (*SetNetworkPolicyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetNetworkPolicyResponse)
+	err := c.cc.Invoke(ctx, DaemonService_SetNetworkPolicy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) SetSwarmSeedGoal(ctx context.Context, in *SetSwarmSeedGoalRequest, opts ...grpc.CallOption) (*SetSwarmSeedGoalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetSwarmSeedGoalResponse)
+	err := c.cc.Invoke(ctx, DaemonService_SetSwarmSeedGoal_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ReloadNetworkFilter(ctx context.Context, in *ReloadNetworkFilterRequest, opts ...grpc.CallOption) (*ReloadNetworkFilterResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReloadNetworkFilterResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ReloadNetworkFilter_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1673,6 +1722,11 @@ type DaemonServiceServer interface {
 	// Milestone 8: Production NAT Traversal, Bandwidth Governance, Storage Hygiene & Diagnostics
 	GetBandwidthPolicy(context.Context, *GetBandwidthPolicyRequest) (*GetBandwidthPolicyResponse, error)
 	SetBandwidthPolicy(context.Context, *SetBandwidthPolicyRequest) (*SetBandwidthPolicyResponse, error)
+	// Core M33: P2P network controls & transfer governance
+	GetNetworkPolicy(context.Context, *GetNetworkPolicyRequest) (*GetNetworkPolicyResponse, error)
+	SetNetworkPolicy(context.Context, *SetNetworkPolicyRequest) (*SetNetworkPolicyResponse, error)
+	SetSwarmSeedGoal(context.Context, *SetSwarmSeedGoalRequest) (*SetSwarmSeedGoalResponse, error)
+	ReloadNetworkFilter(context.Context, *ReloadNetworkFilterRequest) (*ReloadNetworkFilterResponse, error)
 	GetDiagnostics(context.Context, *GetDiagnosticsRequest) (*GetDiagnosticsResponse, error)
 	RunStorageGC(context.Context, *RunStorageGCRequest) (*RunStorageGCResponse, error)
 	RunIntegrityAudit(context.Context, *RunIntegrityAuditRequest) (*RunIntegrityAuditResponse, error)
@@ -1921,6 +1975,18 @@ func (UnimplementedDaemonServiceServer) GetBandwidthPolicy(context.Context, *Get
 }
 func (UnimplementedDaemonServiceServer) SetBandwidthPolicy(context.Context, *SetBandwidthPolicyRequest) (*SetBandwidthPolicyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetBandwidthPolicy not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetNetworkPolicy(context.Context, *GetNetworkPolicyRequest) (*GetNetworkPolicyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetNetworkPolicy not implemented")
+}
+func (UnimplementedDaemonServiceServer) SetNetworkPolicy(context.Context, *SetNetworkPolicyRequest) (*SetNetworkPolicyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetNetworkPolicy not implemented")
+}
+func (UnimplementedDaemonServiceServer) SetSwarmSeedGoal(context.Context, *SetSwarmSeedGoalRequest) (*SetSwarmSeedGoalResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetSwarmSeedGoal not implemented")
+}
+func (UnimplementedDaemonServiceServer) ReloadNetworkFilter(context.Context, *ReloadNetworkFilterRequest) (*ReloadNetworkFilterResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReloadNetworkFilter not implemented")
 }
 func (UnimplementedDaemonServiceServer) GetDiagnostics(context.Context, *GetDiagnosticsRequest) (*GetDiagnosticsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetDiagnostics not implemented")
@@ -3039,6 +3105,78 @@ func _DaemonService_SetBandwidthPolicy_Handler(srv interface{}, ctx context.Cont
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(DaemonServiceServer).SetBandwidthPolicy(ctx, req.(*SetBandwidthPolicyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetNetworkPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetNetworkPolicyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetNetworkPolicy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetNetworkPolicy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetNetworkPolicy(ctx, req.(*GetNetworkPolicyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_SetNetworkPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetNetworkPolicyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).SetNetworkPolicy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_SetNetworkPolicy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).SetNetworkPolicy(ctx, req.(*SetNetworkPolicyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_SetSwarmSeedGoal_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetSwarmSeedGoalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).SetSwarmSeedGoal(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_SetSwarmSeedGoal_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).SetSwarmSeedGoal(ctx, req.(*SetSwarmSeedGoalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ReloadNetworkFilter_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReloadNetworkFilterRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ReloadNetworkFilter(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ReloadNetworkFilter_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ReloadNetworkFilter(ctx, req.(*ReloadNetworkFilterRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -4556,6 +4694,22 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetBandwidthPolicy",
 			Handler:    _DaemonService_SetBandwidthPolicy_Handler,
+		},
+		{
+			MethodName: "GetNetworkPolicy",
+			Handler:    _DaemonService_GetNetworkPolicy_Handler,
+		},
+		{
+			MethodName: "SetNetworkPolicy",
+			Handler:    _DaemonService_SetNetworkPolicy_Handler,
+		},
+		{
+			MethodName: "SetSwarmSeedGoal",
+			Handler:    _DaemonService_SetSwarmSeedGoal_Handler,
+		},
+		{
+			MethodName: "ReloadNetworkFilter",
+			Handler:    _DaemonService_ReloadNetworkFilter_Handler,
 		},
 		{
 			MethodName: "GetDiagnostics",

@@ -74,6 +74,14 @@ type Config struct {
 	LargeGroupPeerThreshold int
 	QueryTTL                uint32
 
+	// Core M33 egress-control overrides (empty = config.toml value).
+	ProxyURL          string
+	ProxyKillSwitch   bool
+	ProxyAllowInbound bool
+	IPFilterMode      string
+	IPFilterCIDRs     []string
+	IPFilterFile      string
+
 	// Milestone 16: optional UPnP-IGD / NAT-PMP port mapping. PortMapping
 	// overrides config.toml network.port_mapping (auto|upnp|natpmp|off; empty =
 	// config file/default). PortMappingLeaseSeconds overrides the requested

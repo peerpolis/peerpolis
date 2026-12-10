@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -366,6 +367,9 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 ) (*ExternalPublicStreamInfo, error) {
 	if fileIndex < 0 {
 		return nil, fmt.Errorf("%w: negative file_index %d", ErrInvalidFileIndex, fileIndex)
+	}
+	if err := e.EgressAllowed(); err != nil {
+		return nil, err
 	}
 	parsed, err := e.parseExternalTorrentSpec(req)
 	if err != nil {
@@ -1017,7 +1021,57 @@ func (e *SwarmEngine) parseExternalTorrentSpec(req ExternalTorrentRequest) (*par
 	if suppressedFallback {
 		parsed.suppressedFallbackTrackers = append([]string(nil), e.extraTrackers...)
 	}
+	// Core M33: a proxied daemon cannot carry UDP, so any udp:// tracker is dropped
+	// from every tier before it can be announced. Announcing it would send a direct
+	// UDP packet from the user's real address, which is exactly the leak the proxy
+	// exists to prevent.
+	e.dropUnproxyableTrackers(parsed)
 	return parsed, nil
+}
+
+// dropUnproxyableTrackers removes tracker URLs whose transport cannot be proxied.
+// It is a no-op unless the M33 proxy is active.
+func (e *SwarmEngine) dropUnproxyableTrackers(parsed *parsedExternalTorrent) {
+	if e == nil || parsed == nil || e.proxy == nil || !e.proxy.Enabled() {
+		return
+	}
+	filter := func(tiers [][]string) [][]string {
+		out := make([][]string, 0, len(tiers))
+		for _, tier := range tiers {
+			kept := make([]string, 0, len(tier))
+			for _, raw := range tier {
+				if isUnproxyableTrackerURL(raw) {
+					continue
+				}
+				kept = append(kept, raw)
+			}
+			if len(kept) > 0 {
+				out = append(out, kept)
+			}
+		}
+		return out
+	}
+	parsed.specTrackerTiers = filter(parsed.specTrackerTiers)
+	parsed.cachedMetainfoTrackerTiers = filter(parsed.cachedMetainfoTrackerTiers)
+	parsed.fallbackTrackerTiers = filter(parsed.fallbackTrackerTiers)
+	keptRequest := make([]string, 0, len(parsed.requestTrackers))
+	for _, raw := range parsed.requestTrackers {
+		if isUnproxyableTrackerURL(raw) {
+			continue
+		}
+		keptRequest = append(keptRequest, raw)
+	}
+	parsed.requestTrackers = keptRequest
+}
+
+// isUnproxyableTrackerURL reports whether a tracker URL uses UDP, which a SOCKS5
+// or HTTP CONNECT tunnel cannot carry.
+func isUnproxyableTrackerURL(raw string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(parsed.Scheme, "udp")
 }
 
 // loadCachedMetainfoTrackerTiers returns tracker tiers from locally cached

@@ -41,6 +41,12 @@ type BTListenerTrace struct {
 	inner net.Listener
 	now   func() time.Time
 
+	// Core M33: gate decides whether a just-accepted peer may proceed, and wrap
+	// paces the connection. Both are optional and set after construction so the
+	// accept ring keeps recording every TCP handshake (M16.1 unaffected).
+	gate func(netip.Addr) bool
+	wrap func(net.Conn) net.Conn
+
 	mu      sync.Mutex
 	records []BTListenerAccept // ring
 	next    int
@@ -65,19 +71,84 @@ func NewBTListenerTraceWithClock(inner net.Listener, now func() time.Time) *BTLi
 	}
 }
 
-// Accept records the accepted connection's endpoints, then returns it
-// unchanged. Recording happens before anacrolix can reject or close the
-// connection, so a completed TCP handshake is observable even when the BT
-// client itself is not interested in the peer.
+// SetGate installs the Core M33 inbound gate (IP filter + kill switch). A nil
+// gate accepts everything, preserving pre-M33 behaviour.
+func (t *BTListenerTrace) SetGate(gate func(netip.Addr) bool) {
+	if t == nil {
+		return
+	}
+	t.gate = gate
+}
+
+// SetWrap installs the Core M33 per-peer pacer applied to accepted connections.
+func (t *BTListenerTrace) SetWrap(wrap func(net.Conn) net.Conn) {
+	if t == nil {
+		return
+	}
+	t.wrap = wrap
+}
+
+// Accept records the accepted connection's endpoints, then returns it unchanged.
+// Recording happens before anacrolix can reject or close the connection, so a
+// completed TCP handshake is observable even when the BT client itself is not
+// interested in the peer.
+//
+// Core M33: a gated peer is closed before any BitTorrent byte is read and the
+// loop continues, so the listener contract (and the M16.1 accept ring) is
+// unchanged while a filtered or kill-switched connection never reaches the client.
 func (t *BTListenerTrace) Accept() (net.Conn, error) {
-	conn, err := t.inner.Accept()
-	if err != nil {
-		return conn, err
-	}
-	if conn != nil {
+	for {
+		conn, err := t.inner.Accept()
+		if err != nil {
+			return conn, err
+		}
+		if conn == nil {
+			return nil, nil
+		}
 		t.record(conn)
+		if t.gate != nil {
+			if ip, ok := remoteAddrIP(conn); ok && !t.gate(ip) {
+				_ = conn.Close()
+				continue
+			}
+		}
+		if t.wrap != nil {
+			if wrapped := t.wrap(conn); wrapped != nil {
+				return wrapped, nil
+			}
+		}
+		return conn, nil
 	}
-	return conn, nil
+}
+
+// remoteAddrIP extracts the remote address of an accepted connection.
+func remoteAddrIP(conn net.Conn) (netip.Addr, bool) {
+	addr := conn.RemoteAddr()
+	if addr == nil {
+		return netip.Addr{}, false
+	}
+	if tcp, ok := addr.(*net.TCPAddr); ok && tcp != nil {
+		ip, ok := netip.AddrFromSlice(tcp.IP)
+		if !ok {
+			return netip.Addr{}, false
+		}
+		if ip.Is4In6() {
+			ip = ip.Unmap()
+		}
+		return ip, true
+	}
+	host, _, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	parsed, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	if parsed.Is4In6() {
+		parsed = parsed.Unmap()
+	}
+	return parsed, true
 }
 
 // Close closes the underlying listener.

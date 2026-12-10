@@ -28,6 +28,7 @@ import (
 	"github.com/peerpolis/peerpolis/internal/fsutil"
 	"github.com/peerpolis/peerpolis/internal/indexer"
 	"github.com/peerpolis/peerpolis/internal/library"
+	ppnet "github.com/peerpolis/peerpolis/internal/network"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"golang.org/x/time/rate"
 )
@@ -103,6 +104,10 @@ type DebridStreamRequest struct {
 	HTTPSURL    string
 	MimeType    string
 	HTTPHeaders map[string]string
+	// WaitForSlotMS is the Core M33 bounded wait for a per-torrent open slot.
+	// nil = use the engine policy; 0 = never wait (the M28.3 immediate refusal);
+	// N > 0 = wait at most min(N, engine max) milliseconds.
+	WaitForSlotMS *uint32
 }
 
 // DebridStreamInfo summarizes an opened Debrid stream ready for loopback HTTP Range delivery.
@@ -156,6 +161,9 @@ type debridSwarm struct {
 	// pendingOpens counts files reserved but not yet registered in streams, so the
 	// cap cannot be overshot by concurrent opens of different files.
 	pendingOpens int
+	// queue is the Core M33 bounded FIFO of callers waiting for an open slot.
+	// It is nil until the first caller has to wait (M28.3 callers never allocate).
+	queue *openQueue
 }
 
 type debridStream struct {
@@ -172,6 +180,11 @@ type debridStream struct {
 	headers    http.Header
 	cache      *debridBlockCache
 	cacheDir   string
+	// downloadLimiter is the Core M33 per-transfer bucket composed with the
+	// global download limit. nil keeps the pre-M33 behaviour.
+	downloadLimiter *rate.Limiter
+	// limiterPacer owns downloadLimiter and is released when the stream closes.
+	limiterPacer *ppnet.ConnPacer
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -206,6 +219,9 @@ type debridStream struct {
 func (e *SwarmEngine) OpenDebridPublicStream(ctx context.Context, req DebridStreamRequest) (*DebridStreamInfo, error) {
 	if e == nil {
 		return nil, errors.New("debrid: swarm engine is nil")
+	}
+	if err := e.EgressAllowed(); err != nil {
+		return nil, err
 	}
 	if req.FileIndex < 0 {
 		return nil, fmt.Errorf("%w: negative file_index %d", ErrInvalidDebridSource, req.FileIndex)
@@ -276,11 +292,28 @@ func (e *SwarmEngine) OpenDebridPublicStream(ctx context.Context, req DebridStre
 	// so a caller enumerating thousands of files cannot generate thousands of HEADs.
 	// It runs after the existing-stream and library-dedupe short-circuits, so re-opening
 	// an open file is never refused by the cap.
+	//
+	// Core M33: when the caller asked to wait (wait_for_slot_ms / engine policy) the
+	// refusal becomes a bounded FIFO wait that reserves a slot on grant. Callers that
+	// do not ask to wait keep the exact M28.3 immediate-refusal contract.
+	maxWait := e.openQueueWait(req.WaitForSlotMS)
+	var gateSwarm *debridSwarm
+	slotHeld := false
 	if swarm := e.lookupDebridSwarm(parsed); swarm != nil {
-		if open, atCap := swarm.atStreamCap(e.debridStreamLimit()); atCap {
-			return nil, fmt.Errorf("%w: %d of %d files open for this torrent",
-				ErrDebridStreamLimitReached, open, e.debridStreamLimit())
+		gateSwarm = swarm
+		held, werr := e.acquireDebridOpenSlot(ctx, swarm, maxWait, e.openQueueMaxDepth)
+		if werr != nil {
+			return nil, werr
 		}
+		slotHeld = held
+	}
+	slotHandedOff := false
+	if slotHeld {
+		defer func() {
+			if !slotHandedOff {
+				e.releaseDebridOpenSlot(gateSwarm)
+			}
+		}()
 	}
 
 	e.mu.Lock()
@@ -315,7 +348,8 @@ func (e *SwarmEngine) OpenDebridPublicStream(ctx context.Context, req DebridStre
 	e.debridInflight[openKey] = call
 	e.mu.Unlock()
 
-	stream, err := e.createDebridStream(ctx, parsed, sourceURL, headers, req)
+	slotHandedOff = true
+	stream, err := e.createDebridStream(ctx, parsed, sourceURL, headers, req, slotHeld)
 	if err != nil {
 		e.mu.Lock()
 		delete(e.debridInflight, openKey)
@@ -407,6 +441,7 @@ func (e *SwarmEngine) createDebridStream(
 	sourceURL *url.URL,
 	headers http.Header,
 	req DebridStreamRequest,
+	slotHeld bool,
 ) (*debridStream, error) {
 	if e.publicNoUpload {
 		return nil, errors.New("debrid: public reciprocity invariant violated")
@@ -438,6 +473,13 @@ func (e *SwarmEngine) createDebridStream(
 		headers:    headers,
 		cacheDir:   cacheDir,
 		lastAccess: e.clock().UTC(),
+	}
+	// Core M33: the per-transfer download cap for this file, composed with the
+	// global bucket. The global limiter is applied in series in fetchBlock, so the
+	// stricter of the two wins structurally.
+	if e.networkLimits != nil {
+		stream.limiterPacer = e.networkLimits.NewConnPacer(ppnet.ClassTransfer, ppnet.PlanePublic)
+		stream.downloadLimiter = stream.limiterPacer.DownloadLimiter()
 	}
 
 	// Resolve the total file size synchronously when the caller did not provide it. A probe failure
@@ -474,7 +516,13 @@ func (e *SwarmEngine) createDebridStream(
 	}
 	// M28.3: reserve one open-file slot on this torrent before any transfer, goroutine
 	// or region exists, so concurrent opens of different files cannot overshoot the cap.
-	if err := swarm.reserveStreamSlot(e.debridStreamLimit()); err != nil {
+	// Core M33: when the queue gate already reserved the slot, reuse it instead of
+	// counting a second one.
+	reserveErr := error(nil)
+	if !slotHeld {
+		reserveErr = swarm.reserveStreamSlot(e.debridStreamLimit())
+	}
+	if err := reserveErr; err != nil {
 		if stream.cache != nil {
 			_ = stream.cache.CloseFile()
 		}
@@ -491,7 +539,12 @@ func (e *SwarmEngine) createDebridStream(
 	committed := false
 	defer func() {
 		if !committed {
+			// Release the reservation and hand the freed slot to the head waiter so a
+			// failed open never stalls the FIFO.
 			swarm.releasePendingStreamSlot()
+			swarm.mu.Lock()
+			swarm.grantNextWaiterLocked(e.debridStreamLimit())
+			swarm.mu.Unlock()
 		}
 	}()
 	stream.swarm = swarm
@@ -811,6 +864,9 @@ func (s *debridStream) fetchBlock(ctx context.Context, idx int64) ([]byte, error
 	var n int
 	for n < len(buf) {
 		chunk := min(len(buf)-n, 64*1024)
+		if werr := waitDebridTokens(ctx, s.downloadLimiter, chunk); werr != nil {
+			return nil, werr
+		}
 		if werr := waitDebridTokens(ctx, s.engine.debridDownloadLimiter, chunk); werr != nil {
 			return nil, werr
 		}
@@ -1419,6 +1475,8 @@ func (e *SwarmEngine) detachFailedDebridStream(s *debridStream) {
 				detached = region
 				remaining = candidate.remainingRegionsLocked()
 			}
+			// Core M33: a freed slot goes to the head waiter (FIFO, no starvation).
+			candidate.grantNextWaiterLocked(e.debridStreamLimit())
 		}
 		candidate.mu.Unlock()
 		if swarm != nil {
@@ -1454,6 +1512,9 @@ func (s *debridStream) close() {
 	s.mu.Unlock()
 	if s.cancel != nil {
 		s.cancel()
+	}
+	if s.limiterPacer != nil {
+		s.limiterPacer.Close()
 	}
 }
 
@@ -1707,10 +1768,12 @@ func (swarm *debridSwarm) atStreamCap(limit int) (int, bool) {
 
 // DebridSwarmStreamStats is the per-torrent open-stream diagnostic snapshot (M28.3).
 type DebridSwarmStreamStats struct {
-	InfoHash string
-	Open     int
-	Pending  int
-	Limit    int
+	InfoHash     string
+	Open         int
+	Pending      int
+	Limit        int
+	Waiting      int
+	OldestWaitMS int64
 }
 
 // DebridStreamStats reports open and reserved file streams per Debrid torrent. It is a
@@ -1737,15 +1800,39 @@ func (e *SwarmEngine) DebridStreamStats() []DebridSwarmStreamStats {
 	}
 	e.mu.RUnlock()
 	out := make([]DebridSwarmStreamStats, 0, len(swarms))
+	now := e.clock()
 	for i, swarm := range swarms {
 		swarm.mu.RLock()
 		open, pending := len(swarm.streams), swarm.pendingOpens
+		waiting, oldestMS, _, _, _ := snapshotOpenQueueLocked(swarm, now)
 		swarm.mu.RUnlock()
 		out = append(out, DebridSwarmStreamStats{
 			InfoHash: hashes[i], Open: open, Pending: pending, Limit: limit,
+			Waiting: waiting, OldestWaitMS: oldestMS,
 		})
 	}
 	return out
+}
+
+// openQueueWait resolves the bounded wait for one open. A nil request value uses
+// the engine policy; an explicit 0 keeps the M28.3 immediate refusal; a positive
+// value is clamped to the engine maximum.
+func (e *SwarmEngine) openQueueWait(reqMS *uint32) time.Duration {
+	if e == nil {
+		return 0
+	}
+	maxWait := e.openQueueMaxWait
+	if reqMS == nil {
+		return maxWait
+	}
+	requested := time.Duration(*reqMS) * time.Millisecond
+	if requested <= 0 {
+		return 0
+	}
+	if maxWait <= 0 || requested < maxWait {
+		return requested
+	}
+	return maxWait
 }
 
 // debridStreamLimit returns the effective per-torrent open-file cap (M28.3).
@@ -2894,6 +2981,7 @@ func (e *SwarmEngine) RunTransferTelemetry(ctx context.Context) error {
 			return nil
 		case <-ticker.C:
 			e.sampleTransferBindings()
+			e.evaluateSeedGoals()
 		}
 	}
 }
@@ -3109,6 +3197,9 @@ func (e *SwarmEngine) dropDebridStream(ctx context.Context, transferID string, m
 				delete(candidate.streams, idx)
 				matched = true
 			}
+		}
+		if matched {
+			candidate.grantNextWaiterLocked(e.debridStreamLimit())
 		}
 		if matched {
 			if len(candidate.streams) == 0 {

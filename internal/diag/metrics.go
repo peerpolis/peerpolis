@@ -477,8 +477,75 @@ func RenderNodeMetrics(snap *DiagnosticsSnapshot) string {
 
 	renderLibraryPromotionMetrics(&b, snap.LibraryPromotion)
 	renderYouTubeMetrics(&b, snap.YouTube)
+	renderNetworkControlMetrics(&b, snap)
 
 	return b.String()
+}
+
+// renderNetworkControlMetrics renders the Core M33 proxy/filter/queue/seed-goal
+// counters. Every label is a fixed vocabulary: no URL, host, credential,
+// info_hash or peer ID ever reaches a label value.
+func renderNetworkControlMetrics(b *strings.Builder, snap *DiagnosticsSnapshot) {
+	state := "unconfigured"
+	if snap.NetworkStatus != nil && snap.NetworkStatus.GetProxyState() != "" {
+		state = snap.NetworkStatus.GetProxyState()
+	}
+	b.WriteString("# HELP peerpolis_network_proxy_state Proxy health state (1 for the active state).\n")
+	b.WriteString("# TYPE peerpolis_network_proxy_state gauge\n")
+	for _, candidate := range []string{"unconfigured", "starting", "healthy", "degraded", "down", "bypass"} {
+		value := 0
+		if state == candidate {
+			value = 1
+		}
+		fmt.Fprintf(b, "peerpolis_network_proxy_state{state=%q} %d\n", candidate, value)
+	}
+
+	status := snap.NetworkStatus
+	if status == nil {
+		status = &pbv1.NetworkStatus{}
+	}
+	b.WriteString("# HELP peerpolis_network_proxy_dials_total Proxy tunnel dials by result.\n")
+	b.WriteString("# TYPE peerpolis_network_proxy_dials_total counter\n")
+	okDials := uint64(0)
+	if status.GetProxyDialsTotal() > status.GetProxyDialFailuresTotal() {
+		okDials = status.GetProxyDialsTotal() - status.GetProxyDialFailuresTotal()
+	}
+	fmt.Fprintf(b, "peerpolis_network_proxy_dials_total{result=\"ok\"} %d\n", okDials)
+	fmt.Fprintf(b, "peerpolis_network_proxy_dials_total{result=\"failed\"} %d\n", status.GetProxyDialFailuresTotal())
+	fmt.Fprintf(b, "peerpolis_network_proxy_dials_total{result=\"refused\"} %d\n", status.GetKillSwitchBlocksTotal())
+
+	b.WriteString("# HELP peerpolis_network_filtered_peers_total Peer connection decisions refused by direction and kind.\n")
+	b.WriteString("# TYPE peerpolis_network_filtered_peers_total counter\n")
+	fmt.Fprintf(b, "peerpolis_network_filtered_peers_total{direction=\"inbound\",kind=\"filter\"} %d\n", status.GetFilteredInboundTotal())
+	fmt.Fprintf(b, "peerpolis_network_filtered_peers_total{direction=\"outbound\",kind=\"filter\"} %d\n", status.GetFilteredOutboundTotal())
+	fmt.Fprintf(b, "peerpolis_network_filtered_peers_total{direction=\"outbound\",kind=\"kill_switch\"} %d\n", status.GetKillSwitchBlocksTotal())
+
+	b.WriteString("# HELP peerpolis_network_open_queue_waiting Callers currently waiting for a per-swarm open slot.\n")
+	b.WriteString("# TYPE peerpolis_network_open_queue_waiting gauge\n")
+	fmt.Fprintf(b, "peerpolis_network_open_queue_waiting %d\n", status.GetOpenQueueWaiters())
+	b.WriteString("# HELP peerpolis_network_open_queue_depth Swarms with at least one tracked open slot.\n")
+	b.WriteString("# TYPE peerpolis_network_open_queue_depth gauge\n")
+	fmt.Fprintf(b, "peerpolis_network_open_queue_depth %d\n", status.GetOpenQueueDepth())
+
+	b.WriteString("# HELP peerpolis_network_seed_goal_hits_total Swarm upload pauses triggered by a seed goal.\n")
+	b.WriteString("# TYPE peerpolis_network_seed_goal_hits_total counter\n")
+	fmt.Fprintf(b, "peerpolis_network_seed_goal_hits_total %d\n", status.GetSeedGoalHitsTotal())
+	b.WriteString("# HELP peerpolis_network_paused_swarms Swarms currently paused by a seed goal.\n")
+	b.WriteString("# TYPE peerpolis_network_paused_swarms gauge\n")
+	fmt.Fprintf(b, "peerpolis_network_paused_swarms %d\n", status.GetPausedSwarms())
+
+	b.WriteString("# HELP peerpolis_network_per_transfer_enforced Whether a per-transfer speed cap is enforceable on the plane.\n")
+	b.WriteString("# TYPE peerpolis_network_per_transfer_enforced gauge\n")
+	privateEnforced := 1
+	if snap.NetworkPolicy == nil || snap.NetworkPolicy.GetBandwidth().GetPerTransferUploadBps() == 0 && snap.NetworkPolicy.GetBandwidth().GetPerTransferDownloadBps() == 0 {
+		privateEnforced = 0
+	}
+	publicEnforced := 0
+	if status.GetPerTransferEnforcedOnPublicPlane() {
+		publicEnforced = 1
+	}
+	fmt.Fprintf(b, "peerpolis_network_per_transfer_enforced{plane=\"private\"} %d\n", privateEnforced)
+	fmt.Fprintf(b, "peerpolis_network_per_transfer_enforced{plane=\"public\"} %d\n", publicEnforced)
 }
 
 // RenderRelayMetrics renders RelayServerStats in Prometheus text exposition format 0.0.4.

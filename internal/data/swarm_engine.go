@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	g "github.com/anacrolix/generics"
@@ -26,6 +27,7 @@ import (
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
 	"github.com/peerpolis/peerpolis/internal/indexer"
 	"github.com/peerpolis/peerpolis/internal/library"
+	ppnet "github.com/peerpolis/peerpolis/internal/network"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 	"golang.org/x/time/rate"
 )
@@ -76,6 +78,15 @@ type SwarmStats struct {
 	ConnectedSeeders int
 	IsSeeding        bool
 	Complete         bool
+
+	// Core M33 seed goals (session-scoped).
+	Paused          bool
+	PauseReason     string
+	SeedRatio       float64
+	RatioDefined    bool
+	SeedingSeconds  int64
+	SeedGoalRatio   float64
+	SeedGoalSeconds uint64
 }
 
 // SwarmHandle represents an active download or seed managed by SwarmEngine.
@@ -139,6 +150,19 @@ type SwarmEngineConfig struct {
 	AllowLoopbackDebridHTTP   bool
 	TransferTelemetryInterval time.Duration
 	DebridHTTPClient          *http.Client
+
+	// Core M33: bounded FIFO wait for the M28.3 per-swarm open cap. A zero
+	// OpenQueueMaxWait keeps the exact M28.3 immediate-refusal contract (the
+	// engine default; the daemon configures 5s).
+	OpenQueueMaxWait  time.Duration
+	OpenQueueMaxDepth int
+
+	// Core M33 egress controls. All three are optional: nil keeps every
+	// pre-M33 behaviour byte for byte.
+	Proxy         *ppnet.Proxy
+	IPFilter      *ppnet.Filter
+	NetworkLimits *ppnet.Limits
+	NetCounters   *ppnet.Counters
 }
 
 // SwarmThroughputSnapshot extends SwarmStats with computed instantaneous upload/download rates.
@@ -172,6 +196,18 @@ type activeSwarm struct {
 	lastPEXAnnounce  time.Time
 	torrent          *torrent.Torrent
 	storage          interface{ Close() error }
+
+	// engine back-reference (Core M33) so stats() can report the active goal.
+	engine *SwarmEngine
+
+	// Core M33 seed-goal state. goalMu guards only these fields; stats() and the
+	// 500ms evaluation tick are the only readers/writers.
+	goalMu         sync.Mutex
+	paused         bool
+	pauseReason    string
+	seedingSince   time.Time
+	seedingSeconds int64
+	goalLastTick   time.Time
 }
 
 // SwarmEngine implements the Milestone 2 Dual-Client BitTorrent v2 Data Plane:
@@ -225,6 +261,12 @@ type SwarmEngine struct {
 	// debridMaxOpenStreams overrides debridDefaultMaxOpenStreamsPerSwarm when > 0
 	// (tests and future configuration). M28.3.
 	debridMaxOpenStreams    int
+	openQueueMaxWait        time.Duration
+	openQueueMaxDepth       int
+	proxy                   *ppnet.Proxy
+	ipFilter                *ppnet.Filter
+	networkLimits           *ppnet.Limits
+	netCounters             *ppnet.Counters
 	transferBindings        map[string]*transferBinding
 	transfers               *TransferTracker
 	transferCloseGate       chan struct{}
@@ -244,6 +286,12 @@ type SwarmEngine struct {
 	fillPromotionActivePath func(absPath string) bool
 	promotionMetrics        *library.PromotionMetrics
 	libraryHits             map[string]libraryHit // key: lowercase info_hash hex + "|" + file_index
+
+	// Core M33 seed goals (session-scoped; no persistence by design).
+	seedGoalMu        sync.RWMutex
+	seedGoal          SeedGoalPolicy
+	seedGoalOverrides map[string]SeedGoalPolicy
+	seedGoalHits      *atomic.Uint64
 }
 
 // NewSwarmEngine initializes both physically separated anacrolix/torrent clients using
@@ -322,6 +370,11 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 	privCfg.DisableWebtorrent = true
 	privCfg.DisableWebseeds = true
 	privCfg.DialForPeerConns = false
+	// Core M33: the CIDR filter applies to the private plane too. The Ranger reads
+	// an atomic snapshot, so a live reload never recreates this client.
+	if ranger := newIPFilterRanger(cfg.IPFilter); ranger != nil {
+		privCfg.IPBlocklist = ranger
+	}
 	privCfg.AcceptPeerConnections = true
 	privCfg.AlwaysWantConns = true
 	privCfg.NoDefaultPortForwarding = true
@@ -379,6 +432,20 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 	pubCfg.DisableAcceptRateLimiting = true
 	pubCfg.Seed = true
 	pubCfg.NoUpload = false // NON-NEGOTIABLE: Public Reciprocity Principle
+	if ranger := newIPFilterRanger(cfg.IPFilter); ranger != nil {
+		pubCfg.IPBlocklist = ranger
+	}
+	proxied := cfg.Proxy != nil && cfg.Proxy.Enabled()
+	if proxied {
+		// Core M33 fail-closed: transports that cannot traverse a TCP proxy are
+		// disabled rather than silently leaking a direct packet.
+		pubCfg.NoDHT = true
+		pubCfg.DisableUTP = true
+		pubCfg.DisableWebseeds = true
+		pubCfg.DialForPeerConns = false // only the added proxy dialer may dial
+		pubCfg.HTTPDialContext = cfg.Proxy.DialContext
+		pubCfg.HTTPProxy = nil
+	}
 	if cfg.UploadRateLimiter != nil {
 		pubCfg.UploadRateLimiter = cfg.UploadRateLimiter
 	}
@@ -391,12 +458,16 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 	// disabled (TrackerDialContext stays nil). The wrapper returns the real dial
 	// result/error unchanged and only records one sanitized observation.
 	var engine *SwarmEngine
-	if cfg.EnablePublicTrackers {
+	trackerBaseDial := defaultTrackerDialContext
+	if proxied {
+		trackerBaseDial = cfg.Proxy.DialContext
+	}
+	if cfg.EnablePublicTrackers || proxied {
 		pubCfg.TrackerDialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if engine == nil {
-				return defaultTrackerDialContext(ctx, network, addr)
+				return trackerBaseDial(ctx, network, addr)
 			}
-			return engine.dialAndRecord(ctx, network, addr, defaultTrackerDialContext)
+			return engine.dialAndRecord(ctx, network, addr, trackerBaseDial)
 		}
 	}
 
@@ -406,12 +477,34 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		privateClient.Close()
 		return nil, fmt.Errorf("new swarm engine: init publicClient: %w", err)
 	}
+	// Core M33: inbound public connections are gated (kill switch + CIDR filter)
+	// and paced (per-peer cap) before anacrolix reads a single BitTorrent byte.
+	publicBTTrace.SetGate(func(ip netip.Addr) bool {
+		if engine == nil {
+			return true
+		}
+		return engine.allowInboundPeer(ip)
+	})
+	publicBTTrace.SetWrap(func(conn net.Conn) net.Conn {
+		if engine == nil {
+			return conn
+		}
+		return engine.wrapInboundPeer(conn)
+	})
 	publicClient.AddListener(publicBTTrace)
 	// Suppressing the library's TCP listener also removes the socket dialer it
 	// would normally reuse for outgoing peer connections; restore TCP dialing
 	// with a plain network dialer so outbound public-swarm connections (BEP 9
 	// metadata, piece transfers) behave exactly as before.
-	publicClient.AddDialer(torrent.NetworkDialer{Network: publicTCPNetwork, Dialer: &net.Dialer{}})
+	if proxied {
+		// The proxy dialer is the ONLY outbound path; DialForPeerConns=false above
+		// removed anacrolix's own socket dialers, so there is no direct fallback.
+		publicClient.AddDialer(torrent.NetworkDialer{Network: "tcp", Dialer: dialContextFunc(func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return engine.dialPublicPeer(ctx, network, addr)
+		})})
+	} else {
+		publicClient.AddDialer(torrent.NetworkDialer{Network: publicTCPNetwork, Dialer: &net.Dialer{}})
+	}
 
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	telemetryInterval := cfg.TransferTelemetryInterval
@@ -460,6 +553,12 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		transferCloseGate:       make(chan struct{}, 1),
 		debridHTTPClient:        debridHTTPClient,
 		debridDownloadLimiter:   cfg.DownloadRateLimiter,
+		openQueueMaxWait:        cfg.OpenQueueMaxWait,
+		openQueueMaxDepth:       cfg.OpenQueueMaxDepth,
+		proxy:                   cfg.Proxy,
+		ipFilter:                cfg.IPFilter,
+		networkLimits:           cfg.NetworkLimits,
+		netCounters:             cfg.NetCounters,
 		allowLoopbackDebridHTTP: cfg.AllowLoopbackDebridHTTP,
 		telemetryInterval:       telemetryInterval,
 		rootCtx:                 rootCtx,
@@ -468,6 +567,8 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		fillPromotionActivePath: cfg.FillPromotionActivePath,
 		promotionMetrics:        library.NewPromotionMetrics(),
 		libraryHits:             make(map[string]libraryHit),
+		seedGoalOverrides:       make(map[string]SeedGoalPolicy),
+		seedGoalHits:            &atomic.Uint64{},
 	}
 	if cfg.FillPromotion != nil && cfg.FillPromotion.Enabled && cfg.FillPromotionSink != nil {
 		engine.fillPromotion = newFillPromotionService(rootCtx, *cfg.FillPromotion, cfg.FillPromotionSink, logger, clock)
@@ -929,6 +1030,9 @@ func (e *SwarmEngine) PublicNoUpload() bool {
 // into a BEP 52 (or v1+v2 hybrid) ContentManifest, persists the .torrent metainfo under ManifestsDir,
 // starts seeding in-place on privateClient or publicClient, and broadcasts PrivatePEX.
 func (e *SwarmEngine) IndexAndSeed(ctx context.Context, req IndexRequest) (*pbv1.ContentManifest, error) {
+	if err := e.EgressAllowed(); err != nil {
+		return nil, err
+	}
 	gctx, err := e.groups.GetGroupContext(ctx, req.GroupID)
 	if err != nil {
 		return nil, fmt.Errorf("index and seed group %s: %w", req.GroupID, err)
@@ -1012,6 +1116,7 @@ func (e *SwarmEngine) IndexAndSeed(ctx context.Context, req IndexRequest) (*pbv1
 
 	key := swarmKey(req.GroupID, res.InfoHashV2[:])
 	as := &activeSwarm{
+		engine:      e,
 		groupID:     req.GroupID,
 		infoHashV2:  res.InfoHashV2,
 		infoHashV1:  res.InfoHashV1,
@@ -1228,6 +1333,7 @@ func (e *SwarmEngine) ensureSwarmInternal(
 	}
 
 	as := &activeSwarm{
+		engine:      e,
 		groupID:     groupID,
 		infoHashV2:  v2Hash,
 		infoHashV1:  v1Hash,
@@ -1620,6 +1726,13 @@ func (e *SwarmEngine) Close() error {
 	}
 	e.debridWG.Wait()
 
+	// Core M33: no queued caller may outlive the engine.
+	for _, swarm := range debridSwarms {
+		swarm.mu.Lock()
+		swarm.failWaitersLocked()
+		swarm.mu.Unlock()
+	}
+
 	// Milestone 19.2: capture any unpromoted verified external/Debrid fills before
 	// closing torrents and storage handles, then flush deferred cross-FS copies once
 	// all open OS handles are released.
@@ -1811,6 +1924,12 @@ func (as *activeSwarm) stats() SwarmStats {
 	if as.hasV1 {
 		v1Hex = as.infoHashV1.HexString()
 	}
+	paused, pauseReason, seedingSeconds := as.seedGoalState()
+	ratio, ratioDefined := seedRatio(ts.BytesWrittenData.Int64(), ts.BytesReadData.Int64())
+	goal := SeedGoalPolicy{}
+	if as.engine != nil {
+		goal = as.engine.swarmSeedGoal(as)
+	}
 	return SwarmStats{
 		GroupID:          as.groupID,
 		InfoHashV2Hex:    as.infoHashV2.HexString(),
@@ -1823,8 +1942,17 @@ func (as *activeSwarm) stats() SwarmStats {
 		BytesDownloaded:  ts.BytesReadData.Int64(),
 		ActivePeers:      ts.ActivePeers,
 		ConnectedSeeders: ts.ConnectedSeeders,
-		IsSeeding:        as.isSeeder || complete,
-		Complete:         complete,
+		// A paused swarm is not seeding: report it truthfully rather than claiming
+		// to seed while upload is disabled.
+		IsSeeding:       (as.isSeeder || complete) && !paused,
+		Complete:        complete,
+		Paused:          paused,
+		PauseReason:     pauseReason,
+		SeedRatio:       ratio,
+		RatioDefined:    ratioDefined,
+		SeedingSeconds:  seedingSeconds,
+		SeedGoalRatio:   goal.Ratio,
+		SeedGoalSeconds: goal.TimeSeconds,
 	}
 }
 

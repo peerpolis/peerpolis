@@ -49,6 +49,7 @@ type Node struct {
 	db               *storage.DB
 	repo             *storage.Repository
 	bandwidthGov     *ppnet.BandwidthGovernor
+	networkControls  *networkControls
 	host             *control.Host
 	groupMgr         *control.GroupManager
 	identityMgr      *identity.Manager
@@ -200,6 +201,34 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		metricsAddr = trimmed
 	}
 
+	// Core M33: apply CLI overrides onto the loaded [network] section, then
+	// re-validate so an override can never bypass the same checks as the file.
+	networkCfg := fileCfg.Network
+	if trimmed := strings.TrimSpace(cfg.ProxyURL); trimmed != "" {
+		networkCfg.Proxy.Enabled = true
+		networkCfg.Proxy.URL = trimmed
+	}
+	if cfg.ProxyKillSwitch {
+		networkCfg.Proxy.KillSwitch = true
+	}
+	if cfg.ProxyAllowInbound {
+		networkCfg.Proxy.AllowInbound = true
+	}
+	if trimmed := strings.TrimSpace(cfg.IPFilterMode); trimmed != "" {
+		networkCfg.Filter.Mode = trimmed
+	}
+	if len(cfg.IPFilterCIDRs) > 0 {
+		networkCfg.Filter.CIDRs = append(append([]string(nil), networkCfg.Filter.CIDRs...), cfg.IPFilterCIDRs...)
+	}
+	if trimmed := strings.TrimSpace(cfg.IPFilterFile); trimmed != "" {
+		networkCfg.Filter.File = trimmed
+	}
+	networkCfg.Normalize()
+	if err := networkCfg.Validate(); err != nil {
+		return nil, fmt.Errorf("network config: %w", err)
+	}
+	fileCfg.Network = networkCfg
+
 	// Milestone 16: resolve, normalize, and validate port-mapping configuration.
 	portMappingCfg := fileCfg.Network
 	if trimmed := strings.TrimSpace(cfg.PortMapping); trimmed != "" {
@@ -223,6 +252,11 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	// Headless seedbox profile disables desktop-centric defaults (LAN mDNS, CORS origins)
 	// and tunes storage/DHT defaults for 24/7 server/NAS/VPS operation.
 	enableMDNS := !cfg.DisableMDNS
+	if fileCfg.Network.Proxy.Enabled {
+		// mDNS is UDP multicast and cannot traverse the proxy; advertising a LAN
+		// presence while proxied would invite direct traffic.
+		enableMDNS = false
+	}
 	dhtMode := dht.ModeAuto
 	if headlessSeedbox {
 		enableMDNS = false
@@ -342,6 +376,15 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	}
 	n.bandwidthGov = bandwidthGov
 
+	netCtl, err := buildNetworkControls(fileCfg, bandwidthGov, logger)
+	if err != nil {
+		return nil, err
+	}
+	n.networkControls = netCtl
+	netCtl.startupProbe(ctx, logger)
+	// Background loops are stopped by closeResources on shutdown or startup failure.
+	netCtl.start(ctx, logger)
+
 	host, err := control.NewHost(ctx, id, control.HostConfig{
 		ListenAddrs:       fileCfg.Listen.P2PAddrs,
 		EnableMDNS:        enableMDNS,
@@ -353,6 +396,9 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		BootstrapPeers:    bootstrapPeers,
 		BandwidthGovernor: bandwidthGov,
 		ConnectionGater:   cfg.ConnectionGater,
+		Proxy:             netCtl.proxy,
+		IPFilter:          netCtl.filter,
+		Counters:          netCtl.counters,
 		Logger:            logger,
 	})
 	if err != nil {
@@ -384,8 +430,15 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	}
 	n.identityMgr = identityMgr
 
+	privateDirectAddr := fileCfg.DataPlane.PrivateDirectAddr
+	if netCtl.proxyActive() {
+		// A proxied daemon must not expose or use a direct private-plane socket.
+		privateDirectAddr = ""
+	}
 	authTransport, err := data.NewAuthTransport(host.Raw(), data.AuthTransportConfig{
-		DirectListenAddr: fileCfg.DataPlane.PrivateDirectAddr,
+		DirectListenAddr: privateDirectAddr,
+		ProxyOnly:        netCtl.proxyActive(),
+		Limits:           netCtl.limits,
 		Logger:           logger,
 	})
 	if err != nil {
@@ -420,6 +473,12 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		DownloadRateLimiter:       bandwidthGov.TorrentDownloadLimiter(),
 		AllowLoopbackDebridHTTP:   fileCfg.DataPlane.AllowLoopbackDebridHTTP,
 		TransferTelemetryInterval: cfg.TransferTelemetryInterval,
+		OpenQueueMaxWait:          openQueueWait(fileCfg.Transfer),
+		OpenQueueMaxDepth:         openQueueDepth(fileCfg.Transfer),
+		Proxy:                     netCtl.proxy,
+		IPFilter:                  netCtl.filter,
+		NetworkLimits:             netCtl.limits,
+		NetCounters:               netCtl.counters,
 		Library:                   libraryResolverOrNil(n.library),
 		FillPromotion:             fillPromotionPolicy(fileCfg.Library),
 		FillPromotionSink:         fillPromotionSinkOrNil(n.library),
@@ -429,6 +488,14 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		return nil, fmt.Errorf("start swarm engine: %w", err)
 	}
 	n.swarmEngine = swarmEngine
+	// Core M33: install the configured seed goals and bounded open queue, then
+	// evaluate once so a goal already met at startup pauses before seeding begins.
+	if err := swarmEngine.SetSeedGoalPolicy(seedGoalPolicy(fileCfg.Transfer.SeedGoals)); err != nil {
+		return nil, fmt.Errorf("init seed goals: %w", err)
+	}
+	if wait, depth := openQueuePolicy(fileCfg.Transfer); wait > 0 {
+		swarmEngine.SetOpenQueuePolicy(wait, depth)
+	}
 	if n.archive != nil {
 		n.archive.WithTorrentDownloader(&archiveTorrentDownloader{engine: swarmEngine})
 		go func() {
@@ -874,6 +941,8 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	grpcSrv.AttachContractEngine(contractEngine)
 	grpcSrv.AttachIdentityManager(identityMgr)
 	grpcSrv.AttachBandwidthGovernor(bandwidthGov)
+	grpcSrv.AttachNetworkControls(netCtl.apiControls(swarmEngine))
+	diagCollector.SetNetworkControls(grpcSrv)
 	grpcSrv.AttachStorageHygiene(storageGC, integrityAuditor)
 	grpcSrv.AttachDebridSource(sourceSvc, paths.ConfigPath)
 	grpcSrv.AttachDiagnostics(diagCollector)
@@ -1131,6 +1200,9 @@ func (n *Node) Stop(ctx context.Context) error {
 }
 
 func (n *Node) closeResources(ctx context.Context) error {
+	if n.networkControls != nil {
+		n.networkControls.close()
+	}
 	var errs []error
 
 	if n.archive != nil {

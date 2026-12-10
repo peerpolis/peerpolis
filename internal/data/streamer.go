@@ -206,6 +206,9 @@ func (e *SwarmEngine) OpenStream(ctx context.Context, groupID string, piecesRoot
 	if len(piecesRoot) != sha256.Size {
 		return nil, FileMeta{}, ErrInvalidPiecesRoot
 	}
+	if err := e.EgressAllowed(); err != nil {
+		return nil, FileMeta{}, err
+	}
 
 	gctx, err := e.groups.GetGroupContext(ctx, groupID)
 	if err != nil {
@@ -460,6 +463,7 @@ func (e *SwarmEngine) ensureStreamSwarm(
 
 	now := e.clock().UTC()
 	as := &activeSwarm{
+		engine:           e,
 		groupID:          gctx.GroupID,
 		infoHashV2:       v2Hash,
 		infoHashV1:       v1Hash,

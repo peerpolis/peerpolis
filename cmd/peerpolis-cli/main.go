@@ -177,6 +177,9 @@ func run(args []string, out io.Writer) error {
 	case "bandwidth":
 		return runBandwidthCommand(ctx, client, rest[1:], asJSON, out)
 
+	case "network":
+		return runNetworkCommand(ctx, client, rest[1:], asJSON, out)
+
 	case "session":
 		return runSessionCommand(ctx, client, rest[1:], asJSON, out)
 
@@ -3087,6 +3090,16 @@ Commands:
   audit run [--group <group_id>] [--no-repair]
   bandwidth get
   bandwidth set [--upload-bps N] [--download-bps N] [--schedule JSON]
+  network show
+  network set [--per-transfer-up-bps N] [--per-peer-down-bps N] [--proxy-url URL]
+              [--kill-switch=true] [--ip-filter-mode deny --ip-filter-cidr CIDR]
+              [--seed-goal-ratio 2.0] [--open-queue-wait 5s]
+  network status
+  network queue
+  network filter reload
+  network proxy recover
+  network seed resume <info_hash>
+  network seed goal <info_hash> [--ratio 2.0] [--time 24h]
   session join --group <group_id> [--name <display_name>]
   session leave --group <group_id>
   session status [--group <group_id>]

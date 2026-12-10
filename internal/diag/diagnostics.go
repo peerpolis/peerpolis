@@ -194,6 +194,11 @@ type YouTubeTelemetryProvider interface {
 	YouTubeTelemetry(ctx context.Context) (YouTubeTelemetrySnapshot, error)
 }
 
+// NetworkControlsProvider supplies the Core M33 effective policy and counters.
+type NetworkControlsProvider interface {
+	NetworkTelemetrySnapshot() (*pbv1.NetworkPolicy, *pbv1.NetworkStatus)
+}
+
 // CollectorConfig wires read-only subsystem telemetry providers into Collector.
 type CollectorConfig struct {
 	Network         NetworkTelemetryProvider
@@ -206,6 +211,7 @@ type CollectorConfig struct {
 	Storage         StorageTelemetryProvider
 	Library         LibraryTelemetryProvider
 	YouTube         YouTubeTelemetryProvider
+	NetworkControls NetworkControlsProvider
 	HeadlessSeedbox bool
 	MetricsAddrFunc func() string
 }
@@ -255,6 +261,9 @@ type DiagnosticsSnapshot struct {
 	TrackersLimit              uint32
 	LibraryPromotion           *LibraryTelemetrySnapshot
 	YouTube                    *YouTubeTelemetrySnapshot
+	// Core M33: effective network policy (redacted) and live control counters.
+	NetworkPolicy *pbv1.NetworkPolicy
+	NetworkStatus *pbv1.NetworkStatus
 }
 
 // Collector aggregates live telemetry across network, search, data, bandwidth, and storage subsystems.
@@ -269,6 +278,7 @@ type Collector struct {
 	storage         StorageTelemetryProvider
 	library         LibraryTelemetryProvider
 	youtube         YouTubeTelemetryProvider
+	networkControls NetworkControlsProvider
 	headlessSeedbox bool
 	metricsAddrFunc func() string
 }
@@ -286,9 +296,20 @@ func NewCollector(cfg CollectorConfig) *Collector {
 		storage:         cfg.Storage,
 		library:         cfg.Library,
 		youtube:         cfg.YouTube,
+		networkControls: cfg.NetworkControls,
 		headlessSeedbox: cfg.HeadlessSeedbox,
 		metricsAddrFunc: cfg.MetricsAddrFunc,
 	}
+}
+
+// SetNetworkControls wires the Core M33 network-control telemetry provider after
+// construction, so the gRPC server (which owns the policy rendering) can be the
+// provider without an import cycle.
+func (c *Collector) SetNetworkControls(provider NetworkControlsProvider) {
+	if c == nil {
+		return
+	}
+	c.networkControls = provider
 }
 
 // Snapshot collects a consistent diagnostics snapshot with default pagination.
@@ -439,6 +460,10 @@ func (c *Collector) SnapshotPage(ctx context.Context, opts PageOptions) (*Diagno
 		}
 	}
 
+	if c.networkControls != nil {
+		snap.NetworkPolicy, snap.NetworkStatus = c.networkControls.NetworkTelemetrySnapshot()
+	}
+
 	snap.ConnectionsLimit = effective.ConnectionsLimit
 	snap.TrackersLimit = effective.TrackersLimit
 
@@ -538,6 +563,8 @@ func (s *DiagnosticsSnapshot) ToProto() *pbv1.GetDiagnosticsResponse {
 		LibraryAuditAt:             s.LibraryAuditAt,
 		LibraryAuditOrphans:        s.LibraryAuditOrphanFiles,
 		LibraryAuditReclaimedBytes: s.LibraryAuditReclaimedBytes,
+		NetworkPolicy:              s.NetworkPolicy,
+		NetworkStatus:              s.NetworkStatus,
 	}
 }
 

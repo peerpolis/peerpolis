@@ -53,7 +53,13 @@ type HostConfig struct {
 	BootstrapPeers    []string
 	BandwidthGovernor *ppnet.BandwidthGovernor
 	ConnectionGater   connmgr.ConnectionGater
-	Logger            *slog.Logger
+	// Core M33 egress controls. A nil or disabled Proxy keeps the exact pre-M33
+	// transport set (QUIC + TCP); an enabled proxy forces TCP-only, proxy-dialed
+	// transports so the control plane can never dial around the tunnel.
+	Proxy    *ppnet.Proxy
+	IPFilter *ppnet.Filter
+	Counters *ppnet.Counters
+	Logger   *slog.Logger
 }
 
 // Host encapsulates the single go-libp2p host, Kademlia DHT, mDNS, NAT/Relay manager, and GossipSub instance per daemon.
@@ -108,12 +114,17 @@ func NewHost(ctx context.Context, id *ppcrypto.Identity, cfg HostConfig) (*Host,
 		return nil, fmt.Errorf("new host: convert ed25519 node key: %w", err)
 	}
 
+	proxyActive := cfg.Proxy != nil && cfg.Proxy.Enabled()
+
 	listenAddrs := cfg.ListenAddrs
 	if len(listenAddrs) == 0 {
 		listenAddrs = []string{
 			"/ip4/0.0.0.0/udp/0/quic-v1",
 			"/ip4/0.0.0.0/tcp/0",
 		}
+	}
+	if proxyActive {
+		listenAddrs = ppnet.ProxyCompatibleListenAddrs(listenAddrs)
 	}
 
 	bwCounter := libp2pmetrics.NewBandwidthCounter()
@@ -125,19 +136,38 @@ func NewHost(ctx context.Context, id *ppcrypto.Identity, cfg HostConfig) (*Host,
 		libp2p.Muxer(yamux.ID, yamux.DefaultTransport),
 		libp2p.BandwidthReporter(bwCounter),
 	}
-	if cfg.BandwidthGovernor != nil {
+	switch {
+	case proxyActive && cfg.BandwidthGovernor != nil:
+		// QUIC is a UDP transport and cannot traverse the tunnel, so it is not
+		// registered at all; the TCP transport uses the proxy as its only dialer.
+		proxiedTCP, perr := cfg.BandwidthGovernor.WrapProxiedTCPTransport(cfg.Proxy)
+		if perr != nil {
+			return nil, fmt.Errorf("new host: proxied tcp transport: %w", perr)
+		}
+		opts = append(opts, libp2p.Transport(proxiedTCP))
+	case proxyActive:
+		proxiedTCP, perr := ppnet.ProxiedTCPTransport(cfg.Proxy)
+		if perr != nil {
+			return nil, fmt.Errorf("new host: proxied tcp transport: %w", perr)
+		}
+		opts = append(opts, libp2p.Transport(proxiedTCP))
+	case cfg.BandwidthGovernor != nil:
 		opts = append(opts,
 			libp2p.Transport(cfg.BandwidthGovernor.WrapQUICTransport),
 			libp2p.Transport(cfg.BandwidthGovernor.WrapTCPTransport),
 		)
-	} else {
+	default:
 		opts = append(opts,
 			libp2p.Transport(libp2pquic.NewTransport),
 			libp2p.Transport(tcp.NewTCPTransport),
 		)
 	}
-	if cfg.ConnectionGater != nil {
-		opts = append(opts, libp2p.ConnectionGater(cfg.ConnectionGater))
+	gater := cfg.ConnectionGater
+	if cfg.Proxy != nil || cfg.IPFilter != nil || cfg.Counters != nil {
+		gater = ppnet.NewGuardedGater(gater, cfg.IPFilter, cfg.Proxy, cfg.Counters, logger)
+	}
+	if gater != nil {
+		opts = append(opts, libp2p.ConnectionGater(gater))
 	}
 
 	natCfg := ppnet.NATConfig{

@@ -67,6 +67,7 @@ type GRPCServer struct {
 	contracts                   *contract.Engine
 	identityMgr                 *identity.Manager
 	bandwidthGov                *ppnet.BandwidthGovernor
+	networkControls             *NetworkControls
 	storageGC                   *storage.StorageGC
 	integrityAuditor            *storage.IntegrityAuditor
 	diagCollector               *diag.Collector
