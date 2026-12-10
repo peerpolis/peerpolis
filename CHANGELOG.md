@@ -19,8 +19,11 @@ All notable changes to PeerPolis Core are documented here. The format follows
 - Registered Milestone 31 (design only) and delivered its design: `CORE_M31_DISCOGRAPHY_ZIP_PLAN.md`
   compares whole-archive download, HTTP `Range` over the ZIP central directory and per-file
   metadata entry by entry, recommends the hybrid C→B→A with a measurement gate, and freezes the
-  M31.1 contract. Registered **M31.1** (ranged ZIP member fetch) from that contract. Documentation
-  only — no shipped behaviour changed.
+  M31.1 contract. Registered **M31.1** (ranged ZIP member fetch) from that contract. The design's
+  measurement gate was then satisfied against a real 100 MB/24-member archive.org discography
+  (one track: 5.04 % of the full ZIP, CRC verified; whole album: 99.56 %; single-member control:
+  1.0013x), which refined the planner rule to choose the ranged path only for strict subsets.
+  Documentation only — no shipped behaviour changed.
 
 ## [0.49.0] - 2026-12-09
 
