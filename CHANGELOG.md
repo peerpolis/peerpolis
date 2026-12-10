@@ -24,6 +24,11 @@ All notable changes to PeerPolis Core are documented here. The format follows
   (one track: 5.04 % of the full ZIP, CRC verified; whole album: 99.56 %; single-member control:
   1.0013x), which refined the planner rule to choose the ranged path only for strict subsets.
   Documentation only — no shipped behaviour changed.
+- Documented the M31.1 contract gap discovered while implementing the primitives: a
+  ZIP-only item has no member list in `ZipInfo`, so the planner cannot select ranged
+  members before planning. Proposed P1 (bounded, cached plan-time directory enumeration)
+  versus P2 (service-time enumeration with a new RPC) in the design document §12; no
+  code changed.
 
 ## [0.49.0] - 2026-12-09
 

@@ -157,3 +157,27 @@ B must not be chosen merely because the item is ZIP-only. The planner rule is:
 ## 11. Go / No-Go
 
 **Go**, with the scope frozen in §7 and the measurement gate in §8. B is the only strategy that removes the "download the whole discography to play one track" failure while keeping A as the robustness fallback and C as the preferred path when metadata allows it. M31.1 stays a **core-only** milestone: no client change is needed because plans and jobs already flow through `archive.*` RPCs; the new transport appears as one more selectable option.
+
+## 12. Open Decision Discovered During M31.1 — Planning ZIP-Only Items
+
+The frozen contract assumes the planner can name the ZIP members it wants to fetch. The tree says otherwise:
+
+* `ZipInfo` carries only `Available`, `Formats` and `Kind` (`internal/archive/types.go:122-126`); there is **no member list**.
+* `planSelectFiles` selects exclusively from `item.Files` (`internal/archive/plan.go:141-185`), which for a ZIP-only upload contains no audio entries.
+* Consequently, for the exact items M31.1 targets, `planItem` returns `no candidates` **before** any transport is chosen. The ranged transport cannot be selected today, even though the reader is implemented.
+* `PlanItem` already receives `ctx` but ignores it (`internal/archive/client.go:761-765`), and `Provider.HTTP` is available (`client.go:70-71`).
+
+### Options
+
+| # | Design | Pros | Cons |
+| :--- | :--- | :--- | :--- |
+| **P1** | Enumerate at plan time: `PlanItem` probes EOCD + central directory (bounded, cached by identifier + size/ETag) when `item.Files` has no usable media, stores the members in `ZipInfo.Members`, and `planSelectFiles` falls back to media members | one place; clients unchanged; the plan is complete before download | `PlanItem` becomes network-dependent for ZIP-only items; cache invalidation; planning latency bounded by the 32 MiB directory cap |
+| **P2** | Enumerate at service time: keep plans network-free; add `Provider.ListZipMembers` + an additive `archive.*` RPC, the client shows members, then `StartArchiveDownload` uses B | honest separation; the member list is cacheable and user-visible | new RPC + client work; contradicts "M31.1 is core-only" |
+| **P3** | Defer: keep A for ZIP-only items and use B only when members are already known | no contract change | does not solve the stated problem |
+
+### Recommendation
+
+**P1**, with these bounds: one directory probe per `(identifier, size, ETag)` cached for 10 minutes, `RangeReaderAt` defaults (64 KiB blocks, 8 MiB cache, 1 MiB readahead), the existing `MaxCentralDirBytes`/entries caps, and a truthful `Reason` (`zip_members_enumerated`). `PlanItem`'s doc comment must stop claiming "no network calls" and say "no network calls unless a ZIP-only item needs its directory enumerated, bounded and cached". The M31.1 contract gains `ZipInfo.Members`, the plan fallback, and two tests: `TestM31ZipRangeEnumeratesMembersAtPlanTime`, `TestM31ZipRangePlanFallsBackToAWhenDirectoryUnreadable`.
+
+P1 is a deliberate contract change (plan-time network), so it needs the architect's approval before implementation. P2 is the alternative if plan-time I/O is unacceptable.
+
