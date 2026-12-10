@@ -477,35 +477,6 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		privateClient.Close()
 		return nil, fmt.Errorf("new swarm engine: init publicClient: %w", err)
 	}
-	// Core M33: inbound public connections are gated (kill switch + CIDR filter)
-	// and paced (per-peer cap) before anacrolix reads a single BitTorrent byte.
-	publicBTTrace.SetGate(func(ip netip.Addr) bool {
-		if engine == nil {
-			return true
-		}
-		return engine.allowInboundPeer(ip)
-	})
-	publicBTTrace.SetWrap(func(conn net.Conn) net.Conn {
-		if engine == nil {
-			return conn
-		}
-		return engine.wrapInboundPeer(conn)
-	})
-	publicClient.AddListener(publicBTTrace)
-	// Suppressing the library's TCP listener also removes the socket dialer it
-	// would normally reuse for outgoing peer connections; restore TCP dialing
-	// with a plain network dialer so outbound public-swarm connections (BEP 9
-	// metadata, piece transfers) behave exactly as before.
-	if proxied {
-		// The proxy dialer is the ONLY outbound path; DialForPeerConns=false above
-		// removed anacrolix's own socket dialers, so there is no direct fallback.
-		publicClient.AddDialer(torrent.NetworkDialer{Network: "tcp", Dialer: dialContextFunc(func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return engine.dialPublicPeer(ctx, network, addr)
-		})})
-	} else {
-		publicClient.AddDialer(torrent.NetworkDialer{Network: publicTCPNetwork, Dialer: &net.Dialer{}})
-	}
-
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	telemetryInterval := cfg.TransferTelemetryInterval
 	if telemetryInterval <= 0 {
@@ -569,6 +540,34 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		libraryHits:             make(map[string]libraryHit),
 		seedGoalOverrides:       make(map[string]SeedGoalPolicy),
 		seedGoalHits:            &atomic.Uint64{},
+	}
+	// Core M33: inbound public connections are gated (kill switch + CIDR filter)
+	// and paced (per-peer cap) before anacrolix reads a single BitTorrent byte.
+	publicBTTrace.SetGate(func(ip netip.Addr) bool {
+		if engine == nil {
+			return true
+		}
+		return engine.allowInboundPeer(ip)
+	})
+	publicBTTrace.SetWrap(func(conn net.Conn) net.Conn {
+		if engine == nil {
+			return conn
+		}
+		return engine.wrapInboundPeer(conn)
+	})
+	publicClient.AddListener(publicBTTrace)
+	// Suppressing the library's TCP listener also removes the socket dialer it
+	// would normally reuse for outgoing peer connections; restore TCP dialing
+	// with a plain network dialer so outbound public-swarm connections (BEP 9
+	// metadata, piece transfers) behave exactly as before.
+	if proxied {
+		// The proxy dialer is the ONLY outbound path; DialForPeerConns=false above
+		// removed anacrolix's own socket dialers, so there is no direct fallback.
+		publicClient.AddDialer(torrent.NetworkDialer{Network: "tcp", Dialer: dialContextFunc(func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return engine.dialPublicPeer(ctx, network, addr)
+		})})
+	} else {
+		publicClient.AddDialer(torrent.NetworkDialer{Network: publicTCPNetwork, Dialer: &net.Dialer{}})
 	}
 	if cfg.FillPromotion != nil && cfg.FillPromotion.Enabled && cfg.FillPromotionSink != nil {
 		engine.fillPromotion = newFillPromotionService(rootCtx, *cfg.FillPromotion, cfg.FillPromotionSink, logger, clock)
