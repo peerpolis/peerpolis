@@ -10,6 +10,19 @@ import (
 	"time"
 )
 
+// waitQueueDepth blocks until the swarm queue holds want waiters.
+func waitQueueDepth(t *testing.T, swarm *debridSwarm, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if swarm.queueDepth() >= want {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("m33 queue depth = %d, want >= %d", swarm.queueDepth(), want)
+}
+
 // m33Logger returns a silent logger for the M33 unit tests.
 func m33Logger() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
@@ -73,23 +86,15 @@ func TestM33WaitQueueFairAndCancellable(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		go func() {
 			n := int(order.Add(1))
-			held, err := engine.acquireDebridOpenSlot(ctx, swarm, 5*time.Second, 8)
+			held, err := engine.acquireDebridOpenSlot(ctx, swarm, 10*time.Second, 8)
 			if err == nil && !held {
 				err = errors.New("acquire returned neither slot nor error")
 			}
 			results <- result{order: n, err: err}
 		}()
-		// Deterministic arrival order.
-		time.Sleep(20 * time.Millisecond)
-	}
-
-	// Wait until all three are queued.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if swarm.queueDepth() == 3 {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
+		// Deterministic arrival order: wait until this waiter is actually queued
+		// before starting the next one, so scheduler load cannot reorder them.
+		waitQueueDepth(t, swarm, i+1)
 	}
 	if got := swarm.queueDepth(); got != 3 {
 		t.Fatalf("m33 queue depth = %d, want 3", got)
