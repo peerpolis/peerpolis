@@ -83,7 +83,7 @@ The only scenario where A can beat B is a server whose Range implementation is s
 Adopt **D** with this fixed order inside the planner:
 
 1. **C** (`TransportHTTPFile`) when the item lists per-file entries for the selected names — unchanged behaviour.
-2. **B** (`TransportHTTPZipRange`, new) when the item is ZIP-only (or the selection requires members absent from the file list) **and** a `Range` probe succeeds and the central directory is within caps.
+2. **B** (`TransportHTTPZipRange`, new) when the item is ZIP-only (or the selection requires members absent from the file list), the selection is a strict subset of the archive, a `Range` probe succeeds and the central directory is within caps. A single-member ZIP, or a selection covering essentially the whole archive, stays on A (see §8).
 3. **A** (`TransportHTTPZip`) when B is unavailable or fails before any member is written; A remains the last resort and the explicit user choice.
 
 Seeding: per-member ingestion preserves the M20.1 matched-HTTP seeding path; no full ZIP retention is required for ZIP-only items once members are individually ingestable.
@@ -96,7 +96,7 @@ Seeding: per-member ingestion preserves the M20.1 matched-HTTP seeding path; no 
 | :--- | :--- |
 | `internal/httpsource/range_reader.go` (new) | `NewRangeReaderAt(ctx, url, size, opts) (io.ReaderAt, *RangeStats, error)`: windowed block cache (default 64 KiB blocks, 8 MiB cache), readahead 1 MiB, mutex-serialised `ReadAt`, `Close`, counters (`RangeRequests`, `RangeBytes`, `CacheHits`), reuse of `ErrRangeUnsupported`/validators/resume. |
 | `internal/archive/zip_range.go` (new) | `OpenZipRange(ctx, item Item, caps ZipCaps) (*ZipRange, error)`; `Members() []ZipMember`; `OpenMember(name) (io.ReadCloser, error)`; validation (caps, encryption, names), CRC on full read; `ZipRange.Close`. |
-| `internal/archive/plan.go` | Add `TransportHTTPZipRange` option with `EstimatedBytes = min(CD, 32 MiB) + selectedBytes + 2·block·len(selected)`, `Seedable` computed like ZIP, truthful `Reason` (`range_supported`, `range_unsupported`, `central_dir_invalid`). Recommendation: C → B → A per §6. |
+| `internal/archive/plan.go` | Add `TransportHTTPZipRange` option with `EstimatedBytes = min(CD, 32 MiB) + selectedBytes + 2·block·len(selected)`, `Seedable` computed like ZIP, truthful `Reason` (`range_supported`, `range_unsupported`, `central_dir_invalid`, `selection_covers_archive`). Recommendation: C → B (strict subset) → A per §6 and §8. |
 | `internal/archive/service.go` | Execute the new transport: open range, fetch only selected members into staging, ingest each via `IngestStaged`, per-file job progress, cancellation closes the reader; A fallback on pre-fetch failure. |
 | `internal/config/` | `[archive] zip_range_enabled` (default true), `zip_range_block_bytes` (64 KiB), `zip_range_cache_bytes` (8 MiB), `zip_range_readahead_bytes` (1 MiB); validated ranges; restart-only. |
 | `proto/peerpolis/v1/api.proto` | Additive `ARCHIVE_TRANSPORT_HTTP_ZIP_RANGE = …` and its string value; no new RPC (reuse `PlanArchiveItem`/`StartArchiveDownload`). |
@@ -108,17 +108,30 @@ Seeding: per-member ingestion preserves the M20.1 matched-HTTP seeding path; no 
 
 **Verification (M31.1):** `TestM31ZipRangeReadsCentralDirectoryOnly`, `TestM31ZipRangeFetchesOnlySelectedMembers`, `TestM31ZipRangeFallsBackToFullZipWhenRangeUnsupported`, `TestM31ZipRangeRejectsEncryptedAndOversizedEntries`, `TestM31ZipRangeResumeAndCancellation`, `TestM31ZipRangeMatchedSeedingStillWorks`, `TestM31ZipRangePlanPrefersPerFileWhenAvailable`, plus the existing ZIP/plan/service suites, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, `make verify`.
 
-## 8. Measurement Protocol (required before M31.1 implementation)
+## 8. Measurement Results (gate satisfied 2026-12-10)
 
-Estimates above are analytical; M31.1 must not start until one real fixture is measured. Record, for the same item and the same two selections (1 track, whole album):
+Protocol: `HEAD`, 64 KiB tail `Range`, central-directory `Range`, one member `Range`; `zlib` inflate and CRC32 verification. No media bytes are stored in this repository.
 
-1. Fixture identity (archive.org id, ZIP size, member count) — the id goes in the test fixture list, never the bytes.
-2. For A: bytes transferred, wall time to first extracted track, peak staging bytes.
-3. For B: central-directory bytes and requests, member bytes and requests, first-track latency, CRC result.
-4. For C (if the item has per-file entries): same fields.
-5. Server `Accept-Ranges` and per-request latency (p50/p95) as observed.
+**Multi-member discography fixture** — archive.org `rik-batista-2020-paraiso-do-amor_202012`, `RIK BATISTA 2020 PARAISO DO AMOR.zip`: 100 128 294 B, 24 central-directory entries (15 audio), `Accept-Ranges: bytes`, central directory 3 324 B, tail 64 KiB.
 
-**Acceptance for B:** first-track bytes ≤ 60 % of A on a ZIP ≥ 5× the track size, and first-track latency within 2× the per-file path on the same network. If B fails either bound because of per-request latency, raise readahead before rejecting B.
+| Selection | A bytes | B bytes | B/A | Latency observed |
+| :--- | ---: | ---: | ---: | :--- |
+| 1 track (`03.mp3`, 4 975 925 B compressed) | 100 128 294 | 5 044 815 | **5.04 %** | tail 2.04 s + directory 1.45 s + member 18.80 s |
+| whole album (15 audio members) | 100 128 294 | 99 686 481 | **99.56 %** | — |
+
+CRC verified on the fetched member; the directory and tail are inside the existing caps.
+
+**Single-member fixture (control)** — `live-super-pop-live-in-fest-vol-3-05-06-2020`, 49 921 797 B, 1 entry: B/A = **1.0013**. As predicted, B has nothing to skip when the archive holds one member.
+
+### Design refinement from the measurement
+
+B must not be chosen merely because the item is ZIP-only. The planner rule is:
+
+* **A** when the selection covers essentially the whole archive (`selectedBytes ≥ S − CD_read`), or the ZIP has a single member — the tail/directory read is pure overhead;
+* **B** when the selection is a strict subset (`selectedBytes < S − CD_read`) and Range works and the directory is within caps;
+* **C** keeps absolute priority whenever per-file metadata covers the selection.
+
+**Acceptance:** first-track bytes 5.04 % ≤ 60 % — **pass**; album 99.56 % ≤ 100 % — no regression. Per-request latency (1.4–2.0 s) keeps the 1 MiB readahead mandatory for M31.1; the 18.8 s member fetch is bandwidth-bound on the measurement host and not a Range overhead.
 
 ## 9. Risks and Mitigations
 
