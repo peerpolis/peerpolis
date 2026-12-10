@@ -1445,3 +1445,35 @@ Development is structured into seven incremental milestones. Each milestone prod
   * The private/public client plane is reported per swarm and never merged; isolated swarms never appear in public results.
   * CLI `peerpolis-cli swarm peers <group> <info_hash>` with `--json`.
 * **Verification:** `TestM32SwarmPeersDetailAndCaps`, `TestM32SwarmPeersEmptyForUnknownSwarm`, `TestM32SwarmPeersRespectsPlaneIsolation`, `TestM32SwarmPeersSortedAndRedacted`, `TestM32SwarmPeersGRPC`, CLI build; `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, `make verify`.
+
+
+### Milestone 33 (Core Repo): P2P Network Controls & Transfer Governance
+* **Goal:** Give users the controls every mature BitTorrent client offers, without weakening the dual-plane isolation or reciprocity: per-transfer/per-peer speed limits, a wait queue when a swarm reaches the M28.3 open cap, seed ratio/time goals with pause-on-goal, SOCKS5/HTTP proxy for both client planes, an IP allow/deny filter, and a fail-closed kill switch.
+* **Packages:** `internal/config/` (`[network]`, `[transfer]`), `internal/data/` (limiters, queue, proxy dialer, IP filter, kill-switch state), `internal/api/` + `proto/peerpolis/v1/api.proto` (additive effective-policy and counters), `cmd/peerpolis-cli/` (`network ...`), tests.
+* **Deliverables:** per-transfer and per-peer limits that compose with the global caps/schedules (the stricter wins); a bounded FIFO wait queue for `ResourceExhausted` opens with fair wake-up and cancellation; seed goals (ratio and/or time) that pause a swarm without dropping it, reported truthfully; SOCKS5/HTTP proxy for trackers/DHT/peers with credentials redacted; IP filter (CIDR list) applied before dial/accept; kill switch that fails closed (no direct fallback) when the proxy is unavailable; diagnostics counters and CLI.
+* **Non-goals:** no change to swarm visibility rules, no bypass of `allow_public_swarm_bridge`, no per-peer banning UI (private swarm auth stays authoritative).
+* **Verification:** `TestM33PerTransferLimitComposesWithGlobal`, `TestM33WaitQueueFairAndCancellable`, `TestM33SeedGoalPausesWithoutDropping`, `TestM33ProxyTransportFailsClosed`, `TestM33IPFilterBlocksBeforeDial`, `TestM33KillSwitchNeverFallsBackToDirect`, `TestM33PolicyIsRedactedInDiagnostics`, CLI build; `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, `make verify`.
+
+### Milestone 34 (Core Repo): Media Server Interop (DLNA/UPnP AV & Subsonic-compatible API)
+* **Goal:** Let the unified library be consumed by other local devices and players — a TV, a phone, another music app — without moving bytes through a client fork: opt-in, local-network-only, token-authenticated, read-only DLNA/UPnP AV discovery and a Subsonic-compatible API subset.
+* **Packages:** `internal/api/` (new media-server listener reusing the loopback Range proxy), `internal/library/` (browse projection), `internal/config/` (`[mediaserver]`), `internal/diag/`, tests.
+* **Deliverables:** SSDP/UPnP AV ContentDirectory browse + resource URLs with Range; Subsonic subset (`ping`, `getArtists`, `getArtist`, `getAlbum`, `getSong`, `stream`, `getCoverArt`) with token/salt auth and no plaintext password storage; local-network bind by default, explicit opt-in, a single disable switch, path-traversal and SSRF rejection, per-client request caps; no library mutation and no share-mount exposure.
+* **Verification:** `TestM34DLNABrowseAndRange`, `TestM34SubsonicAuthAndStreaming`, `TestM34RejectsTraversalAndNonLocalPeers`, `TestM34DisabledByDefault`, `TestM34CapsPerClient`; `CGO_ENABLED=0`, `-race`, `make version-check`, `make verify`.
+
+### Milestone 35 (Core Repo): Remote Control API & Headless Web UI
+* **Goal:** Make a headless daemon controllable from a phone browser on the LAN: a token-authenticated HTTP JSON API for status, queue, transfers and playback commands, plus a minimal static web UI, without exposing the daemon remotely by default.
+* **Packages:** `internal/api/` (HTTP listener + static assets), `internal/config/` (`[remote]`), `internal/data/` (playback/queue command surface), `cmd/peerpolisd/`, tests.
+* **Deliverables:** token generation/rotation (hashed at rest), loopback bind by default with an explicit LAN opt-in warning, CSRF-safe POST-only mutations, rate limits, endpoints for status/queue/transfers/play-pause-next-seek-volume, a small accessible web UI served from embedded assets; no file-system browsing and no library mutation beyond playback state.
+* **Verification:** `TestM35TokenAuthAndRotation`, `TestM35LoopbackDefaultAndLANOptIn`, `TestM35QueueAndPlaybackCommands`, `TestM35RejectsCSRFAndOversizedBodies`, `TestM35NoFilesystemEndpoints`; `CGO_ENABLED=0`, `-race`, `make version-check`, `make verify`.
+
+### Milestone 36 (Core Repo): Library Curation & Portable Backup
+* **Goal:** Make the library curatable and portable: edit tags/artwork safely, detect and merge duplicates, and export/import a portable manifest (plus playlist export) that can rebuild the library elsewhere without copying media.
+* **Packages:** `internal/indexer/` (tag writer), `internal/library/` (dupe merge, manifest), `internal/storage/` (manifest records if needed), `internal/api/` + proto (additive `EditLibraryTags`, `MergeLibraryDuplicates`, `ExportLibrary`, `ImportLibraryManifest`), CLI; tests.
+* **Deliverables:** tag write to a staged copy, re-read verification, atomic replace, ShareMount read-only enforcement; duplicate grouping by content id/pieces root with a conservative merge (one canonical file, refs/pins repointed); manifest format (versioned JSON) with content ids, paths, tags, pin kinds and playlist refs; export excludes media bytes; import validates and reports conflicts without deleting; M3U/JSON playlist export.
+* **Verification:** `TestM36TagEditAtomicAndVerified`, `TestM36ShareMountNeverWritten`, `TestM36DuplicateMergeRepointsRefsAndPins`, `TestM36ManifestExportImportRoundTrip`, `TestM36PlaylistExportM3UAndJSON`, `TestM36ImportNeverDeletesOnConflict`; `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, `make verify`.
+
+### Milestone 37 (Core Repo): Cross-Device Continuity — Design Only
+* **Goal:** Evaluate Tier 0 continuity between devices sharing the same `UserKey`: hand off the current track/position/queue so playback can resume on another device, reusing `SELF_BACKUP` events and the existing library identity. Deliver a design with a go/no-go and, if go, the frozen follow-up contract.
+* **Deliverables (design only):** state model (queue/position/device presence), conflict rules (two devices playing), transport (DAG events vs new stream), privacy (no server), failure modes (offline device, stale position, revoked device), latency/cost, and the M37.1 implementation contract if approved. No production code.
+* **Verification:** design review against the Tier 0 invariants and the secret-hygiene rules; no code lands.
+

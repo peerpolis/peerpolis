@@ -9,6 +9,11 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ### Documentation
 
+- Registered Milestones **33** (P2P network controls and transfer governance),
+  **34** (DLNA/UPnP AV and Subsonic-compatible media server), **35** (remote control
+  API and headless web UI), **36** (library curation and portable backup) and **37**
+  (cross-device continuity, design only) from the feature gap analysis
+  (`FEATURE_GAP_ANALYSIS.md`). Documentation only — no shipped behaviour changed.
 - Registered **Milestone 32** (core): read-only per-swarm peer detail telemetry
   (`ListSwarmPeers`) for the client Transfers surface. Documentation only — no shipped
   behaviour changed.
