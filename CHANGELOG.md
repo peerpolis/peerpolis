@@ -16,9 +16,11 @@ All notable changes to PeerPolis Core are documented here. The format follows
   out-of-range `file_index`), 28.3 (concurrent open cap per Debrid swarm), 29 (YouTube Music session
   diagnostics and public playlist resolution) and 30 (library/staging audit and self-heal) in
   `SPEC.md` §8. Documentation only — no shipped behaviour changed.
-- Registered Milestone 31 (design only): how to serve discographies distributed as one `.zip`
-  without downloading the whole archive, with a frozen M31.1 contract. Documentation only — no
-  shipped behaviour changed.
+- Registered Milestone 31 (design only) and delivered its design: `CORE_M31_DISCOGRAPHY_ZIP_PLAN.md`
+  compares whole-archive download, HTTP `Range` over the ZIP central directory and per-file
+  metadata entry by entry, recommends the hybrid C→B→A with a measurement gate, and freezes the
+  M31.1 contract. Registered **M31.1** (ranged ZIP member fetch) from that contract. Documentation
+  only — no shipped behaviour changed.
 
 ## [0.49.0] - 2026-12-09
 
