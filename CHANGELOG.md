@@ -9,6 +9,9 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ### Documentation
 
+- Registered **Milestone 32** (core): read-only per-swarm peer detail telemetry
+  (`ListSwarmPeers`) for the client Transfers surface. Documentation only — no shipped
+  behaviour changed.
 - Split Milestone 30 into 30.1 (staging/temporary-file audit, `library audit` and
   diagnostics gauges) and 30.2 (library reattachment, dangling refs, scheduled audit and
   additive diagnostics counters). Documentation only — no shipped behaviour changed.

@@ -1434,3 +1434,14 @@ Development is structured into seven incremental milestones. Each milestone prod
   * Stable errors: `zip_range_unsupported`, `zip_range_central_dir_invalid`, `zip_range_too_large`, `zip_member_not_found`, `zip_member_encrypted`, `zip_member_unsupported_method`, `zip_member_checksum_mismatch`. No migration.
   * The M31 measurement gate: the M31.1 change description records central-directory bytes/requests, member bytes/requests, first-track latency and CRC result for one fixture, and must satisfy the design's acceptance bound (first-track bytes ≤ 60 % of the full ZIP for a ZIP ≥ 5× the track size).
 * **Verification:** `TestM31ZipRangeReadsCentralDirectoryOnly`, `TestM31ZipRangeFetchesOnlySelectedMembers`, `TestM31ZipRangeFallsBackToFullZipWhenRangeUnsupported`, `TestM31ZipRangeRejectsEncryptedAndOversizedEntries`, `TestM31ZipRangeResumeAndCancellation`, `TestM31ZipRangeMatchedSeedingStillWorks`, `TestM31ZipRangePlanPrefersPerFileWhenAvailable`, the existing ZIP/plan/service suites, `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, `make verify`.
+
+
+### Milestone 32 (Core Repo): Swarm Peer Detail Telemetry
+* **Goal:** Make the P2P transfer surface first-class in clients by exposing a read-only, per-swarm view of the peers a transfer is exchanging bytes with — address (sanitized like `PeerConnectionInfo`), client name when the remote announces it, progress percentage, download/upload rates, seed/leech role and relay flags — so a Transfers view can show what qBittorrent/Tixati show. Aggregates already exist (`SwarmBottleneckSummary`, `PeerConnectionInfo`); this milestone adds the per-swarm peer list. No controls (ban/kick/limit) in this milestone.
+* **Packages:** `proto/peerpolis/v1/api.proto` (additive `ListSwarmPeers` + `SwarmPeerDetail`), `internal/data/` (peer stats from the torrent client, keyed by swarm), `internal/api/` (handler + gRPC mapping), `cmd/peerpolis-cli/` (`swarm peers`), tests.
+* **Deliverables:**
+  * Additive `ListSwarmPeersRequest{group_id, info_hash_v2_hex, limit}` → `SwarmPeerDetail{peer_id_short, addr_sanitized, client, progress_permille, download_rate_bps, upload_rate_bps, downloaded_bytes, uploaded_bytes, seeder, relayed, encrypted, connected_at}`; unknown swarms return an empty list, not an error.
+  * Caps: default 100 peers, max 200; sorted by download rate then peer id for deterministic output; no remote IP beyond the sanitized address policy already used by `PeerConnectionInfo`.
+  * The private/public client plane is reported per swarm and never merged; isolated swarms never appear in public results.
+  * CLI `peerpolis-cli swarm peers <group> <info_hash>` with `--json`.
+* **Verification:** `TestM32SwarmPeersDetailAndCaps`, `TestM32SwarmPeersEmptyForUnknownSwarm`, `TestM32SwarmPeersRespectsPlaneIsolation`, `TestM32SwarmPeersSortedAndRedacted`, `TestM32SwarmPeersGRPC`, CLI build; `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, `make verify`.
