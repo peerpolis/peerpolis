@@ -94,6 +94,10 @@ service DaemonService {
   rpc WatchGroupSession(WatchGroupSessionRequest) returns (stream WatchGroupSessionEvent);
   rpc GetStremioBridgeInfo(GetStremioBridgeInfoRequest) returns (GetStremioBridgeInfoResponse);
 
+  // Core M34: opt-in, local-network-only, read-only media server
+  // (DLNA/UPnP AV + Subsonic-compatible subset).
+  rpc GetMediaServerInfo(GetMediaServerInfoRequest) returns (GetMediaServerInfoResponse);
+
   // Milestone 11: Debrid-to-Swarm Ingestion & Live Transfer Progress Telemetry
   rpc OpenDebridPublicStream(OpenDebridPublicStreamRequest) returns (OpenDebridPublicStreamResponse);
   rpc GetTransferStatus(GetTransferStatusRequest) returns (GetTransferStatusResponse);
@@ -1469,6 +1473,8 @@ message GetDiagnosticsResponse {
   // Core M33: effective network policy (redacted) and live control counters.
   NetworkPolicy network_policy = 36;
   NetworkStatus network_status = 37;
+  // Core M34: media server status (nil when the media server is disabled).
+  MediaServerStatus media_server = 38;
 }
 
 message RunStorageGCRequest {
@@ -1566,6 +1572,27 @@ message GetStremioBridgeInfoResponse {
   bool enabled = 1;
   string manifest_url = 2;          // Empty when disabled; loopback /stremio/<token>/manifest.json when active
   string base_url = 3;              // Empty when disabled; loopback /stremio/<token> when active
+}
+
+// Core M34: opt-in, local-network-only, read-only media server.
+message GetMediaServerInfoRequest {}
+
+message GetMediaServerInfoResponse {
+  MediaServerStatus status = 1;
+}
+
+message MediaServerStatus {
+  bool enabled = 1;
+  string bind = 2;
+  repeated string lan_urls = 3;      // http://<lan-ip>:<port>; empty on a loopback-only bind
+  bool dlna_enabled = 4;
+  bool subsonic_enabled = 5;
+  bool credential_configured = 6;
+  string username = 7;
+  string display_name = 8;
+  uint32 active_streams = 9;
+  uint64 requests_total = 10;
+  uint64 bytes_served_total = 11;
 }
 
 // ==========================================

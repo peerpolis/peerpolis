@@ -55,6 +55,10 @@ func run(args []string) error {
 		portMappingLease    int
 		enableStremioBridge bool
 		stremioToken        string
+		enableMediaServer   bool
+		mediaServerAddr     string
+		mediaServerAllowLAN bool
+		mediaServerDLNA     bool
 		proxyURL            string
 		proxyKillSwitch     bool
 		proxyAllowInbound   bool
@@ -89,6 +93,10 @@ func run(args []string) error {
 	fs.Var(&ipFilterCIDRs, "ip-filter-cidr", "Peer IP filter CIDR (repeatable)")
 	fs.BoolVar(&enableStremioBridge, "enable-stremio-bridge", false, "Enable opt-in loopback-only Stremio Addon Protocol v3 HTTP bridge")
 	fs.StringVar(&stremioToken, "stremio-token", "", "Optional high-entropy token for Stremio bridge (auto-generated if empty)")
+	fs.BoolVar(&enableMediaServer, "enable-media-server", false, "Enable the opt-in read-only media server (DLNA/UPnP AV + Subsonic-compatible subset)")
+	fs.StringVar(&mediaServerAddr, "media-server-addr", "", "Media server listen address (loopback only unless --media-server-allow-lan)")
+	fs.BoolVar(&mediaServerAllowLAN, "media-server-allow-lan", false, "Allow the media server to bind/advertise on the local network")
+	fs.BoolVar(&mediaServerDLNA, "media-server-dlna", false, "Enable DLNA/UPnP AV discovery (requires --media-server-allow-lan)")
 	fs.BoolVar(&showVersion, "version", false, "Print build version and exit")
 
 	if err := fs.Parse(args); err != nil {
@@ -130,6 +138,10 @@ func run(args []string) error {
 		IPFilterFile:            ipFilterFile,
 		EnableStremioBridge:     enableStremioBridge,
 		StremioToken:            stremioToken,
+		EnableMediaServer:       enableMediaServer,
+		MediaServerBind:         mediaServerAddr,
+		MediaServerAllowLAN:     mediaServerAllowLAN,
+		MediaServerDLNA:         mediaServerDLNA,
 		Logger:                  logger,
 	})
 	if err != nil {

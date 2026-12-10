@@ -83,6 +83,11 @@ func run(args []string, out io.Writer) error {
 	if rest[0] == "storage" && len(rest) > 1 && rest[1] == "reset" {
 		return runStorageResetCommand(rest[2:], asJSON, out)
 	}
+	// `mediaserver credential ...` edits config.toml offline too: the media
+	// password must never cross the local control socket.
+	if rest[0] == "mediaserver" && len(rest) > 1 && rest[1] == "credential" {
+		return runMediaServerCredentialCommand(rest[2:], asJSON, out)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -111,6 +116,12 @@ func run(args []string, out io.Writer) error {
 		}
 		_, err = fmt.Fprintf(out, "version=%s uptime_seconds=%d\n", resp.GetVersion(), resp.GetUptimeSeconds())
 		return err
+
+	case "mediaserver":
+		if len(rest) > 1 && rest[1] == "status" {
+			return runMediaServerStatusCommand(client, asJSON, out)
+		}
+		return errors.New("mediaserver: expected 'status' or 'credential'")
 
 	case "status":
 		resp, err := client.GetNodeStatus(ctx, &pbv1.GetNodeStatusRequest{})
@@ -3115,6 +3126,9 @@ Commands:
   storage get
   storage set [--pool-dir <path>] [--cache-dir <path>] [--reset-pool] [--reset-cache] [--create-if-missing] [--validate-only]
   storage reset --config <config.toml> [--pool-dir <path> | --default-pool] [--cache-dir <path> | --default-cache]
+  mediaserver status [--json]
+  mediaserver credential init|rotate [--config <config.toml>] [--username <name>] [--key-file <path>]
+  mediaserver credential show|clear [--config <config.toml>]
   library config
   library scan [--dry-run]
   library resolve --content-id <sha256:...> | --pieces-root <hex> | --info-hash <hex> [--file-index N]

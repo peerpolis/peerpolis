@@ -70,6 +70,7 @@ type Node struct {
 	stremioBridge    *api.StremioBridge
 	mountWatcher     *indexer.Watcher
 	httpStreamSrv    *api.HTTPStreamServer
+	mediaSrv         *api.MediaServer
 	grpcSrv          *api.GRPCServer
 	globalShares     *api.GlobalShareReconciler
 	storageCfg       *storage.StorageConfigService
@@ -915,6 +916,52 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	}
 	n.stremioBridge = stremioBridge
 
+	enableMediaServer := cfg.EnableMediaServer || fileCfg.MediaServer.Enabled
+	if cfg.DisableMediaServer {
+		enableMediaServer = false
+	}
+	if enableMediaServer {
+		if n.library == nil {
+			return nil, errors.New("start media server: a configured library root is required")
+		}
+		mediaBind := strings.TrimSpace(cfg.MediaServerBind)
+		if mediaBind == "" {
+			mediaBind = fileCfg.MediaServer.Bind
+		}
+		mediaSrv, merr := api.NewMediaServer(api.MediaServerOptions{
+			Bind:                    mediaBind,
+			AllowLAN:                cfg.MediaServerAllowLAN || fileCfg.MediaServer.AllowLAN,
+			DLNA:                    cfg.MediaServerDLNA || fileCfg.MediaServer.DLNA,
+			Subsonic:                fileCfg.MediaServer.Subsonic,
+			Username:                fileCfg.MediaServer.Username,
+			PasswordSealed:          fileCfg.MediaServer.PasswordSealed,
+			KeyFile:                 fileCfg.MediaServer.KeyFile,
+			ConfigDir:               filepath.Dir(paths.ConfigPath),
+			DisplayName:             fileCfg.MediaServer.DisplayName,
+			AllowCIDRs:              fileCfg.MediaServer.AllowCIDRs,
+			MaxStreams:              fileCfg.MediaServer.MaxStreams,
+			MaxStreamsPerClient:     fileCfg.MediaServer.MaxStreamsPerClient,
+			MaxAPIRequestsPerClient: fileCfg.MediaServer.MaxAPIRequestsPerClient,
+			ArtMaxBytes:             fileCfg.MediaServer.ArtMaxBytes,
+			DeviceID:                id.DeviceID(),
+			Library:                 api.NewLibraryMediaSource(n.library),
+			Logger:                  logger,
+		})
+		if merr != nil {
+			return nil, fmt.Errorf("start media server: %w", merr)
+		}
+		n.mediaSrv = mediaSrv
+		msStatus := mediaSrv.Status()
+		diagCollector.SetMediaServer(mediaSrv)
+		logger.Info("media server enabled",
+			"bind", msStatus.Bind,
+			"lan_urls", msStatus.LANURLs,
+			"dlna", msStatus.DLNAEnabled,
+			"subsonic", msStatus.SubsonicEnabled,
+			"credential_configured", msStatus.CredentialConfigured,
+		)
+	}
+
 	sessionMgr, err := session.NewManager(
 		host.PubSub(),
 		host.PeerID(),
@@ -936,6 +983,9 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		return nil, fmt.Errorf("start grpc server: %w", err)
 	}
 	grpcSrv.AttachDataPlane(n.repo, swarmEngine, mountWatcher)
+	if n.mediaSrv != nil {
+		grpcSrv.AttachMediaServer(n.mediaSrv)
+	}
 	grpcSrv.AttachSearchAndChannels(searchIdx, channelMgr)
 	grpcSrv.AttachUltrapeer(ultrapeer)
 	grpcSrv.AttachContractEngine(contractEngine)
@@ -1053,6 +1103,11 @@ func (n *Node) Start(ctx context.Context) error {
 	eg.Go(func() error {
 		return n.httpStreamSrv.Serve(gctx)
 	})
+	if n.mediaSrv != nil {
+		eg.Go(func() error {
+			return n.mediaSrv.Serve(gctx)
+		})
+	}
 	eg.Go(func() error {
 		return n.swarmEngine.RunTransferTelemetry(gctx)
 	})
@@ -1205,6 +1260,17 @@ func (n *Node) closeResources(ctx context.Context) error {
 	}
 	var errs []error
 
+	// Stop the media server before any storage/identity teardown so in-flight
+	// streams finish against a live library.
+	if n.mediaSrv != nil {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		if err := n.mediaSrv.Shutdown(shutCtx); err != nil && !errors.Is(err, context.Canceled) {
+			errs = append(errs, fmt.Errorf("close media server: %w", err))
+		}
+		cancel()
+		n.mediaSrv = nil
+	}
+
 	if n.archive != nil {
 		n.archive.Close()
 		n.archive = nil
@@ -1321,7 +1387,28 @@ func (n *Node) GRPCAddr() string {
 	return n.grpcSrv.ListenURI()
 }
 
-// StreamBaseURL returns the local HTTP Range media streaming proxy base URL (e.g. http://127.0.0.1:17420).
+// MediaServerStatus returns the Core M34 media-server status and whether the
+// media server is running.
+func (n *Node) MediaServerStatus() (api.MediaServerStatus, bool) {
+	if n.mediaSrv == nil {
+		return api.MediaServerStatus{}, false
+	}
+	return n.mediaSrv.Status(), true
+}
+
+// MediaServerURL returns the first reachable media-server base URL (empty when
+// the media server is disabled or loopback-only).
+func (n *Node) MediaServerURL() string {
+	if n.mediaSrv == nil {
+		return ""
+	}
+	if urls := n.mediaSrv.LANURLs(); len(urls) > 0 {
+		return urls[0]
+	}
+	return n.mediaSrv.BaseURL()
+}
+
+// StreamBaseURL returns the local HTTP Range media streaming proxy base URL.
 func (n *Node) StreamBaseURL() string {
 	if n.httpStreamSrv == nil {
 		return ""

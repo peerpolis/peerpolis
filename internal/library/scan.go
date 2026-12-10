@@ -322,6 +322,7 @@ func (s *Service) scan(ctx context.Context, opts scanOptions) (ScanReport, error
 			SampleRateHz:   probed.Quality.SampleRateHz,
 			BitDepth:       probed.Quality.BitDepth,
 			Channels:       probed.Quality.Channels,
+			DurationMS:     durationMSFromTags(probed.Tags),
 		}
 		if side != nil {
 			rep.Reattached++

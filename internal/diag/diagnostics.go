@@ -199,6 +199,29 @@ type NetworkControlsProvider interface {
 	NetworkTelemetrySnapshot() (*pbv1.NetworkPolicy, *pbv1.NetworkStatus)
 }
 
+// MediaServerTelemetrySnapshot holds the Core M34 media-server status. Every
+// field is redacted-safe: no password, key, filesystem path, item id or group id.
+type MediaServerTelemetrySnapshot struct {
+	Enabled              bool
+	Bind                 string
+	LANURLs              []string
+	DLNAEnabled          bool
+	SubsonicEnabled      bool
+	CredentialConfigured bool
+	Username             string
+	DisplayName          string
+	ActiveStreams        uint32
+	RequestsTotal        uint64
+	BytesServedTotal     uint64
+	AuthFailuresTotal    uint64
+	SSDPPacketsTotal     uint64
+}
+
+// MediaServerTelemetryProvider supplies the Core M34 media-server status.
+type MediaServerTelemetryProvider interface {
+	MediaServerTelemetry() MediaServerTelemetrySnapshot
+}
+
 // CollectorConfig wires read-only subsystem telemetry providers into Collector.
 type CollectorConfig struct {
 	Network         NetworkTelemetryProvider
@@ -212,6 +235,7 @@ type CollectorConfig struct {
 	Library         LibraryTelemetryProvider
 	YouTube         YouTubeTelemetryProvider
 	NetworkControls NetworkControlsProvider
+	MediaServer     MediaServerTelemetryProvider
 	HeadlessSeedbox bool
 	MetricsAddrFunc func() string
 }
@@ -264,6 +288,8 @@ type DiagnosticsSnapshot struct {
 	// Core M33: effective network policy (redacted) and live control counters.
 	NetworkPolicy *pbv1.NetworkPolicy
 	NetworkStatus *pbv1.NetworkStatus
+	// Core M34: media server status (nil when the media server is disabled).
+	MediaServer *MediaServerTelemetrySnapshot
 }
 
 // Collector aggregates live telemetry across network, search, data, bandwidth, and storage subsystems.
@@ -279,6 +305,7 @@ type Collector struct {
 	library         LibraryTelemetryProvider
 	youtube         YouTubeTelemetryProvider
 	networkControls NetworkControlsProvider
+	mediaServer     MediaServerTelemetryProvider
 	headlessSeedbox bool
 	metricsAddrFunc func() string
 }
@@ -297,6 +324,7 @@ func NewCollector(cfg CollectorConfig) *Collector {
 		library:         cfg.Library,
 		youtube:         cfg.YouTube,
 		networkControls: cfg.NetworkControls,
+		mediaServer:     cfg.MediaServer,
 		headlessSeedbox: cfg.HeadlessSeedbox,
 		metricsAddrFunc: cfg.MetricsAddrFunc,
 	}
@@ -310,6 +338,15 @@ func (c *Collector) SetNetworkControls(provider NetworkControlsProvider) {
 		return
 	}
 	c.networkControls = provider
+}
+
+// SetMediaServer wires the Core M34 media-server telemetry provider after
+// construction, so pkg/node can attach the live listener without an import cycle.
+func (c *Collector) SetMediaServer(provider MediaServerTelemetryProvider) {
+	if c == nil {
+		return
+	}
+	c.mediaServer = provider
 }
 
 // Snapshot collects a consistent diagnostics snapshot with default pagination.
@@ -463,6 +500,10 @@ func (c *Collector) SnapshotPage(ctx context.Context, opts PageOptions) (*Diagno
 	if c.networkControls != nil {
 		snap.NetworkPolicy, snap.NetworkStatus = c.networkControls.NetworkTelemetrySnapshot()
 	}
+	if c.mediaServer != nil {
+		ms := c.mediaServer.MediaServerTelemetry()
+		snap.MediaServer = &ms
+	}
 
 	snap.ConnectionsLimit = effective.ConnectionsLimit
 	snap.TrackersLimit = effective.TrackersLimit
@@ -565,6 +606,27 @@ func (s *DiagnosticsSnapshot) ToProto() *pbv1.GetDiagnosticsResponse {
 		LibraryAuditReclaimedBytes: s.LibraryAuditReclaimedBytes,
 		NetworkPolicy:              s.NetworkPolicy,
 		NetworkStatus:              s.NetworkStatus,
+		MediaServer:                mediaServerStatusToProto(s.MediaServer),
+	}
+}
+
+// mediaServerStatusToProto maps the Core M34 media-server snapshot (nil-safe).
+func mediaServerStatusToProto(m *MediaServerTelemetrySnapshot) *pbv1.MediaServerStatus {
+	if m == nil {
+		return nil
+	}
+	return &pbv1.MediaServerStatus{
+		Enabled:              m.Enabled,
+		Bind:                 m.Bind,
+		LanUrls:              append([]string(nil), m.LANURLs...),
+		DlnaEnabled:          m.DLNAEnabled,
+		SubsonicEnabled:      m.SubsonicEnabled,
+		CredentialConfigured: m.CredentialConfigured,
+		Username:             m.Username,
+		DisplayName:          m.DisplayName,
+		ActiveStreams:        m.ActiveStreams,
+		RequestsTotal:        m.RequestsTotal,
+		BytesServedTotal:     m.BytesServedTotal,
 	}
 }
 

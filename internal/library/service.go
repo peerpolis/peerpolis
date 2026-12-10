@@ -354,6 +354,7 @@ func (s *Service) Promote(ctx context.Context, transferID string, meta TrackMeta
 		SampleRateHz:   probed.Quality.SampleRateHz,
 		BitDepth:       probed.Quality.BitDepth,
 		Channels:       probed.Quality.Channels,
+		DurationMS:     durationMSFromTags(probed.Tags),
 	}
 	if err := s.store.UpsertItem(ctx, *it); err != nil {
 		_ = os.Remove(dest)

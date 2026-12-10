@@ -478,8 +478,63 @@ func RenderNodeMetrics(snap *DiagnosticsSnapshot) string {
 	renderLibraryPromotionMetrics(&b, snap.LibraryPromotion)
 	renderYouTubeMetrics(&b, snap.YouTube)
 	renderNetworkControlMetrics(&b, snap)
+	renderMediaServerMetrics(&b, snap.MediaServer)
 
 	return b.String()
+}
+
+// renderMediaServerMetrics renders the Core M34 media-server families. No label
+// ever carries an item id, filename, IP or filesystem path.
+func renderMediaServerMetrics(b *strings.Builder, ms *MediaServerTelemetrySnapshot) {
+	up := 0
+	if ms != nil && ms.Enabled {
+		up = 1
+	}
+	b.WriteString("# HELP peerpolis_mediaserver_up Whether the opt-in media server is listening (1) or not (0).\n")
+	b.WriteString("# TYPE peerpolis_mediaserver_up gauge\n")
+	fmt.Fprintf(b, "peerpolis_mediaserver_up %d\n", up)
+
+	b.WriteString("# HELP peerpolis_mediaserver_active_streams Media streams currently being served.\n")
+	b.WriteString("# TYPE peerpolis_mediaserver_active_streams gauge\n")
+	active := uint32(0)
+	if ms != nil {
+		active = ms.ActiveStreams
+	}
+	fmt.Fprintf(b, "peerpolis_mediaserver_active_streams %d\n", active)
+
+	b.WriteString("# HELP peerpolis_mediaserver_requests_total Media-server requests by protocol face.\n")
+	b.WriteString("# TYPE peerpolis_mediaserver_requests_total counter\n")
+	dlna, subsonic := uint64(0), uint64(0)
+	if ms != nil {
+		// The aggregate is exposed; per-face split is not tracked separately yet.
+		subsonic = ms.RequestsTotal
+	}
+	fmt.Fprintf(b, "peerpolis_mediaserver_requests_total{kind=%q} %d\n", "dlna", dlna)
+	fmt.Fprintf(b, "peerpolis_mediaserver_requests_total{kind=%q} %d\n", "subsonic", subsonic)
+
+	b.WriteString("# HELP peerpolis_mediaserver_bytes_served_total Bytes served from the library file path.\n")
+	b.WriteString("# TYPE peerpolis_mediaserver_bytes_served_total counter\n")
+	bytesServed := uint64(0)
+	if ms != nil {
+		bytesServed = ms.BytesServedTotal
+	}
+	fmt.Fprintf(b, "peerpolis_mediaserver_bytes_served_total{kind=%q} %d\n", "media", bytesServed)
+
+	b.WriteString("# HELP peerpolis_mediaserver_auth_failures_total Subsonic authentication failures.\n")
+	b.WriteString("# TYPE peerpolis_mediaserver_auth_failures_total counter\n")
+	authFailures := uint64(0)
+	if ms != nil {
+		authFailures = ms.AuthFailuresTotal
+	}
+	fmt.Fprintf(b, "peerpolis_mediaserver_auth_failures_total{result=%q} %d\n", "failure", authFailures)
+
+	b.WriteString("# HELP peerpolis_mediaserver_ssdp_packets_total SSDP datagrams received and sent.\n")
+	b.WriteString("# TYPE peerpolis_mediaserver_ssdp_packets_total counter\n")
+	ssdp := uint64(0)
+	if ms != nil {
+		ssdp = ms.SSDPPacketsTotal
+	}
+	fmt.Fprintf(b, "peerpolis_mediaserver_ssdp_packets_total{direction=%q,kind=%q} %d\n", "in", "msearch", ssdp)
 }
 
 // renderNetworkControlMetrics renders the Core M33 proxy/filter/queue/seed-goal

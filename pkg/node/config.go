@@ -102,6 +102,15 @@ type Config struct {
 	GCGracePeriod     time.Duration
 	DisableGCGrace    bool
 
+	// Core M34: opt-in, local-network-only, read-only media server
+	// (DLNA/UPnP AV + Subsonic-compatible subset). Empty/zero values fall back to
+	// config.toml [mediaserver]; DisableMediaServer is a hard off switch for tests.
+	EnableMediaServer   bool
+	DisableMediaServer  bool
+	MediaServerBind     string
+	MediaServerAllowLAN bool
+	MediaServerDLNA     bool
+
 	// Ephemeral Group Sessions & Opt-In Loopback Stremio Addon Bridge (Milestone 9).
 	EnableStremioBridge      bool
 	StremioToken             string

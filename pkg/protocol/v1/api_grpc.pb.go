@@ -81,6 +81,7 @@ const (
 	DaemonService_GetGroupSession_FullMethodName                = "/peerpolis.v1.DaemonService/GetGroupSession"
 	DaemonService_WatchGroupSession_FullMethodName              = "/peerpolis.v1.DaemonService/WatchGroupSession"
 	DaemonService_GetStremioBridgeInfo_FullMethodName           = "/peerpolis.v1.DaemonService/GetStremioBridgeInfo"
+	DaemonService_GetMediaServerInfo_FullMethodName             = "/peerpolis.v1.DaemonService/GetMediaServerInfo"
 	DaemonService_OpenDebridPublicStream_FullMethodName         = "/peerpolis.v1.DaemonService/OpenDebridPublicStream"
 	DaemonService_GetTransferStatus_FullMethodName              = "/peerpolis.v1.DaemonService/GetTransferStatus"
 	DaemonService_WatchTransfers_FullMethodName                 = "/peerpolis.v1.DaemonService/WatchTransfers"
@@ -230,6 +231,9 @@ type DaemonServiceClient interface {
 	GetGroupSession(ctx context.Context, in *GetGroupSessionRequest, opts ...grpc.CallOption) (*GetGroupSessionResponse, error)
 	WatchGroupSession(ctx context.Context, in *WatchGroupSessionRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchGroupSessionEvent], error)
 	GetStremioBridgeInfo(ctx context.Context, in *GetStremioBridgeInfoRequest, opts ...grpc.CallOption) (*GetStremioBridgeInfoResponse, error)
+	// Core M34: opt-in, local-network-only, read-only media server
+	// (DLNA/UPnP AV + Subsonic-compatible subset).
+	GetMediaServerInfo(ctx context.Context, in *GetMediaServerInfoRequest, opts ...grpc.CallOption) (*GetMediaServerInfoResponse, error)
 	// Milestone 11: Debrid-to-Swarm Ingestion & Live Transfer Progress Telemetry
 	OpenDebridPublicStream(ctx context.Context, in *OpenDebridPublicStreamRequest, opts ...grpc.CallOption) (*OpenDebridPublicStreamResponse, error)
 	GetTransferStatus(ctx context.Context, in *GetTransferStatusRequest, opts ...grpc.CallOption) (*GetTransferStatusResponse, error)
@@ -954,6 +958,16 @@ func (c *daemonServiceClient) GetStremioBridgeInfo(ctx context.Context, in *GetS
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetStremioBridgeInfoResponse)
 	err := c.cc.Invoke(ctx, DaemonService_GetStremioBridgeInfo_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetMediaServerInfo(ctx context.Context, in *GetMediaServerInfoRequest, opts ...grpc.CallOption) (*GetMediaServerInfoResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetMediaServerInfoResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetMediaServerInfo_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1737,6 +1751,9 @@ type DaemonServiceServer interface {
 	GetGroupSession(context.Context, *GetGroupSessionRequest) (*GetGroupSessionResponse, error)
 	WatchGroupSession(*WatchGroupSessionRequest, grpc.ServerStreamingServer[WatchGroupSessionEvent]) error
 	GetStremioBridgeInfo(context.Context, *GetStremioBridgeInfoRequest) (*GetStremioBridgeInfoResponse, error)
+	// Core M34: opt-in, local-network-only, read-only media server
+	// (DLNA/UPnP AV + Subsonic-compatible subset).
+	GetMediaServerInfo(context.Context, *GetMediaServerInfoRequest) (*GetMediaServerInfoResponse, error)
 	// Milestone 11: Debrid-to-Swarm Ingestion & Live Transfer Progress Telemetry
 	OpenDebridPublicStream(context.Context, *OpenDebridPublicStreamRequest) (*OpenDebridPublicStreamResponse, error)
 	GetTransferStatus(context.Context, *GetTransferStatusRequest) (*GetTransferStatusResponse, error)
@@ -2014,6 +2031,9 @@ func (UnimplementedDaemonServiceServer) WatchGroupSession(*WatchGroupSessionRequ
 }
 func (UnimplementedDaemonServiceServer) GetStremioBridgeInfo(context.Context, *GetStremioBridgeInfoRequest) (*GetStremioBridgeInfoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetStremioBridgeInfo not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetMediaServerInfo(context.Context, *GetMediaServerInfoRequest) (*GetMediaServerInfoResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMediaServerInfo not implemented")
 }
 func (UnimplementedDaemonServiceServer) OpenDebridPublicStream(context.Context, *OpenDebridPublicStreamRequest) (*OpenDebridPublicStreamResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OpenDebridPublicStream not implemented")
@@ -3332,6 +3352,24 @@ func _DaemonService_GetStremioBridgeInfo_Handler(srv interface{}, ctx context.Co
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(DaemonServiceServer).GetStremioBridgeInfo(ctx, req.(*GetStremioBridgeInfoRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetMediaServerInfo_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMediaServerInfoRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetMediaServerInfo(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetMediaServerInfo_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetMediaServerInfo(ctx, req.(*GetMediaServerInfoRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -4742,6 +4780,10 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetStremioBridgeInfo",
 			Handler:    _DaemonService_GetStremioBridgeInfo_Handler,
+		},
+		{
+			MethodName: "GetMediaServerInfo",
+			Handler:    _DaemonService_GetMediaServerInfo_Handler,
 		},
 		{
 			MethodName: "OpenDebridPublicStream",

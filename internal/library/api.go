@@ -160,6 +160,10 @@ type Item struct {
 	SampleRateHz   uint32
 	BitDepth       uint32
 	Channels       uint32
+	// DurationMS is the probe-derived track duration in milliseconds (0 = unknown).
+	// Core M34 persists it so DIDL-Lite res@duration and Subsonic song.duration do
+	// not need to re-probe the file on every request.
+	DurationMS int64
 }
 
 // Pin is one durable retention record.

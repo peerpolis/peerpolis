@@ -392,19 +392,20 @@ func (c ArchiveConfig) Validate() error {
 
 // Config represents the daemon TOML configuration file (config.toml).
 type Config struct {
-	Listen    ListenConfig    `toml:"listen"`
-	Storage   StorageConfig   `toml:"storage"`
-	Bandwidth BandwidthConfig `toml:"bandwidth"`
-	DataPlane DataPlaneConfig `toml:"data_plane"`
-	Search    SearchConfig    `toml:"search"`
-	Network   NetworkConfig   `toml:"network"`
-	Transfer  TransferConfig  `toml:"transfer"`
-	Seedbox   SeedboxConfig   `toml:"seedbox"`
-	Stremio   StremioConfig   `toml:"stremio"`
-	Source    SourceConfig    `toml:"source"`
-	Archive   ArchiveConfig   `toml:"archive"`
-	Library   LibraryConfig   `toml:"library"`
-	YouTube   YouTubeConfig   `toml:"youtube"`
+	Listen      ListenConfig      `toml:"listen"`
+	Storage     StorageConfig     `toml:"storage"`
+	Bandwidth   BandwidthConfig   `toml:"bandwidth"`
+	DataPlane   DataPlaneConfig   `toml:"data_plane"`
+	Search      SearchConfig      `toml:"search"`
+	Network     NetworkConfig     `toml:"network"`
+	Transfer    TransferConfig    `toml:"transfer"`
+	Seedbox     SeedboxConfig     `toml:"seedbox"`
+	Stremio     StremioConfig     `toml:"stremio"`
+	Source      SourceConfig      `toml:"source"`
+	Archive     ArchiveConfig     `toml:"archive"`
+	Library     LibraryConfig     `toml:"library"`
+	YouTube     YouTubeConfig     `toml:"youtube"`
+	MediaServer MediaServerConfig `toml:"mediaserver"`
 }
 
 // Normalize fills defaults across all config sections and enforces the
@@ -420,6 +421,7 @@ func (c *Config) Normalize() {
 	c.Archive.Normalize()
 	c.Archive.AutoCacheMaxTotalBytes = c.Library.AutoPromoteMaxTotalBytes
 	c.YouTube.Normalize()
+	c.MediaServer.Normalize()
 }
 
 // Validate checks all config sections and cross-section invariants.
@@ -440,6 +442,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.YouTube.Validate(); err != nil {
+		return err
+	}
+	if err := c.MediaServer.Validate(); err != nil {
 		return err
 	}
 	if c.Archive.AutoCacheEnabled && c.Archive.AutoCacheMaxAlbumBytes > c.Library.AutoPromoteMaxTotalBytes {
@@ -1206,8 +1211,9 @@ func DefaultConfig() Config {
 			MaxCacheBytes:      DefaultSourceMaxCacheBytes,
 			FillTimeoutSeconds: DefaultSourceFillTimeoutSeconds,
 		},
-		Library: DefaultLibraryConfig(),
-		YouTube: DefaultYouTubeConfig(),
+		Library:     DefaultLibraryConfig(),
+		YouTube:     DefaultYouTubeConfig(),
+		MediaServer: DefaultMediaServerConfig(),
 		Archive: ArchiveConfig{
 			Enabled:                  false,
 			DefaultTransport:         DefaultArchiveDefaultTransport,

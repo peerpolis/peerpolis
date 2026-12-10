@@ -7,6 +7,68 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-10
+
+### Milestone
+- [Core M34 — Media Server Interop (DLNA/UPnP AV & Subsonic-compatible API)](SPEC.md#milestone-34-core-repo-media-server-interop-dlnaupnp-av--subsonic-compatible-api)
+
+### Added
+- **Opt-in, local-network-only, read-only media server.** A single HTTP listener
+  (`[mediaserver].bind`, default `127.0.0.1:17424`, disabled by default) exposes
+  two protocol faces over the unified library: a DLNA/UPnP AV `MediaServer:1`
+  (`ContentDirectory:1` + `ConnectionManager:1`, static SCPDs, SSDP discovery on
+  UDP `:1900`) and a Subsonic-compatible `/rest` subset (`ping`, `getLicense`,
+  `getArtists`, `getArtist`, `getAlbum`, `getSong`, `stream`, `getCoverArt`,
+  `getMusicFolders`, plus a defensive `getOpenSubsonicExtensions`). The Subsonic
+  face advertises API version `1.16.1` and answers XML by default or JSON with
+  `f=json`; unknown methods return HTTP 200 with error code `70`.
+- **One opaque object-id namespace** shared by both faces (`ar…` album artist,
+  `al…` album, `tr…` track), derived only from library metadata/content identity.
+  DIDL-Lite `res` URLs are absolute and serve RFC 9110 Range/HEAD directly from
+  the managed library file; nothing is transcoded and nothing is fetched from a
+  swarm.
+- **Dedicated media credential** (`[mediaserver] username` +
+  `password_sealed`), provisioned and rotated offline by
+  `peerpolis-cli mediaserver credential init|rotate|show|clear`. Subsonic token
+  auth (`t=md5(password+salt)`) requires a recoverable secret, so the password is
+  stored reversibly under AES-256-GCM with a `0600` key file (the same trade-off
+  Navidrome/Airsonic make); `p` plaintext and `p=enc:` are accepted and counted.
+- **Status and telemetry:** `GetMediaServerInfo` RPC, `GetDiagnostics` field 38
+  (`MediaServerStatus`), eight `peerpolis_mediaserver_*` metric families, and
+  `peerpolis-cli mediaserver status`.
+- **Album artwork:** the first `cover`/`folder`/`front`/`album` image
+  (jpg/jpeg/png/webp) in the album directory, magic-byte validated and size
+  capped, otherwise a deterministic generated placeholder PNG. Embedded
+  `APIC`/FLAC `PICTURE` extraction remains M36 scope.
+- **Library projection:** `ListAlbumGroups`, `ListAlbumTracks`,
+  `GetItemByItemID`, `PresentMissingCounts`; migration `015` adds `duration_ms`
+  (probed at scan time, previously discarded) and an album ordering index.
+
+### Changed
+- `Config` gains `[mediaserver]` (14 additive keys, all inert/loopback by
+  default); `Config.Validate` gains `MediaServerConfig.Validate`.
+- `pkg/node` gains media-server overrides (`EnableMediaServer`,
+  `DisableMediaServer`, `MediaServerBind`, `MediaServerAllowLAN`,
+  `MediaServerDLNA`), `MediaServerStatus()`/`MediaServerURL()`, and starts the
+  listener in the daemon errgroup after the HTTP stream server.
+- `peerpolisd` gains `--enable-media-server`, `--media-server-addr`,
+  `--media-server-allow-lan`, `--media-server-dlna`.
+- `golang.org/x/net` is promoted from an indirect to a direct dependency for
+  IPv4 multicast group membership (no new download).
+
+### Fixed
+- Nothing.
+
+### Verification
+- `TestM34DLNABrowseAndRange`, `TestM34SubsonicAuthAndStreaming`,
+  `TestM34RejectsTraversalAndNonLocalPeers`, `TestM34DisabledByDefault`,
+  `TestM34CapsPerClient`, plus 16 hermetic tests (SSDP search/announce/malformed/
+  degradation, SCPDs, DIDL and envelope goldens, credential seal/rotation, auth
+  throttle, ID stability, path/symlink containment, missing-file 404, cover art,
+  config validation/backward compatibility, metrics/RPC redaction, CLI credential
+  patch, embedded-node end-to-end). `CGO_ENABLED=0`, `-race`, `make version-check`,
+  `make proto-check`, `make verify`.
+
 ## [0.52.0] - 2026-12-10
 
 ### Milestone

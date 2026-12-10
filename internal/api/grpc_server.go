@@ -73,6 +73,7 @@ type GRPCServer struct {
 	diagCollector               *diag.Collector
 	sessionMgr                  *session.Manager
 	stremioBridge               *StremioBridge
+	mediaServer                 *MediaServer
 	globalShares                *GlobalShareReconciler
 	storageCfg                  *storage.StorageConfigService
 	debridSource                *source.Service
@@ -203,6 +204,12 @@ func (s *GRPCServer) AttachYouTube(svc *youtubesource.Service, configPath string
 // AttachSessionManager wires the Milestone 9 ephemeral Listening Party Manager into the gRPC server.
 func (s *GRPCServer) AttachSessionManager(mgr *session.Manager) {
 	s.sessionMgr = mgr
+}
+
+// AttachMediaServer wires the Core M34 opt-in media server into
+// GetMediaServerInfo and the media-server telemetry provider.
+func (s *GRPCServer) AttachMediaServer(server *MediaServer) {
+	s.mediaServer = server
 }
 
 // AttachStremioBridge wires the Milestone 9 opt-in StremioBridge into GetStremioBridgeInfo.
@@ -1939,6 +1946,28 @@ func (s *GRPCServer) GetStremioBridgeInfo(_ context.Context, _ *pbv1.GetStremioB
 		ManifestUrl: s.stremioBridge.ManifestURL(),
 		BaseUrl:     s.stremioBridge.AddonBaseURL(),
 	}, nil
+}
+
+// GetMediaServerInfo reports the Core M34 opt-in media server status. It is a
+// read-only surface: it never returns the credential, a key, or a filesystem path.
+func (s *GRPCServer) GetMediaServerInfo(_ context.Context, _ *pbv1.GetMediaServerInfoRequest) (*pbv1.GetMediaServerInfoResponse, error) {
+	if s.mediaServer == nil {
+		return &pbv1.GetMediaServerInfoResponse{Status: &pbv1.MediaServerStatus{Enabled: false}}, nil
+	}
+	st := s.mediaServer.Status()
+	return &pbv1.GetMediaServerInfoResponse{Status: &pbv1.MediaServerStatus{
+		Enabled:              st.Enabled,
+		Bind:                 st.Bind,
+		LanUrls:              st.LANURLs,
+		DlnaEnabled:          st.DLNAEnabled,
+		SubsonicEnabled:      st.SubsonicEnabled,
+		CredentialConfigured: st.CredentialConfigured,
+		Username:             st.Username,
+		DisplayName:          st.DisplayName,
+		ActiveStreams:        st.ActiveStreams,
+		RequestsTotal:        st.RequestsTotal,
+		BytesServedTotal:     st.BytesServedTotal,
+	}}, nil
 }
 
 // Milestone 11: Debrid-to-Swarm Ingestion & Live Transfer Progress Telemetry RPC handlers
