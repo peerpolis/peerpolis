@@ -951,6 +951,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 			return nil, fmt.Errorf("start media server: %w", merr)
 		}
 		n.mediaSrv = mediaSrv
+		warnMediaServerShareMountOverlap(ctx, n.repo, n.library.Root(), logger)
 		msStatus := mediaSrv.Status()
 		diagCollector.SetMediaServer(mediaSrv)
 		logger.Info("media server enabled",
@@ -1385,6 +1386,45 @@ func (n *Node) GRPCAddr() string {
 		return ""
 	}
 	return n.grpcSrv.ListenURI()
+}
+
+// warnMediaServerShareMountOverlap logs one warning per ShareMount that resolves
+// inside the library root. Such a mount is indexed like any other library file and
+// would therefore be visible on the LAN; M34 documents the gap (a real validation
+// would change M19's ValidateRoot semantics) but must not stay silent about it.
+func warnMediaServerShareMountOverlap(ctx context.Context, repo *storage.Repository, libraryRoot string, logger *slog.Logger) {
+	if repo == nil || strings.TrimSpace(libraryRoot) == "" {
+		return
+	}
+	realRoot, err := filepath.EvalSymlinks(libraryRoot)
+	if err != nil {
+		realRoot = libraryRoot
+	}
+	groups, err := repo.ListGroups(ctx)
+	if err != nil {
+		return
+	}
+	for _, group := range groups {
+		mounts, merr := repo.ListShareMounts(ctx, group.GroupID)
+		if merr != nil {
+			continue
+		}
+		for _, mount := range mounts {
+			realMount, rerr := filepath.EvalSymlinks(mount.LocalPath)
+			if rerr != nil {
+				realMount = mount.LocalPath
+			}
+			rel, rerr := filepath.Rel(realRoot, realMount)
+			if rerr != nil {
+				continue
+			}
+			if rel == "." || (!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != "..") {
+				logger.Warn("media server: share mount resolves inside the library root and will be served on the LAN",
+					"group_id", group.GroupID,
+					"mount", mount.LocalPath)
+			}
+		}
+	}
 }
 
 // MediaServerStatus returns the Core M34 media-server status and whether the
