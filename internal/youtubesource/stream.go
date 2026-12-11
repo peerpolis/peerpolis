@@ -14,6 +14,9 @@ import (
 	"time"
 
 	"github.com/lrstanley/go-ytdlp"
+
+	"github.com/peerpolis/peerpolis/internal/httpsource"
+	"github.com/peerpolis/peerpolis/internal/library"
 )
 
 const (
@@ -113,6 +116,21 @@ func (s *Service) OpenStream(ctx context.Context, req OpenStreamRequest) (OpenSt
 
 	// Validate upstream URL via httpsource (SSRF & allowlist) before issuing loopback token.
 	if _, perr := s.http.Probe(ctx, resolved.url); perr != nil {
+		// A policy refusal (SSRF/loopback/private host) must never fall back to a
+		// download: it is a security decision, not a CDN quirk.
+		if errors.Is(perr, httpsource.ErrPolicyDenied) ||
+			!strings.HasPrefix(strings.ToLower(strings.TrimSpace(resolved.url)), "https://") {
+			return OpenStreamResult{}, fmt.Errorf("%w: upstream stream probe failed: %s", ErrStreamExpired, redactText(perr.Error()))
+		}
+		// YouTube's media CDN can reject the daemon's Go HTTP client (TLS/client
+		// fingerprint) while yt-dlp's own downloader succeeds. Fall back to a real
+		// yt-dlp download and serve the resulting local file instead of surfacing a
+		// misleading "stream URL expired".
+		if fb, ferr := s.openStreamFromDownload(ctx, req, vid, formatPref, tokenExpires); ferr == nil {
+			s.logger.Info("youtube stream served from download fallback",
+				"event", "youtube_stream_download_fallback", "video_id", vid)
+			return fb, nil
+		}
 		return OpenStreamResult{}, fmt.Errorf("%w: upstream stream probe failed: %s", ErrStreamExpired, redactText(perr.Error()))
 	}
 
@@ -154,6 +172,72 @@ func (s *Service) OpenStream(ctx context.Context, req OpenStreamRequest) (OpenSt
 		SampleRateHz: resolved.sampleRateHz,
 		Channels:     resolved.channels,
 	}, nil
+}
+
+// openStreamFromDownload is the robustness path for YouTube media CDNs that
+// reject the daemon's HTTP client: download the track with yt-dlp (the same
+// pipeline used by explicit downloads), wait for the library import, and serve
+// the local file. Slower to first byte, but playable and seekable.
+func (s *Service) openStreamFromDownload(ctx context.Context, req OpenStreamRequest, vid, formatPref string, tokenExpires time.Time) (OpenStreamResult, error) {
+	job, _, err := s.StartDownload(ctx, StartRequest{
+		VideoID:       vid,
+		FormatPref:    formatPref,
+		PinKind:       string(library.PinPrefetch),
+		MetadataHints: []TrackHint{req.MetadataHint},
+	})
+	if err != nil {
+		return OpenStreamResult{}, err
+	}
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return OpenStreamResult{}, fmt.Errorf("%w: download fallback did not finish", ErrTimeout)
+		case <-ticker.C:
+		}
+		current, ok, jerr := s.store.GetJob(ctx, job.JobID)
+		if jerr != nil || !ok {
+			continue
+		}
+		switch current.State {
+		case JobError, JobCanceled, JobInterrupted:
+			return OpenStreamResult{}, fmt.Errorf("%w: download fallback failed: %s", ErrUpstream, redactText(current.ErrorText))
+		case JobReady:
+			if cid, found, ferr := s.store.FindContentByVideoID(ctx, vid); ferr == nil && found && cid != "" {
+				if it, abs, present, rerr := s.library.Resolve(ctx, libraryKeyContent(cid)); rerr == nil && it != nil && present {
+					token, terr := newStreamToken()
+					if terr != nil {
+						return OpenStreamResult{}, terr
+					}
+					s.putStreamSession(token, &streamSession{
+						videoID:        vid,
+						localPath:      abs,
+						sizeBytes:      it.SizeBytes,
+						mimeType:       it.MIMEType,
+						tokenExpiresAt: tokenExpires,
+					})
+					return OpenStreamResult{
+						StreamURL:         s.streamBaseURL + "/stream/youtube/" + token,
+						TransferID:        "youtube-download:" + job.JobID,
+						JobID:             job.JobID,
+						MimeType:          it.MIMEType,
+						SizeBytes:         it.SizeBytes,
+						ExpiresAt:         tokenExpires,
+						ServedFromLibrary: true,
+						LibraryContentID:  it.ContentID,
+						LibraryPath:       abs,
+						Codec:             it.Codec,
+						BitrateKbps:       it.BitrateKbps,
+						SampleRateHz:      it.SampleRateHz,
+						BitDepth:          it.BitDepth,
+						Channels:          it.Channels,
+					}, nil
+				}
+			}
+			return OpenStreamResult{}, fmt.Errorf("%w: download finished without a resolvable library file", ErrStreamExpired)
+		}
+	}
 }
 
 // OpenStreamReader resolves a loopback token into an io.ReadSeekCloser for HTTPStreamServer.
