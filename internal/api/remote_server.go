@@ -60,25 +60,36 @@ type RemoteStatus struct {
 	ActiveStreams     uint32
 	AuditRows         uint32
 	StartedAt         int64
+	// Core M38 player registry counters.
+	PlayersOnline          uint32
+	PlayerCommandsTotal    uint64
+	PlayerCommandsRejected uint64
+	PlayerCommandsExpired  uint64
+	PlayerQueueDepth       uint32
 }
 
 // ToProto maps the redacted status to its wire form.
 func (r RemoteStatus) ToProto() *pbv1.RemoteControlStatus {
 	return &pbv1.RemoteControlStatus{
-		Enabled:           r.Enabled,
-		Bind:              r.Bind,
-		LanUrls:           append([]string(nil), r.LANURLs...),
-		TlsEnabled:        r.TLSEnabled,
-		LanExposed:        r.LANExposed,
-		TokensActive:      r.TokensActive,
-		TokensTotal:       r.TokensTotal,
-		RequestsTotal:     r.RequestsTotal,
-		AuthFailuresTotal: r.AuthFailuresTotal,
-		RateLimitedTotal:  r.RateLimitedTotal,
-		TicketMintsTotal:  r.TicketMintsTotal,
-		ActiveStreams:     r.ActiveStreams,
-		AuditRows:         r.AuditRows,
-		StartedAt:         r.StartedAt,
+		Enabled:                     r.Enabled,
+		Bind:                        r.Bind,
+		LanUrls:                     append([]string(nil), r.LANURLs...),
+		TlsEnabled:                  r.TLSEnabled,
+		LanExposed:                  r.LANExposed,
+		TokensActive:                r.TokensActive,
+		TokensTotal:                 r.TokensTotal,
+		RequestsTotal:               r.RequestsTotal,
+		AuthFailuresTotal:           r.AuthFailuresTotal,
+		RateLimitedTotal:            r.RateLimitedTotal,
+		TicketMintsTotal:            r.TicketMintsTotal,
+		ActiveStreams:               r.ActiveStreams,
+		AuditRows:                   r.AuditRows,
+		StartedAt:                   r.StartedAt,
+		PlayersOnline:               r.PlayersOnline,
+		PlayerCommandsTotal:         r.PlayerCommandsTotal,
+		PlayerCommandsRejectedTotal: r.PlayerCommandsRejected,
+		PlayerCommandsExpiredTotal:  r.PlayerCommandsExpired,
+		PlayerQueueDepthTotal:       r.PlayerQueueDepth,
 	}
 }
 
@@ -104,6 +115,9 @@ type RemoteServerOptions struct {
 	Daemon  remoteDaemon
 	Library remoteLibrary
 	Tokens  *RemoteTokenService
+	// Players is the Core M38 player registry. Nil keeps the console scoped to
+	// browser-local playback (the M35 behaviour).
+	Players *RemotePlayerRegistry
 	Logger  *slog.Logger
 	Clock   func() time.Time
 	// Test seam: when set, the write-deadline refresher is skipped.
@@ -145,6 +159,7 @@ type RemoteServer struct {
 	daemon  remoteDaemon
 	library remoteLibrary
 	tokens  *RemoteTokenService
+	players *RemotePlayerRegistry
 	logger  *slog.Logger
 	clock   func() time.Time
 
@@ -274,6 +289,7 @@ func NewRemoteServer(opts RemoteServerOptions) (*RemoteServer, error) {
 		daemon:          opts.Daemon,
 		library:         opts.Library,
 		tokens:          opts.Tokens,
+		players:         opts.Players,
 		logger:          logger,
 		clock:           clock,
 		throttle:        newAuthFailureThrottle(authFailures, time.Minute, clock),
@@ -358,21 +374,30 @@ func (s *RemoteServer) Status() RemoteStatus {
 		return RemoteStatus{}
 	}
 	stats := s.tokens.Stats()
+	ps := RemotePlayerStatus{}
+	if s.players != nil {
+		ps = s.players.Status()
+	}
 	return RemoteStatus{
-		Enabled:           true,
-		Bind:              s.Addr(),
-		LANURLs:           s.LANURLs(),
-		TLSEnabled:        s.tlsEnabled,
-		LANExposed:        s.lanExposed,
-		TokensActive:      uint32(stats.Active),
-		TokensTotal:       uint32(stats.Total),
-		RequestsTotal:     s.counters.requests.Load(),
-		AuthFailuresTotal: s.counters.authFailures.Load(),
-		RateLimitedTotal:  s.counters.rateLimited.Load(),
-		TicketMintsTotal:  s.counters.ticketMints.Load(),
-		ActiveStreams:     uint32(s.counters.activeStreams.Load()),
-		AuditRows:         uint32(stats.AuditRows),
-		StartedAt:         s.startedAt.Unix(),
+		Enabled:                true,
+		Bind:                   s.Addr(),
+		LANURLs:                s.LANURLs(),
+		TLSEnabled:             s.tlsEnabled,
+		LANExposed:             s.lanExposed,
+		TokensActive:           uint32(stats.Active),
+		TokensTotal:            uint32(stats.Total),
+		RequestsTotal:          s.counters.requests.Load(),
+		AuthFailuresTotal:      s.counters.authFailures.Load(),
+		RateLimitedTotal:       s.counters.rateLimited.Load(),
+		TicketMintsTotal:       s.counters.ticketMints.Load(),
+		ActiveStreams:          uint32(s.counters.activeStreams.Load()),
+		AuditRows:              uint32(stats.AuditRows),
+		StartedAt:              s.startedAt.Unix(),
+		PlayersOnline:          ps.PlayersOnline,
+		PlayerCommandsTotal:    ps.CommandsTotal,
+		PlayerCommandsRejected: ps.CommandsRejected,
+		PlayerCommandsExpired:  ps.CommandsExpired,
+		PlayerQueueDepth:       ps.QueueDepthTotal,
 	}
 }
 
@@ -380,20 +405,25 @@ func (s *RemoteServer) Status() RemoteStatus {
 func (s *RemoteServer) RemoteControlTelemetry() diag.RemoteControlTelemetrySnapshot {
 	st := s.Status()
 	return diag.RemoteControlTelemetrySnapshot{
-		Enabled:           st.Enabled,
-		Bind:              st.Bind,
-		LANURLs:           st.LANURLs,
-		TLSEnabled:        st.TLSEnabled,
-		LANExposed:        st.LANExposed,
-		TokensActive:      st.TokensActive,
-		TokensTotal:       st.TokensTotal,
-		RequestsTotal:     st.RequestsTotal,
-		AuthFailuresTotal: st.AuthFailuresTotal,
-		RateLimitedTotal:  st.RateLimitedTotal,
-		TicketMintsTotal:  st.TicketMintsTotal,
-		ActiveStreams:     st.ActiveStreams,
-		AuditRows:         st.AuditRows,
-		StartedAt:         st.StartedAt,
+		Enabled:                st.Enabled,
+		Bind:                   st.Bind,
+		LANURLs:                st.LANURLs,
+		TLSEnabled:             st.TLSEnabled,
+		LANExposed:             st.LANExposed,
+		TokensActive:           st.TokensActive,
+		TokensTotal:            st.TokensTotal,
+		RequestsTotal:          st.RequestsTotal,
+		AuthFailuresTotal:      st.AuthFailuresTotal,
+		RateLimitedTotal:       st.RateLimitedTotal,
+		TicketMintsTotal:       st.TicketMintsTotal,
+		ActiveStreams:          st.ActiveStreams,
+		AuditRows:              st.AuditRows,
+		StartedAt:              st.StartedAt,
+		PlayersOnline:          st.PlayersOnline,
+		PlayerCommandsTotal:    st.PlayerCommandsTotal,
+		PlayerCommandsRejected: st.PlayerCommandsRejected,
+		PlayerCommandsExpired:  st.PlayerCommandsExpired,
+		PlayerQueueDepth:       st.PlayerQueueDepth,
 	}
 }
 
@@ -533,6 +563,10 @@ func (s *RemoteServer) dispatchAPI(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/api/v1/status":
 		s.handleRemoteStatus(w, r)
+	case path == "/api/v1/players":
+		s.handleRemotePlayers(w, r)
+	case strings.HasPrefix(path, remotePlayerPathPrefix):
+		s.dispatchRemotePlayer(w, r)
 	case path == "/api/v1/library/artists":
 		s.handleRemoteArtists(w, r)
 	case path == "/api/v1/library/albums":

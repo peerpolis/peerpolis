@@ -320,3 +320,77 @@ progress {
     animation: none !important;
   }
 }
+
+/* Core M38: Players view */
+.player-grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+}
+
+.player-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.player-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.player-head h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.player-now,
+.player-consent,
+.player-lease,
+.player-result {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.player-result {
+  color: var(--accent);
+}
+
+.player-actions,
+.player-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.player-controls button {
+  min-width: 44px;
+}
+
+.player-slider {
+  display: grid;
+  grid-template-columns: 3.5rem 1fr auto;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.player-slider input {
+  width: 100%;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+#player-scope {
+  display: block;
+  font-size: 0.72rem;
+}

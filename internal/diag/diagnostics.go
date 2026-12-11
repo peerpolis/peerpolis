@@ -239,6 +239,12 @@ type RemoteControlTelemetrySnapshot struct {
 	ActiveStreams     uint32
 	AuditRows         uint32
 	StartedAt         int64
+	// Core M38 player registry counters.
+	PlayersOnline          uint32
+	PlayerCommandsTotal    uint64
+	PlayerCommandsRejected uint64
+	PlayerCommandsExpired  uint64
+	PlayerQueueDepth       uint32
 }
 
 // RemoteControlTelemetryProvider supplies the Core M35 remote-control status.

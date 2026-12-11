@@ -133,6 +133,9 @@ type RemoteTokenService struct {
 	byHash    map[string]*remoteTokenEntry
 	lastTouch map[string]time.Time
 	auditRows int64
+	// onRevoke lets the Core M38 player registry drop a revoked controller's
+	// grants, lease and queue. Called after the token is revoked, never under s.mu.
+	onRevoke func(tokenID string)
 }
 
 // NewRemoteTokenService loads the current token rows into memory. It is called
@@ -322,8 +325,25 @@ func (s *RemoteTokenService) revokeLocked(ctx context.Context, tokenID string) (
 	s.mu.Unlock()
 	if revoked {
 		_ = s.Record(ctx, tokenID, RemoteAuditEntry{Action: "token.revoke", Target: tokenID, Result: "ok"})
+		s.mu.RLock()
+		hook := s.onRevoke
+		s.mu.RUnlock()
+		if hook != nil {
+			hook(tokenID)
+		}
 	}
 	return revoked, !revoked, nil
+}
+
+// SetRevokeHook registers a callback invoked after a successful revoke. The
+// Core M38 registry uses it to invalidate that controller everywhere.
+func (s *RemoteTokenService) SetRevokeHook(fn func(tokenID string)) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.onRevoke = fn
+	s.mu.Unlock()
 }
 
 // Authenticate verifies a presented bearer secret. The returned info is safe to

@@ -20,7 +20,11 @@
     albumTracks: [],
     queue: [],
     index: -1,
-    retried: false
+    retried: false,
+    playerResults: {},
+    playerBusy: {},
+    commandSeq: 0,
+    clientInstanceId: ""
   };
 
   const $ = (id) => document.getElementById(id);
@@ -192,6 +196,8 @@
     try {
       if (state.view === "status") {
         await loadStatus();
+      } else if (state.view === "players") {
+        await loadPlayers();
       } else if (state.view === "transfers") {
         await loadTransfers();
       }
@@ -270,12 +276,243 @@
     }
   }
 
+
+  // ---- Core M38: Players view -------------------------------------------
+  // The footer player above stays browser-local; this view controls players
+  // attached to the daemon after they consent and while this tab holds the lease.
+
+  function playerInstanceId() {
+    if (!state.clientInstanceId) {
+      const bytes = new Uint8Array(8);
+      window.crypto.getRandomValues(bytes);
+      state.clientInstanceId = Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
+    }
+    return state.clientInstanceId;
+  }
+
+  function fmtAge(ms) {
+    const s = Math.max(0, Math.floor((Date.now() - Number(ms || 0)) / 1000));
+    if (s < 60) return s + "s ago";
+    const m = Math.floor(s / 60);
+    if (m < 60) return m + "m ago";
+    const h = Math.floor(m / 60);
+    if (h < 48) return h + "h ago";
+    return Math.floor(h / 24) + "d ago";
+  }
+
+  function fmtUntil(ms) {
+    const s = Math.max(0, Math.ceil((Number(ms || 0) - Date.now()) / 1000));
+    if (s < 60) return s + "s";
+    return Math.ceil(s / 60) + "m";
+  }
+
+  const COMMAND_RESULTS = {
+    consent_required: "This controller has not been allowed on this player.",
+    scope_denied: "That control was not allowed (volume access is separate).",
+    lease_held: "Another controller is using this player. Take it over first.",
+    owner_cooldown: "This player is being used locally. Try again in a moment.",
+    player_offline: "This player is offline; that action cannot be queued.",
+    queue_full: "Too many queued commands for this player.",
+    cast_active: "This player is casting. Stop casting first.",
+    out_of_range: "That position is outside the track.",
+    no_track: "Nothing is loaded on this player.",
+    unsupported_action: "This player does not support that action.",
+    rate_limited: "Slow down — too many commands."
+  };
+
+  function commandResultText(data) {
+    if (!data) return "";
+    if (data.status === "applied") return "Applied on this player.";
+    if (data.status === "queued") return "Queued — applies if the player reconnects within 60 seconds.";
+    if (data.status === "pending") return "Sent — waiting for confirmation.";
+    if (data.status === "duplicate") return "Already applied.";
+    if (data.status === "superseded") return "Superseded by local control on the player.";
+    if (data.status === "expired") return "Not delivered: offline for more than 60 seconds. Not executed.";
+    if (data.status === "timeout") return "Sent — no confirmation from the player.";
+    if (data.status === "rejected") return COMMAND_RESULTS[data.error_code] || "The player refused that command.";
+    return data.status || "";
+  }
+
+  async function loadPlayers() {
+    const result = await request(API + "/players");
+    renderPlayers(result.data.players || []);
+  }
+
+  function renderPlayers(players) {
+    const content = $("players-content");
+    clear(content);
+    const grid = el("div", null, { class: "player-grid" });
+    players.forEach((player) => grid.appendChild(playerCard(player)));
+    content.appendChild(grid);
+    setVisible("players-empty", players.length === 0);
+  }
+
+  function playerCard(p) {
+    const card = el("article", null, { class: "player-card" });
+    const head = el("div", null, { class: "player-head" });
+    head.appendChild(el("h3", p.device_name || p.player_id));
+    head.appendChild(el("span", p.online ? "Online" : "Offline", { class: "badge" + (p.online ? "" : " offline") }));
+    card.appendChild(head);
+
+    const meta = el("p", "PeerPolis Music " + (p.app_version || "?") + " · last seen " + fmtAge(p.last_seen_ms) +
+      (p.offline_reason ? " (" + p.offline_reason + ")" : ""), { class: "muted" });
+    card.appendChild(meta);
+
+    const now = el("p", p.state && p.state.title
+      ? p.state.title + (p.state.artist ? " — " + p.state.artist : "") + " · " +
+        fmtDuration(p.state.position_ms / 1000) + " / " + fmtDuration(p.state.duration_ms / 1000)
+      : (p.online ? "Idle" : "Not reporting"), { class: "player-now" });
+    card.appendChild(now);
+
+    const granted = Boolean(p.consent && p.consent.granted);
+    const scopes = (p.consent && p.consent.scopes) || [];
+    let consentText;
+    if (granted) {
+      consentText = "Allowed: " + scopes.join(", ");
+    } else if (p.consent && p.consent.pending) {
+      consentText = "Waiting for approval on the player…";
+    } else if (p.consent && p.consent.denied_until_ms > Date.now()) {
+      consentText = "Declined. You can ask again in " + fmtUntil(p.consent.denied_until_ms) + ".";
+    } else {
+      consentText = "Not allowed yet.";
+    }
+    card.appendChild(el("p", consentText, { class: "player-consent" }));
+
+    let leaseText = "";
+    if (p.owner_active) {
+      leaseText = "In use locally on this player.";
+    } else if (p.lease && p.lease.holder === "you") {
+      leaseText = "You are controlling this player.";
+    } else if (p.lease) {
+      leaseText = (p.lease.holder_label || "Another controller") + " is controlling this player.";
+    }
+    if (leaseText) card.appendChild(el("p", leaseText, { class: "player-lease" }));
+
+    const actions = el("div", null, { class: "player-actions" });
+    if (!granted && p.online) {
+      actions.appendChild(el("button", p.consent && p.consent.pending ? "Waiting…" : "Ask to control", {
+        type: "button", disabled: Boolean(p.consent && p.consent.pending), onclick: () => askConsent(p)
+      }));
+    }
+    if (granted) {
+      actions.appendChild(el("button", "Revoke access", { type: "button", class: "ghost", onclick: () => revokeConsent(p) }));
+    }
+    if (p.lease && p.lease.holder !== "you") {
+      actions.appendChild(el("button", "Take over", { type: "button", onclick: () => takeOver(p) }));
+    }
+    if (actions.childNodes.length > 0) card.appendChild(actions);
+
+    const busy = Boolean(state.playerBusy[p.player_id]);
+    const blocked = !p.online || !granted || p.owner_active || (p.lease && p.lease.holder === "other") || busy;
+    const controls = el("div", null, { class: "player-controls" });
+    const control = (label, name, extra) => el("button", label, {
+      type: "button", disabled: blocked, "aria-label": label + " on " + (p.device_name || p.player_id),
+      onclick: () => sendCommand(p, name, extra)
+    });
+    controls.appendChild(control("⏮", "prev"));
+    controls.appendChild(control(p.state && p.state.playing ? "⏸" : "▶", p.state && p.state.playing ? "pause" : "play"));
+    controls.appendChild(control("⏭", "next"));
+    card.appendChild(controls);
+
+    const duration = p.state && p.state.duration_ms > 0 ? p.state.duration_ms : 0;
+    const seekWrap = el("label", null, { class: "player-slider" });
+    seekWrap.appendChild(el("span", "Seek"));
+    seekWrap.appendChild(el("input", null, {
+      type: "range", min: "0", max: String(duration || 1), step: "1000",
+      value: String(p.state ? Math.min(p.state.position_ms, duration || p.state.position_ms) : 0),
+      disabled: blocked || !duration,
+      onchange: (event) => sendCommand(p, "seek", { position_ms: Number(event.target.value) })
+    }));
+    card.appendChild(seekWrap);
+
+    const volumeAllowed = granted && scopes.includes("volume");
+    const volWrap = el("label", null, { class: "player-slider" });
+    volWrap.appendChild(el("span", "Volume"));
+    volWrap.appendChild(el("input", null, {
+      type: "range", min: "0", max: "100", step: "1", value: String(p.state ? p.state.volume : 50),
+      disabled: blocked || !volumeAllowed,
+      onchange: (event) => sendCommand(p, "set_volume", { volume: Number(event.target.value) })
+    }));
+    if (!volumeAllowed) volWrap.appendChild(el("span", "not allowed", { class: "muted" }));
+    card.appendChild(volWrap);
+
+    if (p.queue && p.queue.depth > 0) {
+      card.appendChild(el("p", p.queue.depth + " queued command" + (p.queue.depth === 1 ? "" : "s") + " waiting for a reconnect.", { class: "muted" }));
+    }
+    if (state.playerResults[p.player_id]) {
+      card.appendChild(el("p", state.playerResults[p.player_id], { class: "player-result", role: "status" }));
+    }
+    return card;
+  }
+
+  async function sendCommand(p, action, extra) {
+    if (state.playerBusy[p.player_id]) return;
+    state.playerBusy[p.player_id] = true;
+    state.commandSeq += 1;
+    const body = Object.assign({
+      action: action,
+      ttl_ms: 10000,
+      client_instance_id: playerInstanceId(),
+      seq: state.commandSeq
+    }, extra || {});
+    try {
+      const result = await request(API + "/players/" + encodeURIComponent(p.player_id) + "/commands", { method: "POST", body: body });
+      state.playerResults[p.player_id] = commandResultText(result.data);
+    } catch (error) {
+      state.playerResults[p.player_id] = error.status === 403
+        ? "This controller is not allowed to do that."
+        : error.message;
+    } finally {
+      state.playerBusy[p.player_id] = false;
+    }
+    await loadPlayers().catch(() => {});
+  }
+
+  async function askConsent(p) {
+    try {
+      await request(API + "/players/" + encodeURIComponent(p.player_id) + "/consent-requests", {
+        method: "POST",
+        body: { scopes: ["transport"] }
+      });
+      state.playerResults[p.player_id] = "Approval requested on the player.";
+    } catch (error) {
+      state.playerResults[p.player_id] = error.message;
+    }
+    await loadPlayers().catch(() => {});
+  }
+
+  async function revokeConsent(p) {
+    if (!window.confirm("Revoke this controller's access to " + (p.device_name || "this player") + "?")) return;
+    try {
+      await request(API + "/players/" + encodeURIComponent(p.player_id) + "/consent", { method: "DELETE" });
+      state.playerResults[p.player_id] = "Access revoked.";
+    } catch (error) {
+      state.playerResults[p.player_id] = error.message;
+    }
+    await loadPlayers().catch(() => {});
+  }
+
+  async function takeOver(p) {
+    if (!window.confirm("Take over " + (p.device_name || "this player") + "? Queued commands from the other controller will be discarded.")) return;
+    try {
+      await request(API + "/players/" + encodeURIComponent(p.player_id) + "/lease/takeover", {
+        method: "POST",
+        body: { confirm: true }
+      });
+      state.playerResults[p.player_id] = "You are controlling this player.";
+    } catch (error) {
+      state.playerResults[p.player_id] = error.message;
+    }
+    await loadPlayers().catch(() => {});
+  }
+
   function setView(view) {
     state.view = view;
     setVisible("view-status", view === "status");
+    setVisible("view-players", view === "players");
     setVisible("view-transfers", view === "transfers");
     setVisible("view-library", view === "library");
-    const pairs = [["nav-status", "status"], ["nav-transfers", "transfers"], ["nav-library", "library"]];
+    const pairs = [["nav-status", "status"], ["nav-players", "players"], ["nav-transfers", "transfers"], ["nav-library", "library"]];
     pairs.forEach(([id, name]) => {
       $(id).setAttribute("aria-pressed", name === view ? "true" : "false");
     });
@@ -283,6 +520,8 @@
     if (!state.token) return;
     if (view === "status") {
       loadStatus().catch(() => {});
+    } else if (view === "players") {
+      loadPlayers().catch(() => {});
     } else if (view === "transfers") {
       loadTransfers().catch(() => {});
     } else {
@@ -495,6 +734,7 @@
 
   function bindNav() {
     $("nav-status").addEventListener("click", () => setView("status"));
+    $("nav-players").addEventListener("click", () => setView("players"));
     $("nav-transfers").addEventListener("click", () => setView("transfers"));
     $("nav-library").addEventListener("click", () => setView("library"));
     $("search-form").addEventListener("submit", (event) => {

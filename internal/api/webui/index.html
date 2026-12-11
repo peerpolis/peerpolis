@@ -14,6 +14,7 @@
     <h1>PeerPolis Remote</h1>
     <nav aria-label="Views">
       <button type="button" id="nav-status" aria-pressed="true">Status</button>
+      <button type="button" id="nav-players" aria-pressed="false">Players</button>
       <button type="button" id="nav-transfers" aria-pressed="false">Transfers</button>
       <button type="button" id="nav-library" aria-pressed="false">Library</button>
     </nav>
@@ -75,6 +76,13 @@
         <p id="transfers-empty" class="muted" hidden>No active transfers.</p>
       </section>
 
+      <section id="view-players" class="panel" hidden aria-labelledby="players-title">
+        <h2 id="players-title">Players</h2>
+        <p class="muted">Players connected to this daemon. Controlling one requires its one-time consent and a single active controller.</p>
+        <div id="players-content" aria-live="polite"></div>
+        <p id="players-empty" class="muted" hidden>No player is connected to this daemon. Open PeerPolis Music on the computer you want to control.</p>
+      </section>
+
       <section id="view-library" class="panel" hidden aria-labelledby="library-title">
         <h2 id="library-title">Library</h2>
         <form id="search-form" role="search">
@@ -89,6 +97,7 @@
 
   <footer id="player" class="player" hidden aria-label="Playback">
     <div class="now">
+      <span id="player-scope" class="muted">This browser</span>
       <span id="track-title" class="track-title">Nothing playing</span>
       <span id="track-meta" class="muted"></span>
     </div>

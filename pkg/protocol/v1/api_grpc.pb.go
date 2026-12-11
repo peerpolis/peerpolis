@@ -88,6 +88,8 @@ const (
 	DaemonService_ListRemoteTokens_FullMethodName               = "/peerpolis.v1.DaemonService/ListRemoteTokens"
 	DaemonService_RevokeRemoteToken_FullMethodName              = "/peerpolis.v1.DaemonService/RevokeRemoteToken"
 	DaemonService_GetRemoteControlInfo_FullMethodName           = "/peerpolis.v1.DaemonService/GetRemoteControlInfo"
+	DaemonService_AttachRemotePlayer_FullMethodName             = "/peerpolis.v1.DaemonService/AttachRemotePlayer"
+	DaemonService_ListRemotePlayers_FullMethodName              = "/peerpolis.v1.DaemonService/ListRemotePlayers"
 	DaemonService_OpenDebridPublicStream_FullMethodName         = "/peerpolis.v1.DaemonService/OpenDebridPublicStream"
 	DaemonService_GetTransferStatus_FullMethodName              = "/peerpolis.v1.DaemonService/GetTransferStatus"
 	DaemonService_WatchTransfers_FullMethodName                 = "/peerpolis.v1.DaemonService/WatchTransfers"
@@ -255,6 +257,11 @@ type DaemonServiceClient interface {
 	ListRemoteTokens(ctx context.Context, in *ListRemoteTokensRequest, opts ...grpc.CallOption) (*ListRemoteTokensResponse, error)
 	RevokeRemoteToken(ctx context.Context, in *RevokeRemoteTokenRequest, opts ...grpc.CallOption) (*RevokeRemoteTokenResponse, error)
 	GetRemoteControlInfo(ctx context.Context, in *GetRemoteControlInfoRequest, opts ...grpc.CallOption) (*GetRemoteControlInfoResponse, error)
+	// Core M38 (daemon half of UI M70): a connected client registers its local
+	// player and receives consented, leased commands over one bidirectional
+	// stream on the local socket. ListRemotePlayers is the cheap unary probe.
+	AttachRemotePlayer(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[RemotePlayerEvent, RemotePlayerDirective], error)
+	ListRemotePlayers(ctx context.Context, in *ListRemotePlayersRequest, opts ...grpc.CallOption) (*ListRemotePlayersResponse, error)
 	// Milestone 11: Debrid-to-Swarm Ingestion & Live Transfer Progress Telemetry
 	OpenDebridPublicStream(ctx context.Context, in *OpenDebridPublicStreamRequest, opts ...grpc.CallOption) (*OpenDebridPublicStreamResponse, error)
 	GetTransferStatus(ctx context.Context, in *GetTransferStatusRequest, opts ...grpc.CallOption) (*GetTransferStatusResponse, error)
@@ -1063,6 +1070,29 @@ func (c *daemonServiceClient) GetRemoteControlInfo(ctx context.Context, in *GetR
 	return out, nil
 }
 
+func (c *daemonServiceClient) AttachRemotePlayer(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[RemotePlayerEvent, RemotePlayerDirective], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &DaemonService_ServiceDesc.Streams[2], DaemonService_AttachRemotePlayer_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[RemotePlayerEvent, RemotePlayerDirective]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaemonService_AttachRemotePlayerClient = grpc.BidiStreamingClient[RemotePlayerEvent, RemotePlayerDirective]
+
+func (c *daemonServiceClient) ListRemotePlayers(ctx context.Context, in *ListRemotePlayersRequest, opts ...grpc.CallOption) (*ListRemotePlayersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListRemotePlayersResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ListRemotePlayers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *daemonServiceClient) OpenDebridPublicStream(ctx context.Context, in *OpenDebridPublicStreamRequest, opts ...grpc.CallOption) (*OpenDebridPublicStreamResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(OpenDebridPublicStreamResponse)
@@ -1085,7 +1115,7 @@ func (c *daemonServiceClient) GetTransferStatus(ctx context.Context, in *GetTran
 
 func (c *daemonServiceClient) WatchTransfers(ctx context.Context, in *WatchTransfersRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TransferStatusEvent], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &DaemonService_ServiceDesc.Streams[2], DaemonService_WatchTransfers_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &DaemonService_ServiceDesc.Streams[3], DaemonService_WatchTransfers_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1104,7 +1134,7 @@ type DaemonService_WatchTransfersClient = grpc.ServerStreamingClient[TransferSta
 
 func (c *daemonServiceClient) WatchDebridSourceFills(ctx context.Context, in *WatchDebridSourceFillsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DebridSourceFillEvent], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &DaemonService_ServiceDesc.Streams[3], DaemonService_WatchDebridSourceFills_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &DaemonService_ServiceDesc.Streams[4], DaemonService_WatchDebridSourceFills_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1603,7 +1633,7 @@ func (c *daemonServiceClient) RemoveArchiveDownload(ctx context.Context, in *Rem
 
 func (c *daemonServiceClient) WatchArchiveJobs(ctx context.Context, in *WatchArchiveJobsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ArchiveJobEvent], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &DaemonService_ServiceDesc.Streams[4], DaemonService_WatchArchiveJobs_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &DaemonService_ServiceDesc.Streams[5], DaemonService_WatchArchiveJobs_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1752,7 +1782,7 @@ func (c *daemonServiceClient) RemoveYouTubeDownload(ctx context.Context, in *Rem
 
 func (c *daemonServiceClient) WatchYouTubeJobs(ctx context.Context, in *WatchYouTubeJobsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[YouTubeJobEvent], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &DaemonService_ServiceDesc.Streams[5], DaemonService_WatchYouTubeJobs_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &DaemonService_ServiceDesc.Streams[6], DaemonService_WatchYouTubeJobs_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1903,6 +1933,11 @@ type DaemonServiceServer interface {
 	ListRemoteTokens(context.Context, *ListRemoteTokensRequest) (*ListRemoteTokensResponse, error)
 	RevokeRemoteToken(context.Context, *RevokeRemoteTokenRequest) (*RevokeRemoteTokenResponse, error)
 	GetRemoteControlInfo(context.Context, *GetRemoteControlInfoRequest) (*GetRemoteControlInfoResponse, error)
+	// Core M38 (daemon half of UI M70): a connected client registers its local
+	// player and receives consented, leased commands over one bidirectional
+	// stream on the local socket. ListRemotePlayers is the cheap unary probe.
+	AttachRemotePlayer(grpc.BidiStreamingServer[RemotePlayerEvent, RemotePlayerDirective]) error
+	ListRemotePlayers(context.Context, *ListRemotePlayersRequest) (*ListRemotePlayersResponse, error)
 	// Milestone 11: Debrid-to-Swarm Ingestion & Live Transfer Progress Telemetry
 	OpenDebridPublicStream(context.Context, *OpenDebridPublicStreamRequest) (*OpenDebridPublicStreamResponse, error)
 	GetTransferStatus(context.Context, *GetTransferStatusRequest) (*GetTransferStatusResponse, error)
@@ -2209,6 +2244,12 @@ func (UnimplementedDaemonServiceServer) RevokeRemoteToken(context.Context, *Revo
 }
 func (UnimplementedDaemonServiceServer) GetRemoteControlInfo(context.Context, *GetRemoteControlInfoRequest) (*GetRemoteControlInfoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRemoteControlInfo not implemented")
+}
+func (UnimplementedDaemonServiceServer) AttachRemotePlayer(grpc.BidiStreamingServer[RemotePlayerEvent, RemotePlayerDirective]) error {
+	return status.Error(codes.Unimplemented, "method AttachRemotePlayer not implemented")
+}
+func (UnimplementedDaemonServiceServer) ListRemotePlayers(context.Context, *ListRemotePlayersRequest) (*ListRemotePlayersResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListRemotePlayers not implemented")
 }
 func (UnimplementedDaemonServiceServer) OpenDebridPublicStream(context.Context, *OpenDebridPublicStreamRequest) (*OpenDebridPublicStreamResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OpenDebridPublicStream not implemented")
@@ -3668,6 +3709,31 @@ func _DaemonService_GetRemoteControlInfo_Handler(srv interface{}, ctx context.Co
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(DaemonServiceServer).GetRemoteControlInfo(ctx, req.(*GetRemoteControlInfoRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_AttachRemotePlayer_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(DaemonServiceServer).AttachRemotePlayer(&grpc.GenericServerStream[RemotePlayerEvent, RemotePlayerDirective]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaemonService_AttachRemotePlayerServer = grpc.BidiStreamingServer[RemotePlayerEvent, RemotePlayerDirective]
+
+func _DaemonService_ListRemotePlayers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListRemotePlayersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ListRemotePlayers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ListRemotePlayers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ListRemotePlayers(ctx, req.(*ListRemotePlayersRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5198,6 +5264,10 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _DaemonService_GetRemoteControlInfo_Handler,
 		},
 		{
+			MethodName: "ListRemotePlayers",
+			Handler:    _DaemonService_ListRemotePlayers_Handler,
+		},
+		{
 			MethodName: "OpenDebridPublicStream",
 			Handler:    _DaemonService_OpenDebridPublicStream_Handler,
 		},
@@ -5476,6 +5546,12 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "WatchGroupSession",
 			Handler:       _DaemonService_WatchGroupSession_Handler,
 			ServerStreams: true,
+		},
+		{
+			StreamName:    "AttachRemotePlayer",
+			Handler:       _DaemonService_AttachRemotePlayer_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
 		},
 		{
 			StreamName:    "WatchTransfers",

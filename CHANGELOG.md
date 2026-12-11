@@ -5,6 +5,69 @@ All notable changes to PeerPolis Core are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.58.0] - 2026-12-11
+
+### Milestone
+
+Milestone 38 (Core Repo) — Remote Player Registry & Command Stream, the daemon half of
+client UI M70 ([SPEC.md §8 Milestone 38](SPEC.md#milestone-38-core-repo-remote-player-registry--command-stream-daemon-half-of-ui-m70)).
+
+### Added
+
+- **Remote player stream**: an additive `AttachRemotePlayer` bidirectional gRPC stream and a
+  unary `ListRemotePlayers` probe. A connected client registers its local player with a
+  bounded hello (device id/name/version/capabilities/state/consent grants), sends a
+  heartbeat every 5 s, acks commands and reports local owner input. Players are marked
+  offline after 15 s without a heartbeat and kept as a 10 min tombstone; a duplicate
+  `device_id` supersedes the older session and carries its offline queue.
+- **Consent per controller token**: grants for the `transport` and `volume` scopes are
+  announced by the player, cached in memory and enforced at the proxy (`403
+  consent_required` / `scope_denied`) before a command is written. Consent prompts are
+  rate-limited (one per 60 s per controller, five pending per player, a 10 min suppression
+  after a denial) and are never queued for an offline player.
+- **Typed commands**: `play`, `pause`, `play_pause`, `next`, `prev`, `seek` and
+  `set_volume`, with a server-minted command id, `client_command_id` idempotency (64-entry
+  LRU for 5 min), a per-page monotonic sequence, a server-clamped TTL (≤60 s), single-flight
+  delivery per player and truthful terminal statuses (`applied`, `rejected:<code>`,
+  `expired`, `timeout`, `superseded`).
+- **Single-controller lease**: a 20 s lease per player acquired by the first accepted
+  command, renewed per command, transferred only by an explicit takeover, and preempted
+  immediately by owner input (with a 20 s cooldown during which remote commands and
+  takeovers are refused).
+- **Expiring offline queue**: at most eight commands per player, a 60 s TTL and only the
+  still-meaningful `pause` and `set_volume` actions. The queue is flushed FIFO after a
+  reconnect, purged on owner input, consent/token revocation or a lease change, and an
+  expired entry is reported (`410 expired`) and audited but never delivered. Nothing is
+  persisted: a daemon restart drops the queue.
+- **Console surface**: `GET /api/v1/players`, `GET /api/v1/players/{id}`, consent
+  request/revoke, command submit/result and lease takeover, plus a `Players` view in the
+  embedded console. The M35 footer player keeps playing in the browser and is now labelled
+  "This browser".
+- **Audit, status and metrics**: `player.command`, `player.consent.*` and `player.lease.*`
+  audit rows (opaque player id only, never a title, artist, position or secret);
+  player counters on `RemoteControlStatus`/diagnostics; `peerpolis_remote_players_online`,
+  `peerpolis_remote_player_queue_depth` and `peerpolis_remote_player_commands_*` metrics.
+
+### Changed
+
+- `RemoteControlStatus` gains additive counters 15–19 for the player registry.
+- Revoking a console token now also drops that controller's consent grants, lease, queue and
+  pending command through a token-service hook, and notifies the affected players.
+
+### Verification
+
+- `TestM70PlayerPresenceAndCapabilities`, `TestM70ConsentRequiredBeforeCommand`,
+  `TestM70OwnerPreemptsController`, `TestM70OfflineQueueExpires`,
+  `TestM70NoCommandWithoutLease`, `TestM70DuplicateCommandIdempotent`,
+  `TestM70PlayerReconnectSupersedesDuplicate`, `TestM70ReconnectFlushesUnexpiredQueue`,
+  `TestM70HeartbeatTimeoutMarksOffline`, `TestM70ConsentRevocationDropsLease`,
+  `TestM70TokenRevokeDropsController`, `TestM70QueueDropsNonIdempotentActions`,
+  `TestM70QueueFull`, `TestM70SameTokenIsOneController`, `TestM70UnsupportedActionRejected`,
+  `TestM70SeekOutOfRangeRejected`, `TestM70PlayerDisconnectMidCommand`,
+  `TestM70RegistryRestartIsEmpty`, `TestM70CommandCapsAndValidation`,
+  `TestM70ConsolePlayersViewAssets`; `CGO_ENABLED=0`, `-race`, `make proto-check`,
+  `make version-check`, `make verify`.
+
 ## [0.57.1] - 2026-12-11
 
 ### Fixed

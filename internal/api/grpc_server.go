@@ -79,6 +79,7 @@ type GRPCServer struct {
 	debridSource                *source.Service
 	remoteTokens                *RemoteTokenService
 	remoteControl               *RemoteServer
+	remotePlayers               *RemotePlayerRegistry
 	reachability                reachabilityRunner
 	debridSourceConfigPath      string
 	library                     *library.Service

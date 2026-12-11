@@ -72,6 +72,7 @@ type Node struct {
 	httpStreamSrv    *api.HTTPStreamServer
 	mediaSrv         *api.MediaServer
 	remoteSrv        *api.RemoteServer
+	remotePlayers    *api.RemotePlayerRegistry
 	grpcSrv          *api.GRPCServer
 	globalShares     *api.GlobalShareReconciler
 	storageCfg       *storage.StorageConfigService
@@ -981,6 +982,15 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	if rterr != nil {
 		return nil, fmt.Errorf("init remote tokens: %w", rterr)
 	}
+	// Core M38: player presence, consent, lease and offline queue live only in
+	// memory. The registry exists even when the console is disabled so the
+	// capability probe reports enabled=false instead of Unimplemented.
+	remotePlayers := api.NewRemotePlayerRegistry(nil, logger)
+	remotePlayers.SetAudit(func(ctx context.Context, tokenID, action, target, result string) {
+		_ = remoteTokens.Record(ctx, tokenID, api.RemoteAuditEntry{Action: action, Target: target, Result: result})
+	})
+	remoteTokens.SetRevokeHook(remotePlayers.RevokeController)
+	n.remotePlayers = remotePlayers
 
 	sessionMgr, err := session.NewManager(
 		host.PubSub(),
@@ -1018,6 +1028,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	grpcSrv.AttachDiagnostics(diagCollector)
 	grpcSrv.AttachReachability(reachSvc)
 	grpcSrv.AttachSessionManager(sessionMgr)
+	grpcSrv.AttachRemotePlayers(remotePlayers)
 	grpcSrv.AttachStremioBridge(stremioBridge)
 	grpcSrv.SetHTTPStreamBaseURL(httpStreamSrv.BaseURL())
 	grpcSrv.SetPrivateBTAddr(authTransport.DirectAddr())
@@ -1070,6 +1081,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 			Daemon:                grpcSrv,
 			Library:               api.NewLibraryMediaSource(n.library),
 			Tokens:                remoteTokens,
+			Players:               remotePlayers,
 			Logger:                logger,
 		})
 		if rerr != nil {
@@ -1363,6 +1375,10 @@ func (n *Node) closeResources(ctx context.Context) error {
 		}
 		cancel()
 		n.remoteSrv = nil
+	}
+	if n.remotePlayers != nil {
+		n.remotePlayers.Close()
+		n.remotePlayers = nil
 	}
 
 	// Stop the media server before any storage/identity teardown so in-flight

@@ -508,6 +508,7 @@ func renderRemoteControlMetrics(b *strings.Builder, rc *RemoteControlTelemetrySn
 
 	var tokensActive, activeStreams, auditRows uint64
 	var requests, authFailures, rateLimited, tickets uint64
+	var playersOnline, queueDepth, playerCommands, playerRejected, playerExpired uint64
 	if rc != nil {
 		tokensActive = uint64(rc.TokensActive)
 		activeStreams = uint64(rc.ActiveStreams)
@@ -516,6 +517,11 @@ func renderRemoteControlMetrics(b *strings.Builder, rc *RemoteControlTelemetrySn
 		authFailures = rc.AuthFailuresTotal
 		rateLimited = rc.RateLimitedTotal
 		tickets = rc.TicketMintsTotal
+		playersOnline = uint64(rc.PlayersOnline)
+		queueDepth = uint64(rc.PlayerQueueDepth)
+		playerCommands = rc.PlayerCommandsTotal
+		playerRejected = rc.PlayerCommandsRejected
+		playerExpired = rc.PlayerCommandsExpired
 	}
 	writeGauge("peerpolis_remote_tokens_active", "Usable remote-control tokens.", tokensActive)
 	writeGauge("peerpolis_remote_active_streams", "Audio streams currently served by the console.", activeStreams)
@@ -524,6 +530,11 @@ func renderRemoteControlMetrics(b *strings.Builder, rc *RemoteControlTelemetrySn
 	writeCounter("peerpolis_remote_auth_failures_total", "Rejected remote-control authentication attempts.", authFailures)
 	writeCounter("peerpolis_remote_rate_limited_total", "Remote-control requests refused by a rate limit.", rateLimited)
 	writeCounter("peerpolis_remote_ticket_mints_total", "Short-lived stream tickets minted.", tickets)
+	writeGauge("peerpolis_remote_players_online", "Connected remote players registered with the console.", playersOnline)
+	writeGauge("peerpolis_remote_player_queue_depth", "Queued remote player commands waiting for a reconnect.", queueDepth)
+	writeCounter("peerpolis_remote_player_commands_total", "Remote player commands accepted for delivery.", playerCommands)
+	writeCounter("peerpolis_remote_player_commands_rejected_total", "Remote player commands refused or rejected.", playerRejected)
+	writeCounter("peerpolis_remote_player_commands_expired_total", "Remote player commands dropped by their TTL.", playerExpired)
 }
 
 // renderMediaServerMetrics renders the Core M34 media-server families. No label

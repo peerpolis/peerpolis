@@ -20,6 +20,34 @@ func (s *GRPCServer) AttachRemoteControl(tokens *RemoteTokenService, console *Re
 	s.remoteControl = console
 }
 
+// AttachRemotePlayers wires the Core M38 player registry. The registry exists
+// even when the console is disabled; AttachRemotePlayer then fails closed.
+func (s *GRPCServer) AttachRemotePlayers(registry *RemotePlayerRegistry) {
+	s.remotePlayers = registry
+}
+
+// AttachRemotePlayer serves one bidirectional remote player session.
+func (s *GRPCServer) AttachRemotePlayer(stream pbv1.DaemonService_AttachRemotePlayerServer) error {
+	if s == nil || s.remotePlayers == nil {
+		return status.Error(codes.FailedPrecondition, "remote player control is not initialized")
+	}
+	if s.remoteControl == nil {
+		return status.Error(codes.FailedPrecondition, "remote control console is disabled")
+	}
+	return s.remotePlayers.ServeStream(stream)
+}
+
+// ListRemotePlayers reports registered players and whether the console is on.
+func (s *GRPCServer) ListRemotePlayers(ctx context.Context, req *pbv1.ListRemotePlayersRequest) (*pbv1.ListRemotePlayersResponse, error) {
+	if s == nil || s.remotePlayers == nil {
+		return &pbv1.ListRemotePlayersResponse{Enabled: false}, nil
+	}
+	return &pbv1.ListRemotePlayersResponse{
+		Enabled: s.remoteControl != nil,
+		Players: s.remotePlayers.ListInfos(),
+	}, nil
+}
+
 // remoteControlStatus returns the redacted console status, or a disabled status
 // that still reports token/audit counts.
 func (s *GRPCServer) remoteControlStatus() RemoteStatus {
