@@ -48,8 +48,8 @@ func TestM33NoNewMigration(t *testing.T) {
 	if len(m33Files) != m33Count {
 		t.Fatalf("m33 migration count = %d, want %d", len(m33Files), m33Count)
 	}
-	// M34 is the only landed milestone allowed above the M33 prefix today.
-	wantLater := []string{"015_media_server.sql"}
+	// M34 and M35 are the landed milestones allowed above the M33 prefix today.
+	wantLater := []string{"015_media_server.sql", "016_remote_control.sql"}
 	if len(laterFiles) != len(wantLater) {
 		t.Fatalf("unexpected post-M33 migrations: %v (want %v)", laterFiles, wantLater)
 	}

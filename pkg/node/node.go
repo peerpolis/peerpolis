@@ -71,6 +71,7 @@ type Node struct {
 	mountWatcher     *indexer.Watcher
 	httpStreamSrv    *api.HTTPStreamServer
 	mediaSrv         *api.MediaServer
+	remoteSrv        *api.RemoteServer
 	grpcSrv          *api.GRPCServer
 	globalShares     *api.GlobalShareReconciler
 	storageCfg       *storage.StorageConfigService
@@ -963,6 +964,11 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		)
 	}
 
+	remoteTokens, rterr := api.NewRemoteTokenService(n.repo, nil, logger, fileCfg.Remote.AuditRetention)
+	if rterr != nil {
+		return nil, fmt.Errorf("init remote tokens: %w", rterr)
+	}
+
 	sessionMgr, err := session.NewManager(
 		host.PubSub(),
 		host.PeerID(),
@@ -1013,6 +1019,75 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		grpcSrv.AttachYouTube(n.youtube, paths.ConfigPath)
 	}
 	grpcSrv.SetProtectedPaths(protectedSharePaths(paths))
+
+	enableRemote := cfg.EnableRemoteControl || fileCfg.Remote.Enabled
+	if cfg.DisableRemoteControl {
+		enableRemote = false
+	}
+	if enableRemote {
+		remoteBind := strings.TrimSpace(cfg.RemoteControlBind)
+		if remoteBind == "" {
+			remoteBind = fileCfg.Remote.Bind
+		}
+		remoteCert := strings.TrimSpace(cfg.RemoteControlTLSCert)
+		if remoteCert == "" {
+			remoteCert = fileCfg.Remote.TLSCert
+		}
+		remoteKey := strings.TrimSpace(cfg.RemoteControlTLSKey)
+		if remoteKey == "" {
+			remoteKey = fileCfg.Remote.TLSKey
+		}
+		remoteSrv, rerr := api.NewRemoteServer(api.RemoteServerOptions{
+			Bind:                  remoteBind,
+			AllowLAN:              cfg.RemoteControlAllowLAN || fileCfg.Remote.AllowLAN,
+			AllowWildcardBind:     fileCfg.Remote.AllowWildcardBind,
+			AllowCIDRs:            fileCfg.Remote.AllowCIDRs,
+			AllowedHosts:          fileCfg.Remote.AllowedHosts,
+			TLSCert:               remoteCert,
+			TLSKey:                remoteKey,
+			TrustForwardedHeaders: fileCfg.Remote.TrustForwardedHeaders,
+			RequestTimeout:        time.Duration(fileCfg.Remote.RequestTimeoutSeconds) * time.Second,
+			MaxBodyBytes:          fileCfg.Remote.MaxBodyBytes,
+			RequestsPerSecond:     fileCfg.Remote.RequestsPerSecond,
+			RequestsBurst:         fileCfg.Remote.RequestsBurst,
+			AuthFailuresPerMinute: fileCfg.Remote.AuthFailuresPerMinute,
+			TicketTTL:             time.Duration(fileCfg.Remote.TicketTTLSeconds) * time.Second,
+			MaxStreams:            fileCfg.Remote.MaxStreams,
+			MaxStreamsPerClient:   fileCfg.Remote.MaxStreamsPerClient,
+			Daemon:                grpcSrv,
+			Library:               api.NewLibraryMediaSource(n.library),
+			Tokens:                remoteTokens,
+			Logger:                logger,
+		})
+		if rerr != nil {
+			return nil, fmt.Errorf("start remote control: %w", rerr)
+		}
+		n.remoteSrv = remoteSrv
+		grpcSrv.AttachRemoteControl(remoteTokens, remoteSrv)
+		diagCollector.SetRemoteControl(remoteSrv)
+		rsStatus := remoteSrv.Status()
+		logger.Info("remote control enabled",
+			"bind", rsStatus.Bind,
+			"lan_urls", rsStatus.LANURLs,
+			"tls", rsStatus.TLSEnabled,
+			"tokens_active", rsStatus.TokensActive,
+		)
+		if rsStatus.LANExposed && !rsStatus.TLSEnabled {
+			logger.Warn("remote control API is reachable on the LAN over unencrypted HTTP",
+				"bind", rsStatus.Bind,
+				"urls", rsStatus.LANURLs,
+				"mitigation", "configure [remote].tls_cert/tls_key or put the console behind a TLS reverse proxy",
+			)
+		}
+		if fileCfg.Remote.TrustForwardedHeaders {
+			logger.Warn("remote control trusts X-Forwarded-For from loopback peers",
+				"hint", "only enable this when a local reverse proxy strips client-supplied headers",
+			)
+		}
+	} else {
+		grpcSrv.AttachRemoteControl(remoteTokens, nil)
+	}
+
 	storageCfgSvc, err := storage.NewStorageConfigService(storage.StorageConfigServiceConfig{
 		ActivePaths: paths,
 		ConfigPath:  paths.ConfigPath,
@@ -1107,6 +1182,11 @@ func (n *Node) Start(ctx context.Context) error {
 	if n.mediaSrv != nil {
 		eg.Go(func() error {
 			return n.mediaSrv.Serve(gctx)
+		})
+	}
+	if n.remoteSrv != nil {
+		eg.Go(func() error {
+			return n.remoteSrv.Serve(gctx)
 		})
 	}
 	eg.Go(func() error {
@@ -1260,6 +1340,17 @@ func (n *Node) closeResources(ctx context.Context) error {
 		n.networkControls.close()
 	}
 	var errs []error
+
+	// Stop the remote-control console before any storage/identity teardown so
+	// in-flight audio streams finish against a live library.
+	if n.remoteSrv != nil {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		if err := n.remoteSrv.Shutdown(shutCtx); err != nil && !errors.Is(err, context.Canceled) {
+			errs = append(errs, fmt.Errorf("close remote control: %w", err))
+		}
+		cancel()
+		n.remoteSrv = nil
+	}
 
 	// Stop the media server before any storage/identity teardown so in-flight
 	// streams finish against a live library.
@@ -1446,6 +1537,31 @@ func (n *Node) MediaServerURL() string {
 		return urls[0]
 	}
 	return n.mediaSrv.BaseURL()
+}
+
+// RemoteControlStatus returns the Core M35 console status and whether the
+// listener is running. The status never contains a token.
+func (n *Node) RemoteControlStatus() (api.RemoteStatus, bool) {
+	if n.remoteSrv == nil {
+		return api.RemoteStatus{}, false
+	}
+	return n.remoteSrv.Status(), true
+}
+
+// RemoteControlURL returns the first LAN console URL, or the loopback URL when
+// the console is not LAN-exposed.
+func (n *Node) RemoteControlURL() string {
+	if n.remoteSrv == nil {
+		return ""
+	}
+	if urls := n.remoteSrv.LANURLs(); len(urls) > 0 {
+		return urls[0]
+	}
+	scheme := "http://"
+	if n.remoteSrv.Status().TLSEnabled {
+		scheme = "https://"
+	}
+	return scheme + n.remoteSrv.Addr()
 }
 
 // StreamBaseURL returns the local HTTP Range media streaming proxy base URL.

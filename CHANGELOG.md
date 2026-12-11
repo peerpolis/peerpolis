@@ -7,6 +7,80 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-10
+
+### Milestone
+- [Core M35 — Remote Control API & Headless Web UI](SPEC.md#milestone-35-core-repo-remote-control-api--headless-web-ui)
+
+### Added
+- **Opt-in, token-authenticated HTTP console.** A separate JSON listener
+  (`[remote].bind`, default `127.0.0.1:17425`, disabled by default) serves
+  `GET /api/v1/status`, the read-only library (`artists`, `albums`, `albums/{id}`,
+  `tracks/{id}` with `q` search and limit/offset pagination), live transfers
+  (`GET /api/v1/transfers`, `GET /api/v1/transfers/{id}`, filtered by state/kind) and
+  `POST /api/v1/transfers/{id}/close`. Every payload is a DTO whitelist: no relative or
+  absolute library paths, no transfer `file_path` value (basename only), no secrets.
+  Responses carry weak ETags with `If-None-Match`/`304`, one JSON error envelope with a
+  request id, and a bounded paging contract (`limit` ≤ 200, `offset` ≤ 10 000).
+- **Bearer-token lifecycle, never stored in plaintext.** `ppr_v1_` + 32 random bytes are
+  issued by `peerpolis-cli remote token create --label … [--expires 720h] [--replace <id>]`
+  and stored only as a domain-separated SHA-256 digest (`016_remote_control.sql`).
+  `remote token list` shows id/label/created/last-used/expiry/status and never the secret;
+  `remote token revoke <id>` is idempotent and invalidates the in-memory snapshot
+  immediately. At most 16 tokens are usable at once, `last_used_at` is written at most once
+  per minute per token, and 10 failed attempts per minute per source IP return `429` before
+  any cryptographic work. No identity key, group secret, `SwarmAuthToken` or media-server
+  credential is reused.
+- **Browser-local playback over short-lived stream tickets.**
+  `POST /api/v1/library/tracks/{id}/ticket` mints an HMAC-SHA256 capability bound to the
+  track, the acting token id and a 5-minute expiry (60–900 s); `GET /s/{ticket}` serves the
+  library file with `Range`/`HEAD` and the same symlink-safe `library.OpenLibraryFile` used
+  by the M34 media server. Tickets are single-capability but not single-use (seeking reuses
+  one), are invalidated by a revoke or restart, are never logged, and never expose an
+  upstream URL or a filesystem path.
+- **Embedded, accessible web UI.** `/` and `/assets/*` serve a hand-written, dependency-free
+  HTML/CSS/JS console (status, transfers with close, library browse/search, an
+  `HTMLAudioElement` player with play/pause/next/seek/volume) embedded with `go:embed`.
+  The token lives in `sessionStorage` only, every render uses `textContent`, and the CSP is
+  `default-src 'none'; script-src 'self'; …; frame-ancestors 'none'` with
+  `X-Frame-Options: DENY`. No settings writes, token/key management, filesystem browsing or
+  library mutation exists in the UI.
+- **Exposure control and operational reporting.** Loopback is the default; a non-loopback
+  bind requires `[remote].allow_lan`, a wildcard bind additionally requires
+  `allow_wildcard_bind`, and LAN exposure refuses to start without an active token. Optional
+  user TLS (`tls_cert`/`tls_key`), a documented reverse-proxy posture (Host allowlist;
+  `X-Forwarded-For` honored only from a loopback peer and only with
+  `trust_forwarded_headers`), and `allowed_hosts` support DNS-rebinding defense. The daemon
+  warns on unencrypted LAN exposure. `GetDiagnosticsResponse.remote_control`,
+  `GetRemoteControlInfo`, `peerpolis-cli remote info|url`, the `peerpolis_remote_*` metric
+  families and a bounded `remote_control_audit` table report the console without ever
+  leaking a token.
+
+### Changed
+- **M35 scope refinement (registered in `SPEC.md` §8).** The daemon owns no player and no
+  personal queue: the console exposes daemon status, the library, transfers and stream
+  tickets, and the web UI's play/pause/next/seek/volume are browser-local over those
+  tickets. Controlling another device's desktop player needs a client-side presence and
+  reverse-command channel and is registered as a client follow-up.
+- `api.ValidateLoopbackAddr` now delegates to `diag.ValidateLoopbackAddr` so there is one
+  loopback-listener validator (the metrics messages were generalized from "metrics address"
+  to "listen address"; reject/accept behavior is unchanged).
+- The M34 media-server authentication throttle was extracted into a shared
+  `authFailureThrottle` used by both the media server and the remote console (identical
+  per-IP count/window behavior; M34 tests remain the proof).
+- `TestM33NoNewMigration` now records `016_remote_control.sql` as the second legitimate
+  post-M33 migration.
+
+### Verification
+- `TestM35TokenAuthAndRotation`, `TestM35LoopbackDefaultAndLANOptIn`,
+  `TestM35StreamTicketsAndBrowserPlayback`, `TestM35RejectsCSRFAndOversizedBodies` and
+  `TestM35NoFilesystemEndpoints`, plus `TestM35APISurface`, `TestM35PaginationAndETags`,
+  `TestM35WebUIAssetsAndCSP`, `TestM35RateLimitsAndAuthThrottle`,
+  `TestM35AuditRedactionAndDiagnostics`, `TestM35TrustedForwardedForFromLoopbackProxy`,
+  `TestM35TLSListener`, `TestM35Storage*`, `TestM35RemoteConfig*` and
+  `TestM35CLIRemoteTokenLifecycle`; `CGO_ENABLED=0`, `-race`, `make version-check`,
+  `make verify`.
+
 ## [0.53.0] - 2026-12-10
 
 ### Milestone

@@ -20,6 +20,7 @@ import (
 	"github.com/peerpolis/peerpolis/internal/config"
 	"github.com/peerpolis/peerpolis/internal/control"
 	"github.com/peerpolis/peerpolis/internal/data"
+	"github.com/peerpolis/peerpolis/internal/diag"
 	"github.com/peerpolis/peerpolis/internal/storage"
 )
 
@@ -96,21 +97,10 @@ func BuildExternalStreamURL(baseURL, infoHashHex string, fileIndex int) string {
 
 // ValidateLoopbackAddr verifies that addr resolves strictly to a loopback host (127.0.0.1, ::1, or localhost).
 func ValidateLoopbackAddr(addr string) error {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return fmt.Errorf("invalid listen address %q: %w", addr, err)
-	}
-	if host == "" {
-		return fmt.Errorf("non-loopback wildcard listen address %q is forbidden by default", addr)
-	}
-	if strings.EqualFold(host, "localhost") {
-		return nil
-	}
-	ip := net.ParseIP(host)
-	if ip == nil || !ip.IsLoopback() {
-		return fmt.Errorf("non-loopback listen address %q is forbidden (must bind to 127.0.0.1, ::1, or localhost)", addr)
-	}
-	return nil
+	// One implementation for every loopback listener: the metrics validator is
+	// the canonical contract, reused by the HTTP stream server, the M34 media
+	// server and the M35 remote-control console.
+	return diag.ValidateLoopbackAddr(strings.TrimSpace(addr))
 }
 
 // NewHTTPStreamServer validates loopback binding, binds the TCP listener, and initializes the

@@ -111,6 +111,16 @@ type Config struct {
 	MediaServerAllowLAN bool
 	MediaServerDLNA     bool
 
+	// Core M35: opt-in, token-authenticated HTTP remote-control console.
+	// Empty/zero values fall back to config.toml [remote]; DisableRemoteControl is
+	// a hard off switch for embedders and tests.
+	EnableRemoteControl   bool
+	DisableRemoteControl  bool
+	RemoteControlBind     string
+	RemoteControlAllowLAN bool
+	RemoteControlTLSCert  string
+	RemoteControlTLSKey   string
+
 	// Ephemeral Group Sessions & Opt-In Loopback Stremio Addon Bridge (Milestone 9).
 	EnableStremioBridge      bool
 	StremioToken             string

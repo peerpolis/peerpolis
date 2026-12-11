@@ -123,6 +123,9 @@ func run(args []string, out io.Writer) error {
 		}
 		return errors.New("mediaserver: expected 'status' or 'credential'")
 
+	case "remote":
+		return runRemoteCommand(ctx, client, rest[1:], asJSON, out)
+
 	case "status":
 		resp, err := client.GetNodeStatus(ctx, &pbv1.GetNodeStatusRequest{})
 		if err != nil {
@@ -3129,6 +3132,11 @@ Commands:
   mediaserver status [--json]
   mediaserver credential init|rotate [--config <config.toml>] [--username <name>] [--key-file <path>]
   mediaserver credential show|clear [--config <config.toml>]
+  remote token create --label <name> [--expires 720h] [--replace <token_id>] [--json]
+  remote token list [--json]
+  remote token revoke <token_id> [--json]
+  remote info [--json]
+  remote url [--json]
   library config
   library scan [--dry-run]
   library resolve --content-id <sha256:...> | --pieces-root <hex> | --info-hash <hex> [--file-index N]

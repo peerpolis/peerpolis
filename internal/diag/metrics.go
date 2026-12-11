@@ -48,21 +48,21 @@ type MetricsServer struct {
 func ValidateLoopbackAddr(addr string) error {
 	trimmed := strings.TrimSpace(addr)
 	if trimmed == "" {
-		return errors.New("empty metrics listen address")
+		return errors.New("empty listen address")
 	}
 	host, _, err := net.SplitHostPort(trimmed)
 	if err != nil {
-		return fmt.Errorf("invalid metrics listen address %q: %w", addr, err)
+		return fmt.Errorf("invalid listen address %q: %w", addr, err)
 	}
 	if host == "" {
-		return fmt.Errorf("non-loopback wildcard metrics address %q is forbidden (must bind to 127.0.0.1, ::1, or localhost)", addr)
+		return fmt.Errorf("non-loopback wildcard listen address %q is forbidden (must bind to 127.0.0.1, ::1, or localhost)", addr)
 	}
 	if strings.EqualFold(host, "localhost") {
 		return nil
 	}
 	ip := net.ParseIP(host)
 	if ip == nil || !ip.IsLoopback() {
-		return fmt.Errorf("non-loopback metrics address %q is forbidden (must bind to 127.0.0.1, ::1, or localhost)", addr)
+		return fmt.Errorf("non-loopback listen address %q is forbidden (must bind to 127.0.0.1, ::1, or localhost)", addr)
 	}
 	return nil
 }
@@ -479,8 +479,51 @@ func RenderNodeMetrics(snap *DiagnosticsSnapshot) string {
 	renderYouTubeMetrics(&b, snap.YouTube)
 	renderNetworkControlMetrics(&b, snap)
 	renderMediaServerMetrics(&b, snap.MediaServer)
+	renderRemoteControlMetrics(&b, snap.RemoteControl)
 
 	return b.String()
+}
+
+// renderRemoteControlMetrics renders the Core M35 remote-control families. No
+// label ever carries a token, ticket, item id, IP or filesystem path.
+func renderRemoteControlMetrics(b *strings.Builder, rc *RemoteControlTelemetrySnapshot) {
+	up := 0
+	if rc != nil && rc.Enabled {
+		up = 1
+	}
+	b.WriteString("# HELP peerpolis_remote_control_up Whether the opt-in remote-control console is listening (1) or not (0).\n")
+	b.WriteString("# TYPE peerpolis_remote_control_up gauge\n")
+	fmt.Fprintf(b, "peerpolis_remote_control_up %d\n", up)
+
+	writeGauge := func(name, help string, value uint64) {
+		fmt.Fprintf(b, "# HELP %s %s\n", name, help)
+		fmt.Fprintf(b, "# TYPE %s gauge\n", name)
+		fmt.Fprintf(b, "%s %d\n", name, value)
+	}
+	writeCounter := func(name, help string, value uint64) {
+		fmt.Fprintf(b, "# HELP %s %s\n", name, help)
+		fmt.Fprintf(b, "# TYPE %s counter\n", name)
+		fmt.Fprintf(b, "%s %d\n", name, value)
+	}
+
+	var tokensActive, activeStreams, auditRows uint64
+	var requests, authFailures, rateLimited, tickets uint64
+	if rc != nil {
+		tokensActive = uint64(rc.TokensActive)
+		activeStreams = uint64(rc.ActiveStreams)
+		auditRows = uint64(rc.AuditRows)
+		requests = rc.RequestsTotal
+		authFailures = rc.AuthFailuresTotal
+		rateLimited = rc.RateLimitedTotal
+		tickets = rc.TicketMintsTotal
+	}
+	writeGauge("peerpolis_remote_tokens_active", "Usable remote-control tokens.", tokensActive)
+	writeGauge("peerpolis_remote_active_streams", "Audio streams currently served by the console.", activeStreams)
+	writeGauge("peerpolis_remote_audit_rows", "Retained remote-control audit rows.", auditRows)
+	writeCounter("peerpolis_remote_requests_total", "Remote-control requests by face.", requests)
+	writeCounter("peerpolis_remote_auth_failures_total", "Rejected remote-control authentication attempts.", authFailures)
+	writeCounter("peerpolis_remote_rate_limited_total", "Remote-control requests refused by a rate limit.", rateLimited)
+	writeCounter("peerpolis_remote_ticket_mints_total", "Short-lived stream tickets minted.", tickets)
 }
 
 // renderMediaServerMetrics renders the Core M34 media-server families. No label

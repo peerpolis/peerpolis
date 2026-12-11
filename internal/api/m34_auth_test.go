@@ -112,7 +112,7 @@ func TestM34CredentialSealedRoundTripAndRotation(t *testing.T) {
 func TestM34AuthRateLimitThrottlesRepeatedFailures(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
-	throttle := newMediaServerAuthThrottle(3, time.Minute, clock)
+	throttle := newAuthFailureThrottle(3, time.Minute, clock)
 	ip := "192.168.1.20"
 	for i := 0; i < 3; i++ {
 		if !throttle.allow(ip) {

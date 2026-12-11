@@ -406,6 +406,7 @@ type Config struct {
 	Library     LibraryConfig     `toml:"library"`
 	YouTube     YouTubeConfig     `toml:"youtube"`
 	MediaServer MediaServerConfig `toml:"mediaserver"`
+	Remote      RemoteConfig      `toml:"remote"`
 }
 
 // Normalize fills defaults across all config sections and enforces the
@@ -422,6 +423,7 @@ func (c *Config) Normalize() {
 	c.Archive.AutoCacheMaxTotalBytes = c.Library.AutoPromoteMaxTotalBytes
 	c.YouTube.Normalize()
 	c.MediaServer.Normalize()
+	c.Remote.Normalize()
 }
 
 // Validate checks all config sections and cross-section invariants.
@@ -445,6 +447,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.MediaServer.Validate(); err != nil {
+		return err
+	}
+	if err := c.Remote.Validate(); err != nil {
 		return err
 	}
 	if c.Archive.AutoCacheEnabled && c.Archive.AutoCacheMaxAlbumBytes > c.Library.AutoPromoteMaxTotalBytes {

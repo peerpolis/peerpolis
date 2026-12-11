@@ -222,6 +222,30 @@ type MediaServerTelemetryProvider interface {
 	MediaServerTelemetry() MediaServerTelemetrySnapshot
 }
 
+// RemoteControlTelemetrySnapshot holds the Core M35 remote-control status. Every
+// field is redacted-safe: no token, digest, ticket, path or item id.
+type RemoteControlTelemetrySnapshot struct {
+	Enabled           bool
+	Bind              string
+	LANURLs           []string
+	TLSEnabled        bool
+	LANExposed        bool
+	TokensActive      uint32
+	TokensTotal       uint32
+	RequestsTotal     uint64
+	AuthFailuresTotal uint64
+	RateLimitedTotal  uint64
+	TicketMintsTotal  uint64
+	ActiveStreams     uint32
+	AuditRows         uint32
+	StartedAt         int64
+}
+
+// RemoteControlTelemetryProvider supplies the Core M35 remote-control status.
+type RemoteControlTelemetryProvider interface {
+	RemoteControlTelemetry() RemoteControlTelemetrySnapshot
+}
+
 // CollectorConfig wires read-only subsystem telemetry providers into Collector.
 type CollectorConfig struct {
 	Network         NetworkTelemetryProvider
@@ -236,6 +260,7 @@ type CollectorConfig struct {
 	YouTube         YouTubeTelemetryProvider
 	NetworkControls NetworkControlsProvider
 	MediaServer     MediaServerTelemetryProvider
+	RemoteControl   RemoteControlTelemetryProvider
 	HeadlessSeedbox bool
 	MetricsAddrFunc func() string
 }
@@ -290,6 +315,8 @@ type DiagnosticsSnapshot struct {
 	NetworkStatus *pbv1.NetworkStatus
 	// Core M34: media server status (nil when the media server is disabled).
 	MediaServer *MediaServerTelemetrySnapshot
+	// Core M35: remote-control status (nil when the console is disabled).
+	RemoteControl *RemoteControlTelemetrySnapshot
 }
 
 // Collector aggregates live telemetry across network, search, data, bandwidth, and storage subsystems.
@@ -306,6 +333,7 @@ type Collector struct {
 	youtube         YouTubeTelemetryProvider
 	networkControls NetworkControlsProvider
 	mediaServer     MediaServerTelemetryProvider
+	remoteControl   RemoteControlTelemetryProvider
 	headlessSeedbox bool
 	metricsAddrFunc func() string
 }
@@ -325,6 +353,7 @@ func NewCollector(cfg CollectorConfig) *Collector {
 		youtube:         cfg.YouTube,
 		networkControls: cfg.NetworkControls,
 		mediaServer:     cfg.MediaServer,
+		remoteControl:   cfg.RemoteControl,
 		headlessSeedbox: cfg.HeadlessSeedbox,
 		metricsAddrFunc: cfg.MetricsAddrFunc,
 	}
@@ -347,6 +376,15 @@ func (c *Collector) SetMediaServer(provider MediaServerTelemetryProvider) {
 		return
 	}
 	c.mediaServer = provider
+}
+
+// SetRemoteControl wires the Core M35 remote-control telemetry provider after
+// construction, so pkg/node can attach the live listener without an import cycle.
+func (c *Collector) SetRemoteControl(provider RemoteControlTelemetryProvider) {
+	if c == nil {
+		return
+	}
+	c.remoteControl = provider
 }
 
 // Snapshot collects a consistent diagnostics snapshot with default pagination.
@@ -504,6 +542,10 @@ func (c *Collector) SnapshotPage(ctx context.Context, opts PageOptions) (*Diagno
 		ms := c.mediaServer.MediaServerTelemetry()
 		snap.MediaServer = &ms
 	}
+	if c.remoteControl != nil {
+		rc := c.remoteControl.RemoteControlTelemetry()
+		snap.RemoteControl = &rc
+	}
 
 	snap.ConnectionsLimit = effective.ConnectionsLimit
 	snap.TrackersLimit = effective.TrackersLimit
@@ -607,6 +649,30 @@ func (s *DiagnosticsSnapshot) ToProto() *pbv1.GetDiagnosticsResponse {
 		NetworkPolicy:              s.NetworkPolicy,
 		NetworkStatus:              s.NetworkStatus,
 		MediaServer:                mediaServerStatusToProto(s.MediaServer),
+		RemoteControl:              remoteControlStatusToProto(s.RemoteControl),
+	}
+}
+
+// remoteControlStatusToProto maps the Core M35 snapshot (nil-safe).
+func remoteControlStatusToProto(m *RemoteControlTelemetrySnapshot) *pbv1.RemoteControlStatus {
+	if m == nil {
+		return nil
+	}
+	return &pbv1.RemoteControlStatus{
+		Enabled:           m.Enabled,
+		Bind:              m.Bind,
+		LanUrls:           append([]string(nil), m.LANURLs...),
+		TlsEnabled:        m.TLSEnabled,
+		LanExposed:        m.LANExposed,
+		TokensActive:      m.TokensActive,
+		TokensTotal:       m.TokensTotal,
+		RequestsTotal:     m.RequestsTotal,
+		AuthFailuresTotal: m.AuthFailuresTotal,
+		RateLimitedTotal:  m.RateLimitedTotal,
+		TicketMintsTotal:  m.TicketMintsTotal,
+		ActiveStreams:     m.ActiveStreams,
+		AuditRows:         m.AuditRows,
+		StartedAt:         m.StartedAt,
 	}
 }
 

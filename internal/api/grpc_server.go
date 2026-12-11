@@ -77,6 +77,8 @@ type GRPCServer struct {
 	globalShares                *GlobalShareReconciler
 	storageCfg                  *storage.StorageConfigService
 	debridSource                *source.Service
+	remoteTokens                *RemoteTokenService
+	remoteControl               *RemoteServer
 	reachability                reachabilityRunner
 	debridSourceConfigPath      string
 	library                     *library.Service

@@ -169,7 +169,7 @@ type MediaServer struct {
 	udn         string
 	lib         MediaServerLibrary
 	cred        mediaServerCredential
-	throttle    *mediaServerAuthThrottle
+	throttle    *authFailureThrottle
 	cidrs       []netip.Prefix
 	caps        *mediaServerCaps
 	counters    mediaServerCounters
@@ -271,7 +271,7 @@ func NewMediaServer(opts MediaServerOptions) (*MediaServer, error) {
 		return nil, fmt.Errorf("new media server: %w", cerr)
 	}
 	s.cred = cred
-	s.throttle = newMediaServerAuthThrottle(mediaServerAuthFailureLimit, mediaServerAuthFailureWindow, s.clock)
+	s.throttle = newAuthFailureThrottle(mediaServerAuthFailureLimit, mediaServerAuthFailureWindow, s.clock)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/dlna/desc.xml", s.handleDescription)

@@ -59,6 +59,11 @@ func run(args []string) error {
 		mediaServerAddr     string
 		mediaServerAllowLAN bool
 		mediaServerDLNA     bool
+		enableRemote        bool
+		remoteAddr          string
+		remoteAllowLAN      bool
+		remoteTLSCert       string
+		remoteTLSKey        string
 		proxyURL            string
 		proxyKillSwitch     bool
 		proxyAllowInbound   bool
@@ -97,6 +102,11 @@ func run(args []string) error {
 	fs.StringVar(&mediaServerAddr, "media-server-addr", "", "Media server listen address (loopback only unless --media-server-allow-lan)")
 	fs.BoolVar(&mediaServerAllowLAN, "media-server-allow-lan", false, "Allow the media server to bind/advertise on the local network")
 	fs.BoolVar(&mediaServerDLNA, "media-server-dlna", false, "Enable DLNA/UPnP AV discovery (requires --media-server-allow-lan)")
+	fs.BoolVar(&enableRemote, "enable-remote", false, "Enable the opt-in token-authenticated HTTP remote-control console and web UI")
+	fs.StringVar(&remoteAddr, "remote-addr", "", "Remote-control console listen address (loopback only unless --remote-allow-lan)")
+	fs.BoolVar(&remoteAllowLAN, "remote-allow-lan", false, "Allow the remote-control console to bind on the local network")
+	fs.StringVar(&remoteTLSCert, "remote-tls-cert", "", "Optional PEM certificate for the remote-control console (requires --remote-tls-key)")
+	fs.StringVar(&remoteTLSKey, "remote-tls-key", "", "Optional PEM private key for the remote-control console (requires --remote-tls-cert)")
 	fs.BoolVar(&showVersion, "version", false, "Print build version and exit")
 
 	if err := fs.Parse(args); err != nil {
@@ -142,6 +152,11 @@ func run(args []string) error {
 		MediaServerBind:         mediaServerAddr,
 		MediaServerAllowLAN:     mediaServerAllowLAN,
 		MediaServerDLNA:         mediaServerDLNA,
+		EnableRemoteControl:     enableRemote,
+		RemoteControlBind:       remoteAddr,
+		RemoteControlAllowLAN:   remoteAllowLAN,
+		RemoteControlTLSCert:    remoteTLSCert,
+		RemoteControlTLSKey:     remoteTLSKey,
 		Logger:                  logger,
 	})
 	if err != nil {

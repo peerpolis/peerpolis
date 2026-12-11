@@ -98,6 +98,13 @@ service DaemonService {
   // (DLNA/UPnP AV + Subsonic-compatible subset).
   rpc GetMediaServerInfo(GetMediaServerInfoRequest) returns (GetMediaServerInfoResponse);
 
+  // Core M35: opt-in, token-authenticated HTTP control console. Token lifecycle
+  // runs over the local socket only; the secret is returned exactly once.
+  rpc CreateRemoteToken(CreateRemoteTokenRequest) returns (CreateRemoteTokenResponse);
+  rpc ListRemoteTokens(ListRemoteTokensRequest) returns (ListRemoteTokensResponse);
+  rpc RevokeRemoteToken(RevokeRemoteTokenRequest) returns (RevokeRemoteTokenResponse);
+  rpc GetRemoteControlInfo(GetRemoteControlInfoRequest) returns (GetRemoteControlInfoResponse);
+
   // Milestone 11: Debrid-to-Swarm Ingestion & Live Transfer Progress Telemetry
   rpc OpenDebridPublicStream(OpenDebridPublicStreamRequest) returns (OpenDebridPublicStreamResponse);
   rpc GetTransferStatus(GetTransferStatusRequest) returns (GetTransferStatusResponse);
@@ -1475,6 +1482,8 @@ message GetDiagnosticsResponse {
   NetworkStatus network_status = 37;
   // Core M34: media server status (nil when the media server is disabled).
   MediaServerStatus media_server = 38;
+  // Core M35: remote-control console status (redacted; never carries a token).
+  RemoteControlStatus remote_control = 39;
 }
 
 message RunStorageGCRequest {
@@ -3236,4 +3245,78 @@ message SetYouTubeConfigRequest {
 message SetYouTubeConfigResponse {
   YouTubeConfig config = 1;
   repeated string warnings = 2;
+}
+
+// ==========================================
+// Core M35: Remote Control API & Headless Web UI
+// ==========================================
+
+message RemoteTokenInfo {
+  string token_id = 1;
+  string label = 2;
+  int64 created_at = 3;             // unix seconds
+  int64 last_used_at = 4;           // 0 = never used
+  int64 expires_at = 5;             // 0 = never expires
+  bool revoked = 6;
+  bool expired = 7;
+}
+
+message CreateRemoteTokenRequest {
+  string label = 1;                 // 1..64 printable chars
+  int64 expires_seconds = 2;        // 0 = never expires
+  string replace_token_id = 3;      // optional: revoke this token atomically
+}
+
+message CreateRemoteTokenResponse {
+  RemoteTokenInfo token = 1;
+  string secret = 2;                // returned exactly once; never stored plaintext
+}
+
+message ListRemoteTokensRequest {}
+
+message ListRemoteTokensResponse {
+  repeated RemoteTokenInfo tokens = 1;
+}
+
+message RevokeRemoteTokenRequest {
+  string token_id = 1;
+}
+
+message RevokeRemoteTokenResponse {
+  bool revoked = 1;                 // true when this call revoked it
+  bool already_revoked = 2;         // true when it was already revoked
+}
+
+message RemoteControlStatus {
+  bool enabled = 1;
+  string bind = 2;
+  repeated string lan_urls = 3;     // http://<lan-ip>:<port>; empty on a loopback-only bind
+  bool tls_enabled = 4;
+  bool lan_exposed = 5;
+  uint32 tokens_active = 6;
+  uint32 tokens_total = 7;
+  uint64 requests_total = 8;
+  uint64 auth_failures_total = 9;
+  uint64 rate_limited_total = 10;
+  uint64 ticket_mints_total = 11;
+  uint32 active_streams = 12;
+  uint32 audit_rows = 13;
+  int64 started_at = 14;
+}
+
+message RemoteControlAuditEntry {
+  int64 occurred_at = 1;
+  string token_id = 2;
+  string token_label = 3;
+  string action = 4;
+  string target = 5;                // opaque id only; never a path or title
+  string result = 6;
+  string client_ip = 7;
+}
+
+message GetRemoteControlInfoRequest {}
+
+message GetRemoteControlInfoResponse {
+  RemoteControlStatus status = 1;
+  repeated RemoteControlAuditEntry recent_actions = 2; // bounded to 20
 }

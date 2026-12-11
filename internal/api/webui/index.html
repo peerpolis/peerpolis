@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>PeerPolis Remote</title>
+  <link rel="stylesheet" href="/assets/app.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar">
+    <h1>PeerPolis Remote</h1>
+    <nav aria-label="Views">
+      <button type="button" id="nav-status" aria-pressed="true">Status</button>
+      <button type="button" id="nav-transfers" aria-pressed="false">Transfers</button>
+      <button type="button" id="nav-library" aria-pressed="false">Library</button>
+    </nav>
+    <div class="topbar-right">
+      <span id="conn" class="badge" role="status">Connecting…</span>
+      <button type="button" id="logout" class="ghost" hidden>Forget token</button>
+    </div>
+  </header>
+
+  <p id="banner" class="banner" role="status" aria-live="polite" hidden></p>
+
+  <main id="main">
+    <section id="login" class="panel" aria-labelledby="login-title">
+      <h2 id="login-title">Connect to this daemon</h2>
+      <p class="muted">Paste the access token printed by
+        <code>peerpolis-cli remote token create</code>. It is kept in this tab only.</p>
+      <form id="login-form" autocomplete="off">
+        <label for="token">Access token</label>
+        <input id="token" name="token" type="password" spellcheck="false" autocomplete="off" required>
+        <button type="submit">Connect</button>
+      </form>
+      <p id="login-error" class="error" role="alert" hidden></p>
+    </section>
+
+    <div id="app" hidden>
+      <section id="view-status" class="panel" aria-labelledby="status-title">
+        <h2 id="status-title">Status</h2>
+        <dl class="status-grid">
+          <div><dt>Version</dt><dd id="st-version">—</dd></div>
+          <div><dt>Uptime</dt><dd id="st-uptime">—</dd></div>
+          <div><dt>Device</dt><dd id="st-device">—</dd></div>
+          <div><dt>Groups</dt><dd id="st-groups">—</dd></div>
+          <div><dt>Swarms</dt><dd id="st-swarms">—</dd></div>
+          <div><dt>Transfers</dt><dd id="st-transfers">—</dd></div>
+          <div><dt>Console</dt><dd id="st-remote">—</dd></div>
+          <div><dt>Library</dt><dd id="st-library">—</dd></div>
+        </dl>
+      </section>
+
+      <section id="view-transfers" class="panel" hidden aria-labelledby="transfers-title">
+        <h2 id="transfers-title">Transfers</h2>
+        <p class="muted">Live snapshots refresh every two seconds while this tab is visible.</p>
+        <table>
+          <caption class="sr-only">Active and recent transfers</caption>
+          <thead>
+            <tr>
+              <th scope="col">Name</th>
+              <th scope="col">Kind</th>
+              <th scope="col">State</th>
+              <th scope="col">Progress</th>
+              <th scope="col">Down</th>
+              <th scope="col">Up</th>
+              <th scope="col">Peers</th>
+              <th scope="col"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody id="transfers-body"></tbody>
+        </table>
+        <p id="transfers-empty" class="muted" hidden>No active transfers.</p>
+      </section>
+
+      <section id="view-library" class="panel" hidden aria-labelledby="library-title">
+        <h2 id="library-title">Library</h2>
+        <form id="search-form" role="search">
+          <label for="search">Search artists and albums</label>
+          <input id="search" name="q" type="search" autocomplete="off" placeholder="Artist or album">
+        </form>
+        <nav id="crumbs" class="crumbs" aria-label="Library location"></nav>
+        <div id="library-content" aria-live="polite"></div>
+      </section>
+    </div>
+  </main>
+
+  <footer id="player" class="player" hidden aria-label="Playback">
+    <div class="now">
+      <span id="track-title" class="track-title">Nothing playing</span>
+      <span id="track-meta" class="muted"></span>
+    </div>
+    <div class="controls">
+      <button type="button" id="prev" aria-label="Previous track">⏮</button>
+      <button type="button" id="play" aria-label="Play" aria-pressed="false">▶</button>
+      <button type="button" id="next" aria-label="Next track">⏭</button>
+    </div>
+    <div class="seek">
+      <label for="seek" class="sr-only">Seek</label>
+      <input id="seek" type="range" min="0" max="1000" value="0" step="1">
+      <span id="elapsed">0:00</span>
+    </div>
+    <div class="volume">
+      <label for="volume" class="sr-only">Volume</label>
+      <input id="volume" type="range" min="0" max="100" value="85" step="1">
+      <button type="button" id="mute" aria-label="Mute" aria-pressed="false">🔊</button>
+    </div>
+    <audio id="audio" preload="metadata"></audio>
+    <p id="player-error" class="error" role="alert" hidden></p>
+  </footer>
+</body>
+</html>

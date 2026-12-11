@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -258,82 +257,4 @@ func (c *mediaServerCredential) verify(user, token, salt, password string) (medi
 func md5Hex(s string) string {
 	sum := md5.Sum([]byte(s))
 	return hex.EncodeToString(sum[:])
-}
-
-// mediaServerAuthThrottle is a per-source-IP failure budget. It performs no
-// cryptographic work once an address is throttled, so a password-guessing client
-// cannot turn the media server into an oracle.
-type mediaServerAuthThrottle struct {
-	mu      sync.Mutex
-	now     func() time.Time
-	limit   int
-	window  time.Duration
-	entries map[string]*mediaServerAuthEntry
-}
-
-type mediaServerAuthEntry struct {
-	count   int
-	resetAt time.Time
-}
-
-func newMediaServerAuthThrottle(limit int, window time.Duration, now func() time.Time) *mediaServerAuthThrottle {
-	if limit <= 0 {
-		limit = mediaServerAuthFailureLimit
-	}
-	if window <= 0 {
-		window = mediaServerAuthFailureWindow
-	}
-	if now == nil {
-		now = time.Now
-	}
-	return &mediaServerAuthThrottle{
-		now:     now,
-		limit:   limit,
-		window:  window,
-		entries: make(map[string]*mediaServerAuthEntry),
-	}
-}
-
-// allow reports whether ip may attempt a login right now.
-func (t *mediaServerAuthThrottle) allow(ip string) bool {
-	if t == nil {
-		return true
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	entry, ok := t.entries[ip]
-	if !ok {
-		return true
-	}
-	if !t.now().Before(entry.resetAt) {
-		delete(t.entries, ip)
-		return true
-	}
-	return entry.count < t.limit
-}
-
-// noteFailure records one authentication failure for ip.
-func (t *mediaServerAuthThrottle) noteFailure(ip string) {
-	if t == nil {
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	now := t.now()
-	entry, ok := t.entries[ip]
-	if !ok || !now.Before(entry.resetAt) {
-		t.entries[ip] = &mediaServerAuthEntry{count: 1, resetAt: now.Add(t.window)}
-		return
-	}
-	entry.count++
-}
-
-// reset clears the budget for ip after a successful login.
-func (t *mediaServerAuthThrottle) reset(ip string) {
-	if t == nil {
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	delete(t.entries, ip)
 }

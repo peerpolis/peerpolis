@@ -82,6 +82,10 @@ const (
 	DaemonService_WatchGroupSession_FullMethodName              = "/peerpolis.v1.DaemonService/WatchGroupSession"
 	DaemonService_GetStremioBridgeInfo_FullMethodName           = "/peerpolis.v1.DaemonService/GetStremioBridgeInfo"
 	DaemonService_GetMediaServerInfo_FullMethodName             = "/peerpolis.v1.DaemonService/GetMediaServerInfo"
+	DaemonService_CreateRemoteToken_FullMethodName              = "/peerpolis.v1.DaemonService/CreateRemoteToken"
+	DaemonService_ListRemoteTokens_FullMethodName               = "/peerpolis.v1.DaemonService/ListRemoteTokens"
+	DaemonService_RevokeRemoteToken_FullMethodName              = "/peerpolis.v1.DaemonService/RevokeRemoteToken"
+	DaemonService_GetRemoteControlInfo_FullMethodName           = "/peerpolis.v1.DaemonService/GetRemoteControlInfo"
 	DaemonService_OpenDebridPublicStream_FullMethodName         = "/peerpolis.v1.DaemonService/OpenDebridPublicStream"
 	DaemonService_GetTransferStatus_FullMethodName              = "/peerpolis.v1.DaemonService/GetTransferStatus"
 	DaemonService_WatchTransfers_FullMethodName                 = "/peerpolis.v1.DaemonService/WatchTransfers"
@@ -234,6 +238,12 @@ type DaemonServiceClient interface {
 	// Core M34: opt-in, local-network-only, read-only media server
 	// (DLNA/UPnP AV + Subsonic-compatible subset).
 	GetMediaServerInfo(ctx context.Context, in *GetMediaServerInfoRequest, opts ...grpc.CallOption) (*GetMediaServerInfoResponse, error)
+	// Core M35: opt-in, token-authenticated HTTP control console. Token lifecycle
+	// runs over the local socket only; the secret is returned exactly once.
+	CreateRemoteToken(ctx context.Context, in *CreateRemoteTokenRequest, opts ...grpc.CallOption) (*CreateRemoteTokenResponse, error)
+	ListRemoteTokens(ctx context.Context, in *ListRemoteTokensRequest, opts ...grpc.CallOption) (*ListRemoteTokensResponse, error)
+	RevokeRemoteToken(ctx context.Context, in *RevokeRemoteTokenRequest, opts ...grpc.CallOption) (*RevokeRemoteTokenResponse, error)
+	GetRemoteControlInfo(ctx context.Context, in *GetRemoteControlInfoRequest, opts ...grpc.CallOption) (*GetRemoteControlInfoResponse, error)
 	// Milestone 11: Debrid-to-Swarm Ingestion & Live Transfer Progress Telemetry
 	OpenDebridPublicStream(ctx context.Context, in *OpenDebridPublicStreamRequest, opts ...grpc.CallOption) (*OpenDebridPublicStreamResponse, error)
 	GetTransferStatus(ctx context.Context, in *GetTransferStatusRequest, opts ...grpc.CallOption) (*GetTransferStatusResponse, error)
@@ -968,6 +978,46 @@ func (c *daemonServiceClient) GetMediaServerInfo(ctx context.Context, in *GetMed
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetMediaServerInfoResponse)
 	err := c.cc.Invoke(ctx, DaemonService_GetMediaServerInfo_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) CreateRemoteToken(ctx context.Context, in *CreateRemoteTokenRequest, opts ...grpc.CallOption) (*CreateRemoteTokenResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateRemoteTokenResponse)
+	err := c.cc.Invoke(ctx, DaemonService_CreateRemoteToken_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ListRemoteTokens(ctx context.Context, in *ListRemoteTokensRequest, opts ...grpc.CallOption) (*ListRemoteTokensResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListRemoteTokensResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ListRemoteTokens_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) RevokeRemoteToken(ctx context.Context, in *RevokeRemoteTokenRequest, opts ...grpc.CallOption) (*RevokeRemoteTokenResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RevokeRemoteTokenResponse)
+	err := c.cc.Invoke(ctx, DaemonService_RevokeRemoteToken_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetRemoteControlInfo(ctx context.Context, in *GetRemoteControlInfoRequest, opts ...grpc.CallOption) (*GetRemoteControlInfoResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetRemoteControlInfoResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetRemoteControlInfo_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1754,6 +1804,12 @@ type DaemonServiceServer interface {
 	// Core M34: opt-in, local-network-only, read-only media server
 	// (DLNA/UPnP AV + Subsonic-compatible subset).
 	GetMediaServerInfo(context.Context, *GetMediaServerInfoRequest) (*GetMediaServerInfoResponse, error)
+	// Core M35: opt-in, token-authenticated HTTP control console. Token lifecycle
+	// runs over the local socket only; the secret is returned exactly once.
+	CreateRemoteToken(context.Context, *CreateRemoteTokenRequest) (*CreateRemoteTokenResponse, error)
+	ListRemoteTokens(context.Context, *ListRemoteTokensRequest) (*ListRemoteTokensResponse, error)
+	RevokeRemoteToken(context.Context, *RevokeRemoteTokenRequest) (*RevokeRemoteTokenResponse, error)
+	GetRemoteControlInfo(context.Context, *GetRemoteControlInfoRequest) (*GetRemoteControlInfoResponse, error)
 	// Milestone 11: Debrid-to-Swarm Ingestion & Live Transfer Progress Telemetry
 	OpenDebridPublicStream(context.Context, *OpenDebridPublicStreamRequest) (*OpenDebridPublicStreamResponse, error)
 	GetTransferStatus(context.Context, *GetTransferStatusRequest) (*GetTransferStatusResponse, error)
@@ -2034,6 +2090,18 @@ func (UnimplementedDaemonServiceServer) GetStremioBridgeInfo(context.Context, *G
 }
 func (UnimplementedDaemonServiceServer) GetMediaServerInfo(context.Context, *GetMediaServerInfoRequest) (*GetMediaServerInfoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetMediaServerInfo not implemented")
+}
+func (UnimplementedDaemonServiceServer) CreateRemoteToken(context.Context, *CreateRemoteTokenRequest) (*CreateRemoteTokenResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateRemoteToken not implemented")
+}
+func (UnimplementedDaemonServiceServer) ListRemoteTokens(context.Context, *ListRemoteTokensRequest) (*ListRemoteTokensResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListRemoteTokens not implemented")
+}
+func (UnimplementedDaemonServiceServer) RevokeRemoteToken(context.Context, *RevokeRemoteTokenRequest) (*RevokeRemoteTokenResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RevokeRemoteToken not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetRemoteControlInfo(context.Context, *GetRemoteControlInfoRequest) (*GetRemoteControlInfoResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetRemoteControlInfo not implemented")
 }
 func (UnimplementedDaemonServiceServer) OpenDebridPublicStream(context.Context, *OpenDebridPublicStreamRequest) (*OpenDebridPublicStreamResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OpenDebridPublicStream not implemented")
@@ -3370,6 +3438,78 @@ func _DaemonService_GetMediaServerInfo_Handler(srv interface{}, ctx context.Cont
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(DaemonServiceServer).GetMediaServerInfo(ctx, req.(*GetMediaServerInfoRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_CreateRemoteToken_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateRemoteTokenRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).CreateRemoteToken(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_CreateRemoteToken_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).CreateRemoteToken(ctx, req.(*CreateRemoteTokenRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ListRemoteTokens_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListRemoteTokensRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ListRemoteTokens(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ListRemoteTokens_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ListRemoteTokens(ctx, req.(*ListRemoteTokensRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_RevokeRemoteToken_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RevokeRemoteTokenRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).RevokeRemoteToken(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_RevokeRemoteToken_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).RevokeRemoteToken(ctx, req.(*RevokeRemoteTokenRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetRemoteControlInfo_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetRemoteControlInfoRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetRemoteControlInfo(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetRemoteControlInfo_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetRemoteControlInfo(ctx, req.(*GetRemoteControlInfoRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -4784,6 +4924,22 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetMediaServerInfo",
 			Handler:    _DaemonService_GetMediaServerInfo_Handler,
+		},
+		{
+			MethodName: "CreateRemoteToken",
+			Handler:    _DaemonService_CreateRemoteToken_Handler,
+		},
+		{
+			MethodName: "ListRemoteTokens",
+			Handler:    _DaemonService_ListRemoteTokens_Handler,
+		},
+		{
+			MethodName: "RevokeRemoteToken",
+			Handler:    _DaemonService_RevokeRemoteToken_Handler,
+		},
+		{
+			MethodName: "GetRemoteControlInfo",
+			Handler:    _DaemonService_GetRemoteControlInfo_Handler,
 		},
 		{
 			MethodName: "OpenDebridPublicStream",
