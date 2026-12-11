@@ -21,13 +21,18 @@ import (
 const (
 	minSupportedYtDlpVersion = "2024.01.01"
 	recommendedYtDlpVersion  = "2025.01.01"
-	probeTimeout             = 5 * time.Second
-	probeMaxOutputBytes      = 4096
-	probeCacheTTL            = 5 * time.Minute
-	managedYtDlpUnix         = "yt-dlp"
-	managedYtDlpWindows      = "yt-dlp.exe"
-	managedFFmpegUnix        = "ffmpeg"
-	managedFFmpegWindows     = "ffmpeg.exe"
+	// Probe must survive a cold Python start and CPU contention: 5 s killed
+	// yt-dlp with "signal: killed" and poisoned the capability cache for 5 min.
+	probeTimeout        = 20 * time.Second
+	probeMaxOutputBytes = 4096
+	probeCacheTTL       = 5 * time.Minute
+	// A failed probe is transient (timeout/kill/ooms): retry soon instead of
+	// disabling YouTube Music for the full success TTL.
+	probeFailureCacheTTL = 30 * time.Second
+	managedYtDlpUnix     = "yt-dlp"
+	managedYtDlpWindows  = "yt-dlp.exe"
+	managedFFmpegUnix    = "ffmpeg"
+	managedFFmpegWindows = "ffmpeg.exe"
 )
 
 // binaryInstallFunc installs yt-dlp or ffmpeg into toolsDir and returns the
@@ -46,6 +51,8 @@ type BinaryManager struct {
 	mu        sync.Mutex
 	cached    *Capability
 	cachedAt  time.Time
+	cacheTTL  time.Duration
+	probeMu   sync.Mutex
 	installMu sync.Mutex
 }
 
@@ -60,6 +67,23 @@ func NewBinaryManager(cfg func() config.YouTubeConfig, toolsDir string) *BinaryM
 	m.installYtDlp = m.defaultInstallYtDlp
 	m.installFFmpeg = m.defaultInstallFFmpeg
 	return m
+}
+
+func (m *BinaryManager) freshCached(cfg config.YouTubeConfig) (Capability, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cached == nil || m.cached.Enabled != cfg.Enabled {
+		return Capability{}, false
+	}
+	ttl := m.cacheTTL
+	if ttl <= 0 {
+		ttl = probeCacheTTL
+	}
+	if m.now().Sub(m.cachedAt) >= ttl {
+		return Capability{}, false
+	}
+	cp := *m.cached
+	return cp, true
 }
 
 // Invalidate clears the cached capability snapshot.
@@ -84,18 +108,27 @@ func (m *BinaryManager) Probe(ctx context.Context) Capability {
 		cfg = m.cfg()
 	}
 
-	m.mu.Lock()
-	if m.cached != nil && m.now().Sub(m.cachedAt) < probeCacheTTL && m.cached.Enabled == cfg.Enabled {
-		cp := *m.cached
-		m.mu.Unlock()
+	if cp, ok := m.freshCached(cfg); ok {
 		return cp
 	}
-	m.mu.Unlock()
+
+	// Single-flight: concurrent searches must not spawn parallel probes (each
+	// one can be killed by CPU contention).
+	m.probeMu.Lock()
+	defer m.probeMu.Unlock()
+	if cp, ok := m.freshCached(cfg); ok {
+		return cp
+	}
 
 	cap := m.probeUncached(ctx, cfg)
+	ttl := probeCacheTTL
+	if cap.State == CapabilityInvalidBinary {
+		ttl = probeFailureCacheTTL
+	}
 	m.mu.Lock()
 	m.cached = &cap
 	m.cachedAt = m.now()
+	m.cacheTTL = ttl
 	m.mu.Unlock()
 	return cap
 }

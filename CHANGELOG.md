@@ -5,6 +5,23 @@ All notable changes to PeerPolis Core are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.57.1] - 2026-12-11
+
+### Fixed
+
+- YouTube Music no longer disappears for five minutes after one slow probe. The
+  `yt-dlp --version` probe timeout was **5 s**; under CPU contention the process
+  was killed (`signal: killed`) and the failure snapshot was cached for the full
+  5-minute success TTL, so every search and open failed. The probe now allows
+  **20 s**, failures are cached for **30 s** so a retry can recover, and
+  concurrent probes are single-flighted instead of racing.
+
+### Verification
+
+- `TestProbeFailureUsesShortCacheTTL`, `go test ./internal/youtubesource/`,
+  `CGO_ENABLED=0`, `-race`, `make version-check`, `make proto-check`, and
+  `make verify` pass.
+
 ## [Unreleased]
 
 ### Documentation
