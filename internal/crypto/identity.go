@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -512,6 +513,21 @@ func (id *Identity) DeviceID() string {
 }
 
 // UserPublicKey returns a copy of the Ed25519 UserPubKey.
+// DeviceName returns the display name from the device certificate (empty when
+// the identity has no certificate yet). Used by cross-device continuity (M37.1)
+// so the daemon, not the client, owns the published device label.
+func (id *Identity) DeviceName() string {
+	if id == nil {
+		return ""
+	}
+	id.mu.RLock()
+	defer id.mu.RUnlock()
+	if id.deviceCert == nil {
+		return ""
+	}
+	return strings.TrimSpace(id.deviceCert.DeviceName)
+}
+
 func (id *Identity) UserPublicKey() ed25519.PublicKey {
 	id.mu.RLock()
 	defer id.mu.RUnlock()

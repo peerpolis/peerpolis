@@ -165,6 +165,37 @@ message ChannelReleaseEvent {
 // 5. CONTROL PLANE EVENT LOG (MERKLE-DAG)
 // ==========================================
 
+// Core M37.1: bounded, sanitized cross-device playback state carried inside a
+// CONTINUITY_STATE group event. Display fields only; never URLs, tokens, paths,
+// group ids or secrets.
+message ContinuityStateV1 {
+  string device_id = 1;
+  string device_name = 2;
+  int64  updated_at_ms = 3;
+  uint64 revision = 4;
+  bool   playing = 5;
+  string content_id = 6;
+  bytes  pieces_root = 7;
+  string recording_mbid = 8;
+  string title = 9;
+  string artist = 10;
+  int64  position_ms = 11;
+  string queue_kind = 12;
+  uint32 context_index = 13;
+  uint32 context_count = 14;
+  repeated ContinuityQueueItem queue = 15;
+}
+
+message ContinuityQueueItem {
+  string content_id = 1;
+  bytes  pieces_root = 2;
+  string recording_mbid = 3;
+  string title = 4;
+  string artist = 5;
+  string album = 6;
+  int64  duration_ms = 7;
+}
+
 message GroupEvent {
   string event_id = 1;          // SHA-256 of canonical fields (excluding event_id, signature, device_signature)
   string group_id = 2;

@@ -26,6 +26,10 @@ service DaemonService {
   rpc ListShares(ListSharesRequest) returns (ListSharesResponse);
   rpc DownloadContent(DownloadContentRequest) returns (DownloadContentResponse);
   rpc GetSwarmStatus(GetSwarmStatusRequest) returns (GetSwarmStatusResponse);
+  // Core M37.1: publish this device's bounded playback state to the Tier 0
+  // self-group and read the latest state per device.
+  rpc PublishContinuityState(PublishContinuityStateRequest) returns (PublishContinuityStateResponse);
+  rpc GetContinuityState(GetContinuityStateRequest) returns (GetContinuityStateResponse);
   // Core M32: read-only per-swarm peer detail for the Transfers surface.
   rpc ListSwarmPeers(ListSwarmPeersRequest) returns (ListSwarmPeersResponse);
 
@@ -1184,6 +1188,24 @@ message ListSwarmPeersResponse {
   string client_plane = 3; // "private"|"public"
   repeated SwarmPeerDetail peers = 4;
   uint32 connected_peers = 5; // total before the limit
+}
+
+message PublishContinuityStateRequest {
+  ContinuityStateV1 state = 1;
+}
+
+message PublishContinuityStateResponse {
+  bool throttled = 1;
+  uint64 revision = 2;
+  int64 updated_at_ms = 3;
+}
+
+message GetContinuityStateRequest {
+  uint32 max_age_days = 1; // default 30, max 365
+}
+
+message GetContinuityStateResponse {
+  repeated ContinuityStateV1 states = 1;
 }
 
 message SwarmBottleneckSummary {

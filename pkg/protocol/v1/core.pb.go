@@ -1275,6 +1275,257 @@ func (x *ChannelReleaseEvent) GetMaintainerSignature() []byte {
 	return nil
 }
 
+// Core M37.1: bounded, sanitized cross-device playback state carried inside a
+// CONTINUITY_STATE group event. Display fields only; never URLs, tokens, paths,
+// group ids or secrets.
+type ContinuityStateV1 struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	DeviceId      string                 `protobuf:"bytes,1,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
+	DeviceName    string                 `protobuf:"bytes,2,opt,name=device_name,json=deviceName,proto3" json:"device_name,omitempty"`
+	UpdatedAtMs   int64                  `protobuf:"varint,3,opt,name=updated_at_ms,json=updatedAtMs,proto3" json:"updated_at_ms,omitempty"`
+	Revision      uint64                 `protobuf:"varint,4,opt,name=revision,proto3" json:"revision,omitempty"`
+	Playing       bool                   `protobuf:"varint,5,opt,name=playing,proto3" json:"playing,omitempty"`
+	ContentId     string                 `protobuf:"bytes,6,opt,name=content_id,json=contentId,proto3" json:"content_id,omitempty"`
+	PiecesRoot    []byte                 `protobuf:"bytes,7,opt,name=pieces_root,json=piecesRoot,proto3" json:"pieces_root,omitempty"`
+	RecordingMbid string                 `protobuf:"bytes,8,opt,name=recording_mbid,json=recordingMbid,proto3" json:"recording_mbid,omitempty"`
+	Title         string                 `protobuf:"bytes,9,opt,name=title,proto3" json:"title,omitempty"`
+	Artist        string                 `protobuf:"bytes,10,opt,name=artist,proto3" json:"artist,omitempty"`
+	PositionMs    int64                  `protobuf:"varint,11,opt,name=position_ms,json=positionMs,proto3" json:"position_ms,omitempty"`
+	QueueKind     string                 `protobuf:"bytes,12,opt,name=queue_kind,json=queueKind,proto3" json:"queue_kind,omitempty"`
+	ContextIndex  uint32                 `protobuf:"varint,13,opt,name=context_index,json=contextIndex,proto3" json:"context_index,omitempty"`
+	ContextCount  uint32                 `protobuf:"varint,14,opt,name=context_count,json=contextCount,proto3" json:"context_count,omitempty"`
+	Queue         []*ContinuityQueueItem `protobuf:"bytes,15,rep,name=queue,proto3" json:"queue,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ContinuityStateV1) Reset() {
+	*x = ContinuityStateV1{}
+	mi := &file_peerpolis_v1_core_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContinuityStateV1) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContinuityStateV1) ProtoMessage() {}
+
+func (x *ContinuityStateV1) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_core_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContinuityStateV1.ProtoReflect.Descriptor instead.
+func (*ContinuityStateV1) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ContinuityStateV1) GetDeviceId() string {
+	if x != nil {
+		return x.DeviceId
+	}
+	return ""
+}
+
+func (x *ContinuityStateV1) GetDeviceName() string {
+	if x != nil {
+		return x.DeviceName
+	}
+	return ""
+}
+
+func (x *ContinuityStateV1) GetUpdatedAtMs() int64 {
+	if x != nil {
+		return x.UpdatedAtMs
+	}
+	return 0
+}
+
+func (x *ContinuityStateV1) GetRevision() uint64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *ContinuityStateV1) GetPlaying() bool {
+	if x != nil {
+		return x.Playing
+	}
+	return false
+}
+
+func (x *ContinuityStateV1) GetContentId() string {
+	if x != nil {
+		return x.ContentId
+	}
+	return ""
+}
+
+func (x *ContinuityStateV1) GetPiecesRoot() []byte {
+	if x != nil {
+		return x.PiecesRoot
+	}
+	return nil
+}
+
+func (x *ContinuityStateV1) GetRecordingMbid() string {
+	if x != nil {
+		return x.RecordingMbid
+	}
+	return ""
+}
+
+func (x *ContinuityStateV1) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *ContinuityStateV1) GetArtist() string {
+	if x != nil {
+		return x.Artist
+	}
+	return ""
+}
+
+func (x *ContinuityStateV1) GetPositionMs() int64 {
+	if x != nil {
+		return x.PositionMs
+	}
+	return 0
+}
+
+func (x *ContinuityStateV1) GetQueueKind() string {
+	if x != nil {
+		return x.QueueKind
+	}
+	return ""
+}
+
+func (x *ContinuityStateV1) GetContextIndex() uint32 {
+	if x != nil {
+		return x.ContextIndex
+	}
+	return 0
+}
+
+func (x *ContinuityStateV1) GetContextCount() uint32 {
+	if x != nil {
+		return x.ContextCount
+	}
+	return 0
+}
+
+func (x *ContinuityStateV1) GetQueue() []*ContinuityQueueItem {
+	if x != nil {
+		return x.Queue
+	}
+	return nil
+}
+
+type ContinuityQueueItem struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ContentId     string                 `protobuf:"bytes,1,opt,name=content_id,json=contentId,proto3" json:"content_id,omitempty"`
+	PiecesRoot    []byte                 `protobuf:"bytes,2,opt,name=pieces_root,json=piecesRoot,proto3" json:"pieces_root,omitempty"`
+	RecordingMbid string                 `protobuf:"bytes,3,opt,name=recording_mbid,json=recordingMbid,proto3" json:"recording_mbid,omitempty"`
+	Title         string                 `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
+	Artist        string                 `protobuf:"bytes,5,opt,name=artist,proto3" json:"artist,omitempty"`
+	Album         string                 `protobuf:"bytes,6,opt,name=album,proto3" json:"album,omitempty"`
+	DurationMs    int64                  `protobuf:"varint,7,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ContinuityQueueItem) Reset() {
+	*x = ContinuityQueueItem{}
+	mi := &file_peerpolis_v1_core_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContinuityQueueItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContinuityQueueItem) ProtoMessage() {}
+
+func (x *ContinuityQueueItem) ProtoReflect() protoreflect.Message {
+	mi := &file_peerpolis_v1_core_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContinuityQueueItem.ProtoReflect.Descriptor instead.
+func (*ContinuityQueueItem) Descriptor() ([]byte, []int) {
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *ContinuityQueueItem) GetContentId() string {
+	if x != nil {
+		return x.ContentId
+	}
+	return ""
+}
+
+func (x *ContinuityQueueItem) GetPiecesRoot() []byte {
+	if x != nil {
+		return x.PiecesRoot
+	}
+	return nil
+}
+
+func (x *ContinuityQueueItem) GetRecordingMbid() string {
+	if x != nil {
+		return x.RecordingMbid
+	}
+	return ""
+}
+
+func (x *ContinuityQueueItem) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *ContinuityQueueItem) GetArtist() string {
+	if x != nil {
+		return x.Artist
+	}
+	return ""
+}
+
+func (x *ContinuityQueueItem) GetAlbum() string {
+	if x != nil {
+		return x.Album
+	}
+	return ""
+}
+
+func (x *ContinuityQueueItem) GetDurationMs() int64 {
+	if x != nil {
+		return x.DurationMs
+	}
+	return 0
+}
+
 type GroupEvent struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	EventId        string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"` // SHA-256 of canonical fields (excluding event_id, signature, device_signature)
@@ -1298,7 +1549,7 @@ type GroupEvent struct {
 
 func (x *GroupEvent) Reset() {
 	*x = GroupEvent{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[7]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1310,7 +1561,7 @@ func (x *GroupEvent) String() string {
 func (*GroupEvent) ProtoMessage() {}
 
 func (x *GroupEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[7]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1323,7 +1574,7 @@ func (x *GroupEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupEvent.ProtoReflect.Descriptor instead.
 func (*GroupEvent) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{7}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *GroupEvent) GetEventId() string {
@@ -1422,7 +1673,7 @@ type EncryptedGroupEnvelope struct {
 
 func (x *EncryptedGroupEnvelope) Reset() {
 	*x = EncryptedGroupEnvelope{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[8]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1434,7 +1685,7 @@ func (x *EncryptedGroupEnvelope) String() string {
 func (*EncryptedGroupEnvelope) ProtoMessage() {}
 
 func (x *EncryptedGroupEnvelope) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[8]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1447,7 +1698,7 @@ func (x *EncryptedGroupEnvelope) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EncryptedGroupEnvelope.ProtoReflect.Descriptor instead.
 func (*EncryptedGroupEnvelope) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{8}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *EncryptedGroupEnvelope) GetGroupId() string {
@@ -1493,7 +1744,7 @@ type PrivatePEXAnnouncement struct {
 
 func (x *PrivatePEXAnnouncement) Reset() {
 	*x = PrivatePEXAnnouncement{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[9]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1505,7 +1756,7 @@ func (x *PrivatePEXAnnouncement) String() string {
 func (*PrivatePEXAnnouncement) ProtoMessage() {}
 
 func (x *PrivatePEXAnnouncement) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[9]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1518,7 +1769,7 @@ func (x *PrivatePEXAnnouncement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrivatePEXAnnouncement.ProtoReflect.Descriptor instead.
 func (*PrivatePEXAnnouncement) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{9}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *PrivatePEXAnnouncement) GetGroupId() string {
@@ -1583,7 +1834,7 @@ type StorageAuditChallenge struct {
 
 func (x *StorageAuditChallenge) Reset() {
 	*x = StorageAuditChallenge{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[10]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1595,7 +1846,7 @@ func (x *StorageAuditChallenge) String() string {
 func (*StorageAuditChallenge) ProtoMessage() {}
 
 func (x *StorageAuditChallenge) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[10]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1608,7 +1859,7 @@ func (x *StorageAuditChallenge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageAuditChallenge.ProtoReflect.Descriptor instead.
 func (*StorageAuditChallenge) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{10}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *StorageAuditChallenge) GetChallengeId() string {
@@ -1657,7 +1908,7 @@ type StorageAuditResponse struct {
 
 func (x *StorageAuditResponse) Reset() {
 	*x = StorageAuditResponse{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[11]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1669,7 +1920,7 @@ func (x *StorageAuditResponse) String() string {
 func (*StorageAuditResponse) ProtoMessage() {}
 
 func (x *StorageAuditResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[11]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1682,7 +1933,7 @@ func (x *StorageAuditResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageAuditResponse.ProtoReflect.Descriptor instead.
 func (*StorageAuditResponse) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{11}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *StorageAuditResponse) GetChallengeId() string {
@@ -1723,7 +1974,7 @@ type BloomFilterSummary struct {
 
 func (x *BloomFilterSummary) Reset() {
 	*x = BloomFilterSummary{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[12]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1735,7 +1986,7 @@ func (x *BloomFilterSummary) String() string {
 func (*BloomFilterSummary) ProtoMessage() {}
 
 func (x *BloomFilterSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[12]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1748,7 +1999,7 @@ func (x *BloomFilterSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BloomFilterSummary.ProtoReflect.Descriptor instead.
 func (*BloomFilterSummary) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{12}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *BloomFilterSummary) GetGroupId() string {
@@ -1831,7 +2082,7 @@ type UltrapeerSearchQuery struct {
 
 func (x *UltrapeerSearchQuery) Reset() {
 	*x = UltrapeerSearchQuery{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[13]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1843,7 +2094,7 @@ func (x *UltrapeerSearchQuery) String() string {
 func (*UltrapeerSearchQuery) ProtoMessage() {}
 
 func (x *UltrapeerSearchQuery) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[13]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1856,7 +2107,7 @@ func (x *UltrapeerSearchQuery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UltrapeerSearchQuery.ProtoReflect.Descriptor instead.
 func (*UltrapeerSearchQuery) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{13}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *UltrapeerSearchQuery) GetQueryId() string {
@@ -1935,7 +2186,7 @@ type UltrapeerSearchResponse struct {
 
 func (x *UltrapeerSearchResponse) Reset() {
 	*x = UltrapeerSearchResponse{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[14]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1947,7 +2198,7 @@ func (x *UltrapeerSearchResponse) String() string {
 func (*UltrapeerSearchResponse) ProtoMessage() {}
 
 func (x *UltrapeerSearchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[14]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1960,7 +2211,7 @@ func (x *UltrapeerSearchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UltrapeerSearchResponse.ProtoReflect.Descriptor instead.
 func (*UltrapeerSearchResponse) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{14}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *UltrapeerSearchResponse) GetQueryId() string {
@@ -2016,7 +2267,7 @@ type DeviceRecord struct {
 
 func (x *DeviceRecord) Reset() {
 	*x = DeviceRecord{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[15]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2028,7 +2279,7 @@ func (x *DeviceRecord) String() string {
 func (*DeviceRecord) ProtoMessage() {}
 
 func (x *DeviceRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[15]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2041,7 +2292,7 @@ func (x *DeviceRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceRecord.ProtoReflect.Descriptor instead.
 func (*DeviceRecord) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{15}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *DeviceRecord) GetDeviceId() string {
@@ -2131,7 +2382,7 @@ type DeviceRevocationEvent struct {
 
 func (x *DeviceRevocationEvent) Reset() {
 	*x = DeviceRevocationEvent{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[16]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2143,7 +2394,7 @@ func (x *DeviceRevocationEvent) String() string {
 func (*DeviceRevocationEvent) ProtoMessage() {}
 
 func (x *DeviceRevocationEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[16]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2156,7 +2407,7 @@ func (x *DeviceRevocationEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceRevocationEvent.ProtoReflect.Descriptor instead.
 func (*DeviceRevocationEvent) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{16}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *DeviceRevocationEvent) GetRevocationId() string {
@@ -2234,7 +2485,7 @@ type KeyRotationRecipient struct {
 
 func (x *KeyRotationRecipient) Reset() {
 	*x = KeyRotationRecipient{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[17]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2246,7 +2497,7 @@ func (x *KeyRotationRecipient) String() string {
 func (*KeyRotationRecipient) ProtoMessage() {}
 
 func (x *KeyRotationRecipient) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[17]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2259,7 +2510,7 @@ func (x *KeyRotationRecipient) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KeyRotationRecipient.ProtoReflect.Descriptor instead.
 func (*KeyRotationRecipient) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{17}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *KeyRotationRecipient) GetRecipientId() string {
@@ -2303,7 +2554,7 @@ type GroupKeyRotationPayload struct {
 
 func (x *GroupKeyRotationPayload) Reset() {
 	*x = GroupKeyRotationPayload{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[18]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2315,7 +2566,7 @@ func (x *GroupKeyRotationPayload) String() string {
 func (*GroupKeyRotationPayload) ProtoMessage() {}
 
 func (x *GroupKeyRotationPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[18]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2328,7 +2579,7 @@ func (x *GroupKeyRotationPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupKeyRotationPayload.ProtoReflect.Descriptor instead.
 func (*GroupKeyRotationPayload) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{18}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *GroupKeyRotationPayload) GetGroupId() string {
@@ -2383,7 +2634,7 @@ type PairingHello struct {
 
 func (x *PairingHello) Reset() {
 	*x = PairingHello{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[19]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2395,7 +2646,7 @@ func (x *PairingHello) String() string {
 func (*PairingHello) ProtoMessage() {}
 
 func (x *PairingHello) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[19]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2408,7 +2659,7 @@ func (x *PairingHello) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PairingHello.ProtoReflect.Descriptor instead.
 func (*PairingHello) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{19}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *PairingHello) GetVersion() uint32 {
@@ -2486,7 +2737,7 @@ type PairingConfirm struct {
 
 func (x *PairingConfirm) Reset() {
 	*x = PairingConfirm{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[20]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2498,7 +2749,7 @@ func (x *PairingConfirm) String() string {
 func (*PairingConfirm) ProtoMessage() {}
 
 func (x *PairingConfirm) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[20]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2511,7 +2762,7 @@ func (x *PairingConfirm) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PairingConfirm.ProtoReflect.Descriptor instead.
 func (*PairingConfirm) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{20}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *PairingConfirm) GetSessionId() string {
@@ -2555,7 +2806,7 @@ type PairingBundlePayload struct {
 
 func (x *PairingBundlePayload) Reset() {
 	*x = PairingBundlePayload{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[21]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2567,7 +2818,7 @@ func (x *PairingBundlePayload) String() string {
 func (*PairingBundlePayload) ProtoMessage() {}
 
 func (x *PairingBundlePayload) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[21]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2580,7 +2831,7 @@ func (x *PairingBundlePayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PairingBundlePayload.ProtoReflect.Descriptor instead.
 func (*PairingBundlePayload) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{21}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *PairingBundlePayload) GetDeviceCertificate() *DeviceCertificate {
@@ -2629,7 +2880,7 @@ type PairingBundle struct {
 
 func (x *PairingBundle) Reset() {
 	*x = PairingBundle{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[22]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2641,7 +2892,7 @@ func (x *PairingBundle) String() string {
 func (*PairingBundle) ProtoMessage() {}
 
 func (x *PairingBundle) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[22]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2654,7 +2905,7 @@ func (x *PairingBundle) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PairingBundle.ProtoReflect.Descriptor instead.
 func (*PairingBundle) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{22}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *PairingBundle) GetSessionId() string {
@@ -2701,7 +2952,7 @@ type SocialRecoveryShare struct {
 
 func (x *SocialRecoveryShare) Reset() {
 	*x = SocialRecoveryShare{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[23]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2713,7 +2964,7 @@ func (x *SocialRecoveryShare) String() string {
 func (*SocialRecoveryShare) ProtoMessage() {}
 
 func (x *SocialRecoveryShare) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[23]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2726,7 +2977,7 @@ func (x *SocialRecoveryShare) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SocialRecoveryShare.ProtoReflect.Descriptor instead.
 func (*SocialRecoveryShare) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{23}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *SocialRecoveryShare) GetVersion() uint32 {
@@ -2846,7 +3097,7 @@ type SocialRecoveryFetchRequest struct {
 
 func (x *SocialRecoveryFetchRequest) Reset() {
 	*x = SocialRecoveryFetchRequest{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[24]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2858,7 +3109,7 @@ func (x *SocialRecoveryFetchRequest) String() string {
 func (*SocialRecoveryFetchRequest) ProtoMessage() {}
 
 func (x *SocialRecoveryFetchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[24]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2871,7 +3122,7 @@ func (x *SocialRecoveryFetchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SocialRecoveryFetchRequest.ProtoReflect.Descriptor instead.
 func (*SocialRecoveryFetchRequest) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{24}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *SocialRecoveryFetchRequest) GetOwnerUserId() string {
@@ -2924,7 +3175,7 @@ type SocialRecoveryFetchResponse struct {
 
 func (x *SocialRecoveryFetchResponse) Reset() {
 	*x = SocialRecoveryFetchResponse{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[25]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2936,7 +3187,7 @@ func (x *SocialRecoveryFetchResponse) String() string {
 func (*SocialRecoveryFetchResponse) ProtoMessage() {}
 
 func (x *SocialRecoveryFetchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[25]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2949,7 +3200,7 @@ func (x *SocialRecoveryFetchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SocialRecoveryFetchResponse.ProtoReflect.Descriptor instead.
 func (*SocialRecoveryFetchResponse) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{25}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *SocialRecoveryFetchResponse) GetAccepted() bool {
@@ -3067,7 +3318,7 @@ type SessionTrackRef struct {
 
 func (x *SessionTrackRef) Reset() {
 	*x = SessionTrackRef{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[26]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3079,7 +3330,7 @@ func (x *SessionTrackRef) String() string {
 func (*SessionTrackRef) ProtoMessage() {}
 
 func (x *SessionTrackRef) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[26]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3092,7 +3343,7 @@ func (x *SessionTrackRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionTrackRef.ProtoReflect.Descriptor instead.
 func (*SessionTrackRef) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{26}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *SessionTrackRef) GetGroupId() string {
@@ -3171,7 +3422,7 @@ type SessionParticipant struct {
 
 func (x *SessionParticipant) Reset() {
 	*x = SessionParticipant{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[27]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3183,7 +3434,7 @@ func (x *SessionParticipant) String() string {
 func (*SessionParticipant) ProtoMessage() {}
 
 func (x *SessionParticipant) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[27]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3196,7 +3447,7 @@ func (x *SessionParticipant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionParticipant.ProtoReflect.Descriptor instead.
 func (*SessionParticipant) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{27}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *SessionParticipant) GetUserId() string {
@@ -3254,7 +3505,7 @@ type SessionState struct {
 
 func (x *SessionState) Reset() {
 	*x = SessionState{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[28]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3266,7 +3517,7 @@ func (x *SessionState) String() string {
 func (*SessionState) ProtoMessage() {}
 
 func (x *SessionState) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[28]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3279,7 +3530,7 @@ func (x *SessionState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionState.ProtoReflect.Descriptor instead.
 func (*SessionState) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{28}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *SessionState) GetSessionId() string {
@@ -3383,7 +3634,7 @@ type SessionCommand struct {
 
 func (x *SessionCommand) Reset() {
 	*x = SessionCommand{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[29]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3395,7 +3646,7 @@ func (x *SessionCommand) String() string {
 func (*SessionCommand) ProtoMessage() {}
 
 func (x *SessionCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[29]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3408,7 +3659,7 @@ func (x *SessionCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionCommand.ProtoReflect.Descriptor instead.
 func (*SessionCommand) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{29}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *SessionCommand) GetType() SessionCommandType {
@@ -3496,7 +3747,7 @@ type SessionEnvelope struct {
 
 func (x *SessionEnvelope) Reset() {
 	*x = SessionEnvelope{}
-	mi := &file_peerpolis_v1_core_proto_msgTypes[30]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3508,7 +3759,7 @@ func (x *SessionEnvelope) String() string {
 func (*SessionEnvelope) ProtoMessage() {}
 
 func (x *SessionEnvelope) ProtoReflect() protoreflect.Message {
-	mi := &file_peerpolis_v1_core_proto_msgTypes[30]
+	mi := &file_peerpolis_v1_core_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3521,7 +3772,7 @@ func (x *SessionEnvelope) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionEnvelope.ProtoReflect.Descriptor instead.
 func (*SessionEnvelope) Descriptor() ([]byte, []int) {
-	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{30}
+	return file_peerpolis_v1_core_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *SessionEnvelope) GetGroupId() string {
@@ -3723,7 +3974,40 @@ const file_peerpolis_v1_core_proto_rawDesc = "" +
 	"\x16request_proactive_seed\x18\x06 \x01(\bR\x14requestProactiveSeed\x12!\n" +
 	"\fpublished_at\x18\a \x01(\x03R\vpublishedAt\x12,\n" +
 	"\x12maintainer_pub_key\x18\b \x01(\fR\x10maintainerPubKey\x121\n" +
-	"\x14maintainer_signature\x18\t \x01(\fR\x13maintainerSignature\"\xca\x03\n" +
+	"\x14maintainer_signature\x18\t \x01(\fR\x13maintainerSignature\"\x83\x04\n" +
+	"\x11ContinuityStateV1\x12\x1b\n" +
+	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12\x1f\n" +
+	"\vdevice_name\x18\x02 \x01(\tR\n" +
+	"deviceName\x12\"\n" +
+	"\rupdated_at_ms\x18\x03 \x01(\x03R\vupdatedAtMs\x12\x1a\n" +
+	"\brevision\x18\x04 \x01(\x04R\brevision\x12\x18\n" +
+	"\aplaying\x18\x05 \x01(\bR\aplaying\x12\x1d\n" +
+	"\n" +
+	"content_id\x18\x06 \x01(\tR\tcontentId\x12\x1f\n" +
+	"\vpieces_root\x18\a \x01(\fR\n" +
+	"piecesRoot\x12%\n" +
+	"\x0erecording_mbid\x18\b \x01(\tR\rrecordingMbid\x12\x14\n" +
+	"\x05title\x18\t \x01(\tR\x05title\x12\x16\n" +
+	"\x06artist\x18\n" +
+	" \x01(\tR\x06artist\x12\x1f\n" +
+	"\vposition_ms\x18\v \x01(\x03R\n" +
+	"positionMs\x12\x1d\n" +
+	"\n" +
+	"queue_kind\x18\f \x01(\tR\tqueueKind\x12#\n" +
+	"\rcontext_index\x18\r \x01(\rR\fcontextIndex\x12#\n" +
+	"\rcontext_count\x18\x0e \x01(\rR\fcontextCount\x127\n" +
+	"\x05queue\x18\x0f \x03(\v2!.peerpolis.v1.ContinuityQueueItemR\x05queue\"\xe1\x01\n" +
+	"\x13ContinuityQueueItem\x12\x1d\n" +
+	"\n" +
+	"content_id\x18\x01 \x01(\tR\tcontentId\x12\x1f\n" +
+	"\vpieces_root\x18\x02 \x01(\fR\n" +
+	"piecesRoot\x12%\n" +
+	"\x0erecording_mbid\x18\x03 \x01(\tR\rrecordingMbid\x12\x14\n" +
+	"\x05title\x18\x04 \x01(\tR\x05title\x12\x16\n" +
+	"\x06artist\x18\x05 \x01(\tR\x06artist\x12\x14\n" +
+	"\x05album\x18\x06 \x01(\tR\x05album\x12\x1f\n" +
+	"\vduration_ms\x18\a \x01(\x03R\n" +
+	"durationMs\"\xca\x03\n" +
 	"\n" +
 	"GroupEvent\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x19\n" +
@@ -4053,7 +4337,7 @@ func file_peerpolis_v1_core_proto_rawDescGZIP() []byte {
 }
 
 var file_peerpolis_v1_core_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_peerpolis_v1_core_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
+var file_peerpolis_v1_core_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
 var file_peerpolis_v1_core_proto_goTypes = []any{
 	(GroupTier)(0),                      // 0: peerpolis.v1.GroupTier
 	(GroupRole)(0),                      // 1: peerpolis.v1.GroupRole
@@ -4070,62 +4354,65 @@ var file_peerpolis_v1_core_proto_goTypes = []any{
 	(*ContentManifest)(nil),             // 12: peerpolis.v1.ContentManifest
 	(*Channel)(nil),                     // 13: peerpolis.v1.Channel
 	(*ChannelReleaseEvent)(nil),         // 14: peerpolis.v1.ChannelReleaseEvent
-	(*GroupEvent)(nil),                  // 15: peerpolis.v1.GroupEvent
-	(*EncryptedGroupEnvelope)(nil),      // 16: peerpolis.v1.EncryptedGroupEnvelope
-	(*PrivatePEXAnnouncement)(nil),      // 17: peerpolis.v1.PrivatePEXAnnouncement
-	(*StorageAuditChallenge)(nil),       // 18: peerpolis.v1.StorageAuditChallenge
-	(*StorageAuditResponse)(nil),        // 19: peerpolis.v1.StorageAuditResponse
-	(*BloomFilterSummary)(nil),          // 20: peerpolis.v1.BloomFilterSummary
-	(*UltrapeerSearchQuery)(nil),        // 21: peerpolis.v1.UltrapeerSearchQuery
-	(*UltrapeerSearchResponse)(nil),     // 22: peerpolis.v1.UltrapeerSearchResponse
-	(*DeviceRecord)(nil),                // 23: peerpolis.v1.DeviceRecord
-	(*DeviceRevocationEvent)(nil),       // 24: peerpolis.v1.DeviceRevocationEvent
-	(*KeyRotationRecipient)(nil),        // 25: peerpolis.v1.KeyRotationRecipient
-	(*GroupKeyRotationPayload)(nil),     // 26: peerpolis.v1.GroupKeyRotationPayload
-	(*PairingHello)(nil),                // 27: peerpolis.v1.PairingHello
-	(*PairingConfirm)(nil),              // 28: peerpolis.v1.PairingConfirm
-	(*PairingBundlePayload)(nil),        // 29: peerpolis.v1.PairingBundlePayload
-	(*PairingBundle)(nil),               // 30: peerpolis.v1.PairingBundle
-	(*SocialRecoveryShare)(nil),         // 31: peerpolis.v1.SocialRecoveryShare
-	(*SocialRecoveryFetchRequest)(nil),  // 32: peerpolis.v1.SocialRecoveryFetchRequest
-	(*SocialRecoveryFetchResponse)(nil), // 33: peerpolis.v1.SocialRecoveryFetchResponse
-	(*SessionTrackRef)(nil),             // 34: peerpolis.v1.SessionTrackRef
-	(*SessionParticipant)(nil),          // 35: peerpolis.v1.SessionParticipant
-	(*SessionState)(nil),                // 36: peerpolis.v1.SessionState
-	(*SessionCommand)(nil),              // 37: peerpolis.v1.SessionCommand
-	(*SessionEnvelope)(nil),             // 38: peerpolis.v1.SessionEnvelope
-	nil,                                 // 39: peerpolis.v1.FileEntry.TagsEntry
+	(*ContinuityStateV1)(nil),           // 15: peerpolis.v1.ContinuityStateV1
+	(*ContinuityQueueItem)(nil),         // 16: peerpolis.v1.ContinuityQueueItem
+	(*GroupEvent)(nil),                  // 17: peerpolis.v1.GroupEvent
+	(*EncryptedGroupEnvelope)(nil),      // 18: peerpolis.v1.EncryptedGroupEnvelope
+	(*PrivatePEXAnnouncement)(nil),      // 19: peerpolis.v1.PrivatePEXAnnouncement
+	(*StorageAuditChallenge)(nil),       // 20: peerpolis.v1.StorageAuditChallenge
+	(*StorageAuditResponse)(nil),        // 21: peerpolis.v1.StorageAuditResponse
+	(*BloomFilterSummary)(nil),          // 22: peerpolis.v1.BloomFilterSummary
+	(*UltrapeerSearchQuery)(nil),        // 23: peerpolis.v1.UltrapeerSearchQuery
+	(*UltrapeerSearchResponse)(nil),     // 24: peerpolis.v1.UltrapeerSearchResponse
+	(*DeviceRecord)(nil),                // 25: peerpolis.v1.DeviceRecord
+	(*DeviceRevocationEvent)(nil),       // 26: peerpolis.v1.DeviceRevocationEvent
+	(*KeyRotationRecipient)(nil),        // 27: peerpolis.v1.KeyRotationRecipient
+	(*GroupKeyRotationPayload)(nil),     // 28: peerpolis.v1.GroupKeyRotationPayload
+	(*PairingHello)(nil),                // 29: peerpolis.v1.PairingHello
+	(*PairingConfirm)(nil),              // 30: peerpolis.v1.PairingConfirm
+	(*PairingBundlePayload)(nil),        // 31: peerpolis.v1.PairingBundlePayload
+	(*PairingBundle)(nil),               // 32: peerpolis.v1.PairingBundle
+	(*SocialRecoveryShare)(nil),         // 33: peerpolis.v1.SocialRecoveryShare
+	(*SocialRecoveryFetchRequest)(nil),  // 34: peerpolis.v1.SocialRecoveryFetchRequest
+	(*SocialRecoveryFetchResponse)(nil), // 35: peerpolis.v1.SocialRecoveryFetchResponse
+	(*SessionTrackRef)(nil),             // 36: peerpolis.v1.SessionTrackRef
+	(*SessionParticipant)(nil),          // 37: peerpolis.v1.SessionParticipant
+	(*SessionState)(nil),                // 38: peerpolis.v1.SessionState
+	(*SessionCommand)(nil),              // 39: peerpolis.v1.SessionCommand
+	(*SessionEnvelope)(nil),             // 40: peerpolis.v1.SessionEnvelope
+	nil,                                 // 41: peerpolis.v1.FileEntry.TagsEntry
 }
 var file_peerpolis_v1_core_proto_depIdxs = []int32{
 	1,  // 0: peerpolis.v1.GroupMember.role:type_name -> peerpolis.v1.GroupRole
 	3,  // 1: peerpolis.v1.GroupContract.ratio_policy:type_name -> peerpolis.v1.RatioPolicy
 	4,  // 2: peerpolis.v1.GroupContract.eviction_policy:type_name -> peerpolis.v1.PoolEvictionPolicy
 	2,  // 3: peerpolis.v1.GroupContract.default_swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
-	39, // 4: peerpolis.v1.FileEntry.tags:type_name -> peerpolis.v1.FileEntry.TagsEntry
+	41, // 4: peerpolis.v1.FileEntry.tags:type_name -> peerpolis.v1.FileEntry.TagsEntry
 	11, // 5: peerpolis.v1.ContentManifest.files:type_name -> peerpolis.v1.FileEntry
 	2,  // 6: peerpolis.v1.ContentManifest.swarm_visibility:type_name -> peerpolis.v1.SwarmVisibility
 	12, // 7: peerpolis.v1.ChannelReleaseEvent.manifest:type_name -> peerpolis.v1.ContentManifest
-	8,  // 8: peerpolis.v1.GroupEvent.author_device_cert:type_name -> peerpolis.v1.DeviceCertificate
-	12, // 9: peerpolis.v1.UltrapeerSearchResponse.manifests:type_name -> peerpolis.v1.ContentManifest
-	5,  // 10: peerpolis.v1.DeviceRecord.status:type_name -> peerpolis.v1.DeviceStatus
-	8,  // 11: peerpolis.v1.DeviceRecord.certificate:type_name -> peerpolis.v1.DeviceCertificate
-	25, // 12: peerpolis.v1.GroupKeyRotationPayload.recipients:type_name -> peerpolis.v1.KeyRotationRecipient
-	8,  // 13: peerpolis.v1.PairingBundlePayload.device_certificate:type_name -> peerpolis.v1.DeviceCertificate
-	34, // 14: peerpolis.v1.SessionState.active_track:type_name -> peerpolis.v1.SessionTrackRef
-	34, // 15: peerpolis.v1.SessionState.queue:type_name -> peerpolis.v1.SessionTrackRef
-	35, // 16: peerpolis.v1.SessionState.participants:type_name -> peerpolis.v1.SessionParticipant
-	6,  // 17: peerpolis.v1.SessionCommand.type:type_name -> peerpolis.v1.SessionCommandType
-	34, // 18: peerpolis.v1.SessionCommand.track:type_name -> peerpolis.v1.SessionTrackRef
-	7,  // 19: peerpolis.v1.SessionEnvelope.kind:type_name -> peerpolis.v1.SessionFrameKind
-	8,  // 20: peerpolis.v1.SessionEnvelope.sender_device_cert:type_name -> peerpolis.v1.DeviceCertificate
-	36, // 21: peerpolis.v1.SessionEnvelope.state:type_name -> peerpolis.v1.SessionState
-	37, // 22: peerpolis.v1.SessionEnvelope.command:type_name -> peerpolis.v1.SessionCommand
-	35, // 23: peerpolis.v1.SessionEnvelope.participant:type_name -> peerpolis.v1.SessionParticipant
-	24, // [24:24] is the sub-list for method output_type
-	24, // [24:24] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	16, // 8: peerpolis.v1.ContinuityStateV1.queue:type_name -> peerpolis.v1.ContinuityQueueItem
+	8,  // 9: peerpolis.v1.GroupEvent.author_device_cert:type_name -> peerpolis.v1.DeviceCertificate
+	12, // 10: peerpolis.v1.UltrapeerSearchResponse.manifests:type_name -> peerpolis.v1.ContentManifest
+	5,  // 11: peerpolis.v1.DeviceRecord.status:type_name -> peerpolis.v1.DeviceStatus
+	8,  // 12: peerpolis.v1.DeviceRecord.certificate:type_name -> peerpolis.v1.DeviceCertificate
+	27, // 13: peerpolis.v1.GroupKeyRotationPayload.recipients:type_name -> peerpolis.v1.KeyRotationRecipient
+	8,  // 14: peerpolis.v1.PairingBundlePayload.device_certificate:type_name -> peerpolis.v1.DeviceCertificate
+	36, // 15: peerpolis.v1.SessionState.active_track:type_name -> peerpolis.v1.SessionTrackRef
+	36, // 16: peerpolis.v1.SessionState.queue:type_name -> peerpolis.v1.SessionTrackRef
+	37, // 17: peerpolis.v1.SessionState.participants:type_name -> peerpolis.v1.SessionParticipant
+	6,  // 18: peerpolis.v1.SessionCommand.type:type_name -> peerpolis.v1.SessionCommandType
+	36, // 19: peerpolis.v1.SessionCommand.track:type_name -> peerpolis.v1.SessionTrackRef
+	7,  // 20: peerpolis.v1.SessionEnvelope.kind:type_name -> peerpolis.v1.SessionFrameKind
+	8,  // 21: peerpolis.v1.SessionEnvelope.sender_device_cert:type_name -> peerpolis.v1.DeviceCertificate
+	38, // 22: peerpolis.v1.SessionEnvelope.state:type_name -> peerpolis.v1.SessionState
+	39, // 23: peerpolis.v1.SessionEnvelope.command:type_name -> peerpolis.v1.SessionCommand
+	37, // 24: peerpolis.v1.SessionEnvelope.participant:type_name -> peerpolis.v1.SessionParticipant
+	25, // [25:25] is the sub-list for method output_type
+	25, // [25:25] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_peerpolis_v1_core_proto_init() }
@@ -4139,7 +4426,7 @@ func file_peerpolis_v1_core_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_peerpolis_v1_core_proto_rawDesc), len(file_peerpolis_v1_core_proto_rawDesc)),
 			NumEnums:      8,
-			NumMessages:   32,
+			NumMessages:   34,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

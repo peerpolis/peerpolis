@@ -7,6 +7,71 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ## [Unreleased]
 
+### Documentation
+
+- Delivered the **M37 cross-device continuity design** (`CORE_M37_CROSS_DEVICE_CONTINUITY_DESIGN.md`): go, staged as M37.1 (durable `CONTINUITY_STATE` events in the encrypted Tier 0 DAG + additive `GetContinuityState`) and UI M71 (device list, continue prompt); live handoff stays deferred. Registered **M37.1** in `SPEC.md` §8. Documentation only — no shipped behaviour changed.
+- Registered Milestones **33** (P2P network controls and transfer governance),
+  **34** (DLNA/UPnP AV and Subsonic-compatible media server), **35** (remote control
+  API and headless web UI), **36** (library curation and portable backup) and **37**
+  (cross-device continuity, design only) from the feature gap analysis
+  (`FEATURE_GAP_ANALYSIS.md`). Documentation only — no shipped behaviour changed.
+- Registered **Milestone 32** (core): read-only per-swarm peer detail telemetry
+  (`ListSwarmPeers`) for the client Transfers surface. Documentation only — no shipped
+  behaviour changed.
+- Split Milestone 30 into 30.1 (staging/temporary-file audit, `library audit` and
+  diagnostics gauges) and 30.2 (library reattachment, dangling refs, scheduled audit and
+  additive diagnostics counters). Documentation only — no shipped behaviour changed.
+- Registered Milestones 28.1 (stream-cache accounting for the Debrid spill file), 28.2 (deterministic
+  out-of-range `file_index`), 28.3 (concurrent open cap per Debrid swarm), 29 (YouTube Music session
+  diagnostics and public playlist resolution) and 30 (library/staging audit and self-heal) in
+  `SPEC.md` §8. Documentation only — no shipped behaviour changed.
+- Registered Milestone 31 (design only) and delivered its design: `CORE_M31_DISCOGRAPHY_ZIP_PLAN.md`
+  compares whole-archive download, HTTP `Range` over the ZIP central directory and per-file
+  metadata entry by entry, recommends the hybrid C→B→A with a measurement gate, and freezes the
+  M31.1 contract. Registered **M31.1** (ranged ZIP member fetch) from that contract. The design's
+  measurement gate was then satisfied against a real 100 MB/24-member archive.org discography
+  (one track: 5.04 % of the full ZIP, CRC verified; whole album: 99.56 %; single-member control:
+  1.0013x), which refined the planner rule to choose the ranged path only for strict subsets.
+  Documentation only — no shipped behaviour changed.
+- Documented the M31.1 contract gap discovered while implementing the primitives: a
+  ZIP-only item has no member list in `ZipInfo`, so the planner cannot select ranged
+  members before planning. Proposed P1 (bounded, cached plan-time directory enumeration)
+  versus P2 (service-time enumeration with a new RPC) in the design document §12; no
+  code changed.
+
+## [0.55.0] - 2026-12-11
+
+### Milestone
+
+Milestone 37.1 — Durable Cross-Device Continuity
+([SPEC.md §8 M37.1](SPEC.md#milestone-371-core-repo-durable-cross-device-continuity)).
+
+### Added
+
+- `CONTINUITY_STATE` events in the Tier 0 self-group: a bounded, sanitized
+  `ContinuityStateV1` payload (device id/name, revision, playing, track identity via
+  `content_id`/`pieces_root`/`recording_mbid`, position, queue kind/index/count and
+  at most 200 queue items, 256 KiB total).
+- `PublishContinuityState` (daemon-owned device identity, 60 s throttle for an
+  unchanged playing state, revision seeded from the latest stored state) and
+  `GetContinuityState` (latest per device, 30-day default retention, revoked devices
+  omitted, newest first).
+- `peerpolis-cli continuity status [--max-age-days N] [--json]`.
+
+### Changed
+
+- Display text is bounded to 256 bytes and rejects control characters, URL schemes
+  and absolute paths before it can enter the event log; device identity is set by the
+  daemon, never by the caller.
+
+### Verification
+
+- `TestM37ContinuityGRPC`, `TestM37ContinuityStatePublishedOnPauseAndTrackChange`,
+  `TestM37ContinuityThrottledAndBoundedGRPC`, `TestM37ContinuityStateThrottledAndBounded`,
+  `TestM37ContinuityLatestPerDeviceAndExpiry`, `TestM37ContinuityRevokedDeviceOmitted`,
+  `TestM37ContinuityNoSecretsInPayload`; `CGO_ENABLED=0`, `-race`,
+  `make proto-check`, `make version-check`, and `make verify` pass.
+
 ## [0.54.0] - 2026-12-10
 
 ### Milestone
@@ -211,38 +276,6 @@ All notable changes to PeerPolis Core are documented here. The format follows
   `make proto-check`, `make version-check`, `make verify`. No SQLite migration was added.
 
 ## [Unreleased]
-
-### Documentation
-
-- Delivered the **M37 cross-device continuity design** (`CORE_M37_CROSS_DEVICE_CONTINUITY_DESIGN.md`): go, staged as M37.1 (durable `CONTINUITY_STATE` events in the encrypted Tier 0 DAG + additive `GetContinuityState`) and UI M71 (device list, continue prompt); live handoff stays deferred. Registered **M37.1** in `SPEC.md` §8. Documentation only — no shipped behaviour changed.
-- Registered Milestones **33** (P2P network controls and transfer governance),
-  **34** (DLNA/UPnP AV and Subsonic-compatible media server), **35** (remote control
-  API and headless web UI), **36** (library curation and portable backup) and **37**
-  (cross-device continuity, design only) from the feature gap analysis
-  (`FEATURE_GAP_ANALYSIS.md`). Documentation only — no shipped behaviour changed.
-- Registered **Milestone 32** (core): read-only per-swarm peer detail telemetry
-  (`ListSwarmPeers`) for the client Transfers surface. Documentation only — no shipped
-  behaviour changed.
-- Split Milestone 30 into 30.1 (staging/temporary-file audit, `library audit` and
-  diagnostics gauges) and 30.2 (library reattachment, dangling refs, scheduled audit and
-  additive diagnostics counters). Documentation only — no shipped behaviour changed.
-- Registered Milestones 28.1 (stream-cache accounting for the Debrid spill file), 28.2 (deterministic
-  out-of-range `file_index`), 28.3 (concurrent open cap per Debrid swarm), 29 (YouTube Music session
-  diagnostics and public playlist resolution) and 30 (library/staging audit and self-heal) in
-  `SPEC.md` §8. Documentation only — no shipped behaviour changed.
-- Registered Milestone 31 (design only) and delivered its design: `CORE_M31_DISCOGRAPHY_ZIP_PLAN.md`
-  compares whole-archive download, HTTP `Range` over the ZIP central directory and per-file
-  metadata entry by entry, recommends the hybrid C→B→A with a measurement gate, and freezes the
-  M31.1 contract. Registered **M31.1** (ranged ZIP member fetch) from that contract. The design's
-  measurement gate was then satisfied against a real 100 MB/24-member archive.org discography
-  (one track: 5.04 % of the full ZIP, CRC verified; whole album: 99.56 %; single-member control:
-  1.0013x), which refined the planner rule to choose the ranged path only for strict subsets.
-  Documentation only — no shipped behaviour changed.
-- Documented the M31.1 contract gap discovered while implementing the primitives: a
-  ZIP-only item has no member list in `ZipInfo`, so the planner cannot select ranged
-  members before planning. Proposed P1 (bounded, cached plan-time directory enumeration)
-  versus P2 (service-time enumeration with a new RPC) in the design document §12; no
-  code changed.
 
 ## [0.51.0] - 2026-12-10
 

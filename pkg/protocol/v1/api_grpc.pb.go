@@ -31,6 +31,8 @@ const (
 	DaemonService_ListShares_FullMethodName                     = "/peerpolis.v1.DaemonService/ListShares"
 	DaemonService_DownloadContent_FullMethodName                = "/peerpolis.v1.DaemonService/DownloadContent"
 	DaemonService_GetSwarmStatus_FullMethodName                 = "/peerpolis.v1.DaemonService/GetSwarmStatus"
+	DaemonService_PublishContinuityState_FullMethodName         = "/peerpolis.v1.DaemonService/PublishContinuityState"
+	DaemonService_GetContinuityState_FullMethodName             = "/peerpolis.v1.DaemonService/GetContinuityState"
 	DaemonService_ListSwarmPeers_FullMethodName                 = "/peerpolis.v1.DaemonService/ListSwarmPeers"
 	DaemonService_Search_FullMethodName                         = "/peerpolis.v1.DaemonService/Search"
 	DaemonService_CreateChannel_FullMethodName                  = "/peerpolis.v1.DaemonService/CreateChannel"
@@ -176,6 +178,10 @@ type DaemonServiceClient interface {
 	ListShares(ctx context.Context, in *ListSharesRequest, opts ...grpc.CallOption) (*ListSharesResponse, error)
 	DownloadContent(ctx context.Context, in *DownloadContentRequest, opts ...grpc.CallOption) (*DownloadContentResponse, error)
 	GetSwarmStatus(ctx context.Context, in *GetSwarmStatusRequest, opts ...grpc.CallOption) (*GetSwarmStatusResponse, error)
+	// Core M37.1: publish this device's bounded playback state to the Tier 0
+	// self-group and read the latest state per device.
+	PublishContinuityState(ctx context.Context, in *PublishContinuityStateRequest, opts ...grpc.CallOption) (*PublishContinuityStateResponse, error)
+	GetContinuityState(ctx context.Context, in *GetContinuityStateRequest, opts ...grpc.CallOption) (*GetContinuityStateResponse, error)
 	// Core M32: read-only per-swarm peer detail for the Transfers surface.
 	ListSwarmPeers(ctx context.Context, in *ListSwarmPeersRequest, opts ...grpc.CallOption) (*ListSwarmPeersResponse, error)
 	// Milestone 3: Multi-Group Search (Pull) & Multi-Author Channels (Push)
@@ -450,6 +456,26 @@ func (c *daemonServiceClient) GetSwarmStatus(ctx context.Context, in *GetSwarmSt
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetSwarmStatusResponse)
 	err := c.cc.Invoke(ctx, DaemonService_GetSwarmStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) PublishContinuityState(ctx context.Context, in *PublishContinuityStateRequest, opts ...grpc.CallOption) (*PublishContinuityStateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublishContinuityStateResponse)
+	err := c.cc.Invoke(ctx, DaemonService_PublishContinuityState_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetContinuityState(ctx context.Context, in *GetContinuityStateRequest, opts ...grpc.CallOption) (*GetContinuityStateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetContinuityStateResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetContinuityState_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1742,6 +1768,10 @@ type DaemonServiceServer interface {
 	ListShares(context.Context, *ListSharesRequest) (*ListSharesResponse, error)
 	DownloadContent(context.Context, *DownloadContentRequest) (*DownloadContentResponse, error)
 	GetSwarmStatus(context.Context, *GetSwarmStatusRequest) (*GetSwarmStatusResponse, error)
+	// Core M37.1: publish this device's bounded playback state to the Tier 0
+	// self-group and read the latest state per device.
+	PublishContinuityState(context.Context, *PublishContinuityStateRequest) (*PublishContinuityStateResponse, error)
+	GetContinuityState(context.Context, *GetContinuityStateRequest) (*GetContinuityStateResponse, error)
 	// Core M32: read-only per-swarm peer detail for the Transfers surface.
 	ListSwarmPeers(context.Context, *ListSwarmPeersRequest) (*ListSwarmPeersResponse, error)
 	// Milestone 3: Multi-Group Search (Pull) & Multi-Author Channels (Push)
@@ -1937,6 +1967,12 @@ func (UnimplementedDaemonServiceServer) DownloadContent(context.Context, *Downlo
 }
 func (UnimplementedDaemonServiceServer) GetSwarmStatus(context.Context, *GetSwarmStatusRequest) (*GetSwarmStatusResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetSwarmStatus not implemented")
+}
+func (UnimplementedDaemonServiceServer) PublishContinuityState(context.Context, *PublishContinuityStateRequest) (*PublishContinuityStateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PublishContinuityState not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetContinuityState(context.Context, *GetContinuityStateRequest) (*GetContinuityStateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetContinuityState not implemented")
 }
 func (UnimplementedDaemonServiceServer) ListSwarmPeers(context.Context, *ListSwarmPeersRequest) (*ListSwarmPeersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListSwarmPeers not implemented")
@@ -2534,6 +2570,42 @@ func _DaemonService_GetSwarmStatus_Handler(srv interface{}, ctx context.Context,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(DaemonServiceServer).GetSwarmStatus(ctx, req.(*GetSwarmStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_PublishContinuityState_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PublishContinuityStateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).PublishContinuityState(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_PublishContinuityState_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).PublishContinuityState(ctx, req.(*PublishContinuityStateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetContinuityState_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetContinuityStateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetContinuityState(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetContinuityState_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetContinuityState(ctx, req.(*GetContinuityStateRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -4728,6 +4800,14 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetSwarmStatus",
 			Handler:    _DaemonService_GetSwarmStatus_Handler,
+		},
+		{
+			MethodName: "PublishContinuityState",
+			Handler:    _DaemonService_PublishContinuityState_Handler,
+		},
+		{
+			MethodName: "GetContinuityState",
+			Handler:    _DaemonService_GetContinuityState_Handler,
 		},
 		{
 			MethodName: "ListSwarmPeers",

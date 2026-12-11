@@ -123,6 +123,9 @@ type GroupManager struct {
 	// external hooks or subscriber notifications.
 	eventMu sync.Mutex
 
+	continuityMu sync.Mutex
+	continuity   map[string]*continuityPublishState
+
 	mu                 sync.RWMutex
 	runtimes           map[string]*groupRuntime
 	subscribers        map[string][]chan *pbv1.GroupEvent

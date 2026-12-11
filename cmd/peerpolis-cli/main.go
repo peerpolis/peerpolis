@@ -164,6 +164,9 @@ func run(args []string, out io.Writer) error {
 	case "download":
 		return runDownloadCommand(ctx, client, rest[1:], asJSON, out)
 
+	case "continuity":
+		return runContinuityCommand(ctx, client, rest[1:], asJSON, out)
+
 	case "swarm":
 		return runSwarmCommand(ctx, client, rest[1:], asJSON, out)
 
@@ -743,6 +746,42 @@ func runDownloadCommand(ctx context.Context, client pbv1.DaemonServiceClient, ar
 		st.GetInfoHashV2Hex(), st.GetClientPlane(), st.GetSwarmVisibility().String(),
 		st.GetCompletedBytes(), st.GetTotalBytes(), st.GetComplete())
 	return err
+}
+
+func runContinuityCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
+	if len(args) == 0 || args[0] != "status" {
+		return errors.New("usage: peerpolis-cli continuity status [--max-age-days N]")
+	}
+	fs := flag.NewFlagSet("continuity status", flag.ContinueOnError)
+	maxAgeDays := fs.Uint("max-age-days", 30, "Ignore states older than this many days (max 365)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	resp, err := client.GetContinuityState(ctx, &pbv1.GetContinuityStateRequest{MaxAgeDays: uint32(*maxAgeDays)})
+	if err != nil {
+		return fmt.Errorf("continuity status: %w", err)
+	}
+	if asJSON {
+		return writeJSON(out, resp)
+	}
+	if len(resp.GetStates()) == 0 {
+		_, err = fmt.Fprintln(out, "no device has published a continuity state")
+		return err
+	}
+	for _, state := range resp.GetStates() {
+		playing := "paused"
+		if state.GetPlaying() {
+			playing = "playing"
+		}
+		_, err = fmt.Fprintf(out, "%s (%s)  %s  %s — %s  %d:%02d\n",
+			state.GetDeviceName(), state.GetDeviceId(), playing,
+			state.GetArtist(), state.GetTitle(),
+			state.GetPositionMs()/60000, (state.GetPositionMs()/1000)%60)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func runSwarmCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
