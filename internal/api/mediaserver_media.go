@@ -39,9 +39,29 @@ func detectMediaMime(name string) string {
 
 // handleMedia serves one library track by opaque object id with RFC 9110 Range
 // support. It never opens a swarm and never fetches missing bytes.
+// setMediaCORS publishes the read-only CORS contract of the media and artwork
+// faces. Cast receivers and browser-based senders fetch these resources with
+// cross-origin XHR/fetch and Range; without the headers those fetches fail.
+// Both routes are LAN-only, read-only and carry no credentials, so "*" is safe.
+// The Subsonic /rest/ face keeps no CORS because it carries query credentials.
+func setMediaCORS(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Access-Control-Allow-Origin", "*")
+	h.Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+	h.Set("Access-Control-Allow-Headers", "Range, If-Range, Accept, Content-Type")
+	h.Set("Access-Control-Expose-Headers", "Accept-Ranges, Content-Length, Content-Range, ETag")
+	h.Set("Access-Control-Max-Age", "600")
+	h.Set("Cross-Origin-Resource-Policy", "cross-origin")
+}
+
 func (s *MediaServer) handleMedia(w http.ResponseWriter, r *http.Request) {
+	setMediaCORS(w)
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
+		w.Header().Set("Allow", "GET, HEAD, OPTIONS")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
@@ -103,8 +123,13 @@ func (s *MediaServer) serveLibraryTrack(w http.ResponseWriter, r *http.Request, 
 // handleArt serves an album image found next to the album's files, or the
 // generated placeholder. It never exposes a filesystem path.
 func (s *MediaServer) handleArt(w http.ResponseWriter, r *http.Request) {
+	setMediaCORS(w)
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
+		w.Header().Set("Allow", "GET, HEAD, OPTIONS")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}

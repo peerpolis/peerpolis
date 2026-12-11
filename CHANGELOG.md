@@ -39,6 +39,37 @@ All notable changes to PeerPolis Core are documented here. The format follows
   versus P2 (service-time enumeration with a new RPC) in the design document §12; no
   code changed.
 
+## [0.57.0] - 2026-12-11
+
+### Milestone
+
+Core Milestone 34.1 — Cast-compatible Media CORS
+([SPEC.md §8 M34.1](SPEC.md#milestone-341-core-repo-cast-compatible-media-cors)).
+
+### Added
+
+- `/media/` and `/art/` now answer `OPTIONS` preflight (`204`) and advertise
+  `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: GET, HEAD,
+  OPTIONS`, `Access-Control-Allow-Headers: Range, If-Range, Accept,
+  Content-Type`, `Access-Control-Expose-Headers: Accept-Ranges, Content-Length,
+  Content-Range, ETag`, `Access-Control-Max-Age: 600` and
+  `Cross-Origin-Resource-Policy: cross-origin` on every response, including
+  `404`/`405`/`429`. Chromecast/Google TV receivers and browser-based cast
+  senders can fetch library media and artwork cross-origin; the preflight does
+  not acquire a stream slot and does not require the object to exist.
+
+### Changed
+
+- The Subsonic `/rest/` face keeps no CORS: its credential rides in query
+  parameters. The M34 listener remains opt-in, LAN-only, read-only and path-free
+  on these routes, and the peer guard still applies to preflight.
+
+### Verification
+
+- `TestM34_1MediaCORSHeaders`, `TestM34_1Preflight`,
+  `TestM34_1RestStaysWithoutCORS`, the full `TestM34*` suite, `CGO_ENABLED=0`,
+  `-race`, `make proto-check`, `make version-check` and `make verify`.
+
 ## [0.56.1] - 2026-12-11
 
 ### Fixed
