@@ -7,6 +7,65 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ## [Unreleased]
 
+
+## [0.56.0] - 2026-12-10
+
+### Milestone
+- [Core M36 — Library Curation & Portable Backup](SPEC.md#milestone-36-core-repo-library-curation--portable-backup)
+
+### Added
+- **Metadata-only curation (decision B1).** `EditLibraryMetadata` edits artist, album
+  artist, album, title, track/disc number and year in `library_items` **and** the
+  album sidecar, with a diff-preview mode (`apply=false`). Media bytes, `content_id`,
+  `pieces_root`, `size_bytes`, `rel_path` and in-place seeding are never touched, and a
+  re-scan or scheduled audit cannot undo the edit. Sidecars now carry optional per-file
+  album/album-artist/year overrides so a curated track may diverge from its physical
+  directory, and `writeJSONAtomic` preserves the previous file mode and fsyncs the
+  directory.
+- **Artwork.** Album artwork is served from the convention image (`cover/folder/front/
+  album.{jpg,jpeg,png,webp}`), then from an embedded `FLAC PICTURE`, ID3 `APIC` or MP4
+  `covr` picture, then the deterministic placeholder; embedded art is validated by
+  magic bytes, capped by `[mediaserver].art_max_bytes` and cached in a bounded
+  in-memory LRU. DIDL-Lite now emits `upnp:albumArtURI` for album containers and tracks.
+  `SetLibraryArtwork` atomically replaces or removes only a convention image.
+- **Duplicate detection and conservative merge.** `MergeLibraryDuplicates` detects
+  redundant byte copies and same-metadata/different-encoding tracks, proposes a
+  deterministic canonical copy (pinned → quality → oldest → content id), repoints every
+  pin and its ref **before** deleting anything, refuses groups protected by a storage
+  lease, an active reader/seed or a `ShareMount`, and defaults to a dry run.
+- **Portable library manifest.** `ExportLibraryManifest` returns paged, deterministic
+  tracks and pins (content ids, pieces roots, POSIX relative paths, sizes, curated tags,
+  pin kinds/scopes, provenance); `ImportLibraryManifest` validates every entry, matches
+  present bytes by content id then by path plus a bounded hash check, adopts/reattaches
+  with the manifest's curation, restores pins only for present content, reports
+  matched/reattached/conflicted/missing and never deletes. The document carries
+  `media_included:false`: it is an index, not a media backup.
+- **CLI:** `peerpolis-cli library edit|artwork|merge|export|import`, with `--dry-run`
+  (edit/artwork) and `--apply` (merge/import) plus `--json`; the manifest file is
+  assembled and validated by the CLI (the daemon only carries bounded pages).
+
+### Changed
+- The library scanner no longer adopts convention artwork images (`cover.jpg`, …) as
+  track items, and DIDL `/art` output gains `albumArtURI`.
+- Curation writes are fail-closed: with the share-mount list unavailable, metadata
+  edits skip the sidecar and filesystem mutations (artwork, duplicate deletion) are
+  refused.
+
+### Fixed
+- Album artwork files dropped into an album directory were previously indexed as
+  MIME-less, title-less library items; they are now treated as artwork only.
+
+### Verification
+- `TestM36TagEditAtomicAndVerified`, `TestM36TagEditNeverRewritesMediaBytes`,
+  `TestM36ShareMountNeverWritten`, `TestM36DuplicateMergeRepointsRefsAndPins`,
+  `TestM36DuplicateMergeRefusesInUseOrShareMount`,
+  `TestM36ByteDuplicateMergeReclaimsOnlyRedundantCopies`,
+  `TestM36ManifestExportImportRoundTrip`, `TestM36ImportNeverDeletesOnConflict`,
+  `TestM36ManifestRejectsMalformedAndTraversal`,
+  `TestM36RescanPreservesEditedMetadata`, `TestM36EmbeddedArtworkServedAndCapped`,
+  `TestM36DIDLAlbumArtURI`; `CGO_ENABLED=0`, `-race`, `make proto-check`,
+  `make version-check`, `make verify`.
+
 ### Documentation
 
 - Delivered the **M37 cross-device continuity design** (`CORE_M37_CROSS_DEVICE_CONTINUITY_DESIGN.md`): go, staged as M37.1 (durable `CONTINUITY_STATE` events in the encrypted Tier 0 DAG + additive `GetContinuityState`) and UI M71 (device list, continue prompt); live handoff stays deferred. Registered **M37.1** in `SPEC.md` §8. Documentation only — no shipped behaviour changed.

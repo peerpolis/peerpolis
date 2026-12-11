@@ -3230,7 +3230,7 @@ Commands:
 // runLibraryCommand implements `peerpolis-cli library ...` (Milestone 19 / 19.3).
 func runLibraryCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: peerpolis-cli library <config|set-policy|scan|resolve|relocate|stats|pins|consolidate|verify-refs|audit|import-legacy> [flags]")
+		return errors.New("usage: peerpolis-cli library <config|set-policy|scan|resolve|relocate|stats|pins|consolidate|verify-refs|audit|import-legacy|edit|artwork|merge|export|import> [flags]")
 	}
 	switch args[0] {
 	case "config":
@@ -3664,6 +3664,21 @@ func runLibraryCommand(ctx context.Context, client pbv1.DaemonServiceClient, arg
 		}
 		return err
 
+	case "edit":
+		return runLibraryEdit(ctx, client, args, asJSON, out)
+
+	case "artwork":
+		return runLibraryArtwork(ctx, client, args, asJSON, out)
+
+	case "merge":
+		return runLibraryMerge(ctx, client, args, asJSON, out)
+
+	case "export":
+		return runLibraryExport(ctx, client, args, asJSON, out)
+
+	case "import":
+		return runLibraryImport(ctx, client, args, asJSON, out)
+
 	case "import-legacy":
 		fs := flag.NewFlagSet("library import-legacy", flag.ContinueOnError)
 		var (
@@ -3745,7 +3760,7 @@ func runLibraryCommand(ctx context.Context, client pbv1.DaemonServiceClient, arg
 		return nil
 
 	default:
-		return fmt.Errorf("unknown library subcommand %q (expected config, set-policy, scan, resolve, relocate, stats, pins, consolidate, verify-refs, audit, or import-legacy)", args[0])
+		return fmt.Errorf("unknown library subcommand %q (expected config, set-policy, scan, resolve, relocate, stats, pins, consolidate, verify-refs, audit, import-legacy, edit, artwork, merge, export, or import)", args[0])
 	}
 }
 

@@ -34,6 +34,13 @@ type SidecarFile struct {
 	DiscNo     int    `json:"disc_no,omitempty"`
 	MIMEType   string `json:"mime_type,omitempty"`
 	Origin     string `json:"origin,omitempty"`
+	// Per-file album overrides (Core M36). They let a curated track diverge from
+	// the physical album directory without a sidecar/database disagreement. Older
+	// readers ignore them; the album-level fields above stay as the directory
+	// default.
+	Album       string `json:"album,omitempty"`
+	AlbumArtist string `json:"album_artist,omitempty"`
+	Year        int    `json:"year,omitempty"`
 }
 
 // readAlbumSidecar loads dir/.peerpolis-album.json, returning ErrItemNotFound when absent.
@@ -72,16 +79,19 @@ func (s *Service) writeAlbumSidecar(_ context.Context, it *Item) error {
 	sc.Year = it.Year
 	sc.UpdatedAt = time.Now().UTC().Unix()
 	entry := SidecarFile{
-		Name:       name,
-		ContentID:  it.ContentID,
-		PiecesRoot: append([]byte(nil), it.PiecesRoot...),
-		SizeBytes:  it.SizeBytes,
-		Title:      it.Title,
-		Artist:     it.Artist,
-		TrackNo:    it.TrackNo,
-		DiscNo:     it.DiscNo,
-		MIMEType:   it.MIMEType,
-		Origin:     string(it.Origin),
+		Name:        name,
+		ContentID:   it.ContentID,
+		PiecesRoot:  append([]byte(nil), it.PiecesRoot...),
+		SizeBytes:   it.SizeBytes,
+		Title:       it.Title,
+		Artist:      it.Artist,
+		TrackNo:     it.TrackNo,
+		DiscNo:      it.DiscNo,
+		MIMEType:    it.MIMEType,
+		Origin:      string(it.Origin),
+		Album:       it.Album,
+		AlbumArtist: it.AlbumArtist,
+		Year:        it.Year,
 	}
 	replaced := false
 	for i := range sc.Files {
@@ -94,6 +104,40 @@ func (s *Service) writeAlbumSidecar(_ context.Context, it *Item) error {
 	if !replaced {
 		sc.Files = append(sc.Files, entry)
 	}
+	return writeJSONAtomic(filepath.Join(dir, AlbumSidecarName), sc)
+}
+
+// removeAlbumSidecarFile drops one file entry from its album sidecar. It is used
+// after a duplicate merge deletes the non-canonical copy. A missing sidecar or a
+// missing entry is not an error.
+func (s *Service) removeAlbumSidecarFile(relPath string) error {
+	abs, err := JoinRoot(s.root, filepath.ToSlash(relPath))
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(abs)
+	base := filepath.Base(abs)
+	sc, err := readAlbumSidecar(dir)
+	if errors.Is(err, ErrItemNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	kept := make([]SidecarFile, 0, len(sc.Files))
+	removed := false
+	for _, f := range sc.Files {
+		if f.Name == base {
+			removed = true
+			continue
+		}
+		kept = append(kept, f)
+	}
+	if !removed {
+		return nil
+	}
+	sc.Files = kept
+	sc.UpdatedAt = s.now().Unix()
 	return writeJSONAtomic(filepath.Join(dir, AlbumSidecarName), sc)
 }
 
@@ -115,6 +159,16 @@ func writeJSONAtomic(path string, v any) error {
 			_ = os.Remove(tmpPath)
 		}
 	}()
+	// Preserve the mode of an existing file (the sidecar may be group-readable);
+	// a freshly created sidecar stays 0600.
+	mode := os.FileMode(0o600)
+	if st, serr := os.Stat(path); serr == nil {
+		mode = st.Mode().Perm()
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("library sidecar: chmod %q: %w", tmpPath, err)
+	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("library sidecar: write %q: %w", path, err)
@@ -130,5 +184,5 @@ func writeJSONAtomic(path string, v any) error {
 		return fmt.Errorf("library sidecar: rename %q: %w", path, err)
 	}
 	cleanup = false
-	return nil
+	return syncPath(filepath.Dir(path))
 }

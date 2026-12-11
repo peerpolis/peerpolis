@@ -125,6 +125,11 @@ const (
 	DaemonService_ConsolidateLibrary_FullMethodName             = "/peerpolis.v1.DaemonService/ConsolidateLibrary"
 	DaemonService_VerifyLibraryRefs_FullMethodName              = "/peerpolis.v1.DaemonService/VerifyLibraryRefs"
 	DaemonService_AuditLibrary_FullMethodName                   = "/peerpolis.v1.DaemonService/AuditLibrary"
+	DaemonService_EditLibraryMetadata_FullMethodName            = "/peerpolis.v1.DaemonService/EditLibraryMetadata"
+	DaemonService_SetLibraryArtwork_FullMethodName              = "/peerpolis.v1.DaemonService/SetLibraryArtwork"
+	DaemonService_MergeLibraryDuplicates_FullMethodName         = "/peerpolis.v1.DaemonService/MergeLibraryDuplicates"
+	DaemonService_ExportLibraryManifest_FullMethodName          = "/peerpolis.v1.DaemonService/ExportLibraryManifest"
+	DaemonService_ImportLibraryManifest_FullMethodName          = "/peerpolis.v1.DaemonService/ImportLibraryManifest"
 	DaemonService_SearchArchive_FullMethodName                  = "/peerpolis.v1.DaemonService/SearchArchive"
 	DaemonService_GetArchiveItem_FullMethodName                 = "/peerpolis.v1.DaemonService/GetArchiveItem"
 	DaemonService_PlanArchiveItem_FullMethodName                = "/peerpolis.v1.DaemonService/PlanArchiveItem"
@@ -299,6 +304,14 @@ type DaemonServiceClient interface {
 	VerifyLibraryRefs(ctx context.Context, in *VerifyLibraryRefsRequest, opts ...grpc.CallOption) (*VerifyLibraryRefsResponse, error)
 	// Core M30.1: staging/temporary-file audit backing `peerpolis-cli library audit`.
 	AuditLibrary(ctx context.Context, in *AuditLibraryRequest, opts ...grpc.CallOption) (*AuditLibraryResponse, error)
+	// Core M36: library curation and the portable, media-free manifest. Every mutation
+	// uses `apply` (false or absent = preview), never `dry_run`: omitting a flag must
+	// not mutate the library.
+	EditLibraryMetadata(ctx context.Context, in *EditLibraryMetadataRequest, opts ...grpc.CallOption) (*EditLibraryMetadataResponse, error)
+	SetLibraryArtwork(ctx context.Context, in *SetLibraryArtworkRequest, opts ...grpc.CallOption) (*SetLibraryArtworkResponse, error)
+	MergeLibraryDuplicates(ctx context.Context, in *MergeLibraryDuplicatesRequest, opts ...grpc.CallOption) (*MergeLibraryDuplicatesResponse, error)
+	ExportLibraryManifest(ctx context.Context, in *ExportLibraryManifestRequest, opts ...grpc.CallOption) (*ExportLibraryManifestResponse, error)
+	ImportLibraryManifest(ctx context.Context, in *ImportLibraryManifestRequest, opts ...grpc.CallOption) (*ImportLibraryManifestResponse, error)
 	// Milestone 20: External HTTP source engine and archive.org provider.
 	SearchArchive(ctx context.Context, in *SearchArchiveRequest, opts ...grpc.CallOption) (*SearchArchiveResponse, error)
 	GetArchiveItem(ctx context.Context, in *GetArchiveItemRequest, opts ...grpc.CallOption) (*GetArchiveItemResponse, error)
@@ -1438,6 +1451,56 @@ func (c *daemonServiceClient) AuditLibrary(ctx context.Context, in *AuditLibrary
 	return out, nil
 }
 
+func (c *daemonServiceClient) EditLibraryMetadata(ctx context.Context, in *EditLibraryMetadataRequest, opts ...grpc.CallOption) (*EditLibraryMetadataResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EditLibraryMetadataResponse)
+	err := c.cc.Invoke(ctx, DaemonService_EditLibraryMetadata_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) SetLibraryArtwork(ctx context.Context, in *SetLibraryArtworkRequest, opts ...grpc.CallOption) (*SetLibraryArtworkResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetLibraryArtworkResponse)
+	err := c.cc.Invoke(ctx, DaemonService_SetLibraryArtwork_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) MergeLibraryDuplicates(ctx context.Context, in *MergeLibraryDuplicatesRequest, opts ...grpc.CallOption) (*MergeLibraryDuplicatesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MergeLibraryDuplicatesResponse)
+	err := c.cc.Invoke(ctx, DaemonService_MergeLibraryDuplicates_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ExportLibraryManifest(ctx context.Context, in *ExportLibraryManifestRequest, opts ...grpc.CallOption) (*ExportLibraryManifestResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExportLibraryManifestResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ExportLibraryManifest_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) ImportLibraryManifest(ctx context.Context, in *ImportLibraryManifestRequest, opts ...grpc.CallOption) (*ImportLibraryManifestResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ImportLibraryManifestResponse)
+	err := c.cc.Invoke(ctx, DaemonService_ImportLibraryManifest_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *daemonServiceClient) SearchArchive(ctx context.Context, in *SearchArchiveRequest, opts ...grpc.CallOption) (*SearchArchiveResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SearchArchiveResponse)
@@ -1889,6 +1952,14 @@ type DaemonServiceServer interface {
 	VerifyLibraryRefs(context.Context, *VerifyLibraryRefsRequest) (*VerifyLibraryRefsResponse, error)
 	// Core M30.1: staging/temporary-file audit backing `peerpolis-cli library audit`.
 	AuditLibrary(context.Context, *AuditLibraryRequest) (*AuditLibraryResponse, error)
+	// Core M36: library curation and the portable, media-free manifest. Every mutation
+	// uses `apply` (false or absent = preview), never `dry_run`: omitting a flag must
+	// not mutate the library.
+	EditLibraryMetadata(context.Context, *EditLibraryMetadataRequest) (*EditLibraryMetadataResponse, error)
+	SetLibraryArtwork(context.Context, *SetLibraryArtworkRequest) (*SetLibraryArtworkResponse, error)
+	MergeLibraryDuplicates(context.Context, *MergeLibraryDuplicatesRequest) (*MergeLibraryDuplicatesResponse, error)
+	ExportLibraryManifest(context.Context, *ExportLibraryManifestRequest) (*ExportLibraryManifestResponse, error)
+	ImportLibraryManifest(context.Context, *ImportLibraryManifestRequest) (*ImportLibraryManifestResponse, error)
 	// Milestone 20: External HTTP source engine and archive.org provider.
 	SearchArchive(context.Context, *SearchArchiveRequest) (*SearchArchiveResponse, error)
 	GetArchiveItem(context.Context, *GetArchiveItemRequest) (*GetArchiveItemResponse, error)
@@ -2249,6 +2320,21 @@ func (UnimplementedDaemonServiceServer) VerifyLibraryRefs(context.Context, *Veri
 }
 func (UnimplementedDaemonServiceServer) AuditLibrary(context.Context, *AuditLibraryRequest) (*AuditLibraryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AuditLibrary not implemented")
+}
+func (UnimplementedDaemonServiceServer) EditLibraryMetadata(context.Context, *EditLibraryMetadataRequest) (*EditLibraryMetadataResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method EditLibraryMetadata not implemented")
+}
+func (UnimplementedDaemonServiceServer) SetLibraryArtwork(context.Context, *SetLibraryArtworkRequest) (*SetLibraryArtworkResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetLibraryArtwork not implemented")
+}
+func (UnimplementedDaemonServiceServer) MergeLibraryDuplicates(context.Context, *MergeLibraryDuplicatesRequest) (*MergeLibraryDuplicatesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method MergeLibraryDuplicates not implemented")
+}
+func (UnimplementedDaemonServiceServer) ExportLibraryManifest(context.Context, *ExportLibraryManifestRequest) (*ExportLibraryManifestResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ExportLibraryManifest not implemented")
+}
+func (UnimplementedDaemonServiceServer) ImportLibraryManifest(context.Context, *ImportLibraryManifestRequest) (*ImportLibraryManifestResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ImportLibraryManifest not implemented")
 }
 func (UnimplementedDaemonServiceServer) SearchArchive(context.Context, *SearchArchiveRequest) (*SearchArchiveResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SearchArchive not implemented")
@@ -4238,6 +4324,96 @@ func _DaemonService_AuditLibrary_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_EditLibraryMetadata_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EditLibraryMetadataRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).EditLibraryMetadata(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_EditLibraryMetadata_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).EditLibraryMetadata(ctx, req.(*EditLibraryMetadataRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_SetLibraryArtwork_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetLibraryArtworkRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).SetLibraryArtwork(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_SetLibraryArtwork_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).SetLibraryArtwork(ctx, req.(*SetLibraryArtworkRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_MergeLibraryDuplicates_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MergeLibraryDuplicatesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).MergeLibraryDuplicates(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_MergeLibraryDuplicates_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).MergeLibraryDuplicates(ctx, req.(*MergeLibraryDuplicatesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ExportLibraryManifest_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ExportLibraryManifestRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ExportLibraryManifest(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ExportLibraryManifest_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ExportLibraryManifest(ctx, req.(*ExportLibraryManifestRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_ImportLibraryManifest_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ImportLibraryManifestRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).ImportLibraryManifest(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_ImportLibraryManifest_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).ImportLibraryManifest(ctx, req.(*ImportLibraryManifestRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _DaemonService_SearchArchive_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SearchArchiveRequest)
 	if err := dec(in); err != nil {
@@ -5160,6 +5336,26 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AuditLibrary",
 			Handler:    _DaemonService_AuditLibrary_Handler,
+		},
+		{
+			MethodName: "EditLibraryMetadata",
+			Handler:    _DaemonService_EditLibraryMetadata_Handler,
+		},
+		{
+			MethodName: "SetLibraryArtwork",
+			Handler:    _DaemonService_SetLibraryArtwork_Handler,
+		},
+		{
+			MethodName: "MergeLibraryDuplicates",
+			Handler:    _DaemonService_MergeLibraryDuplicates_Handler,
+		},
+		{
+			MethodName: "ExportLibraryManifest",
+			Handler:    _DaemonService_ExportLibraryManifest_Handler,
+		},
+		{
+			MethodName: "ImportLibraryManifest",
+			Handler:    _DaemonService_ImportLibraryManifest_Handler,
 		},
 		{
 			MethodName: "SearchArchive",

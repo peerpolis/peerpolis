@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/peerpolis/peerpolis/internal/indexer"
@@ -22,6 +23,9 @@ type Service struct {
 	store  *Store
 	opts   Options
 	logger *slog.Logger
+	// writeMu serializes curation writers (metadata edit, artwork, merge, import)
+	// inside one daemon. Scans stay lock-free; they only touch size/state.
+	writeMu sync.Mutex
 }
 
 // New validates and claims the library root and returns a ready service.

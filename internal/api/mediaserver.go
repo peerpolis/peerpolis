@@ -174,6 +174,7 @@ type MediaServer struct {
 	caps        *mediaServerCaps
 	counters    mediaServerCounters
 	artMaxBytes int64
+	artCache    *artMemoryCache
 	stall       time.Duration
 	clock       func() time.Time
 	logger      *slog.Logger
@@ -228,6 +229,7 @@ func NewMediaServer(opts MediaServerOptions) (*MediaServer, error) {
 		udn:             mediaServerUDN(opts.DeviceID),
 		lib:             opts.Library,
 		artMaxBytes:     opts.ArtMaxBytes,
+		artCache:        newArtMemoryCache(64, 32<<20),
 		stall:           opts.StallTimeout,
 		clock:           opts.Clock,
 		logger:          logger,

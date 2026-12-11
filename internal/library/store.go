@@ -211,6 +211,81 @@ func (s *Store) UpdateItemState(ctx context.Context, contentID string, state Sta
 	return nil
 }
 
+// UpdateItemMetadata writes the seven editable metadata columns for one content.
+// Identity (content_id, pieces_root, rel_path, size_bytes) and probe-derived quality
+// are deliberately not touched: Core M36 curation never changes the bytes.
+func (s *Store) UpdateItemMetadata(ctx context.Context, it *Item) error {
+	if it == nil || it.ContentID == "" {
+		return errors.New("library store: metadata update requires a content id")
+	}
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE library_items
+		    SET artist = ?, album_artist = ?, album = ?, title = ?,
+		        track_no = ?, disc_no = ?, year = ?
+		  WHERE content_id = ?`,
+		it.Artist, it.AlbumArtist, it.Album, it.Title,
+		it.TrackNo, it.DiscNo, it.Year, it.ContentID)
+	if err != nil {
+		return fmt.Errorf("library store: update metadata %s: %w", it.ContentID, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrItemNotFound
+	}
+	return nil
+}
+
+// ListItemsForManifest returns every item in the deterministic manifest order
+// (album artist, album, disc, track, content id).
+func (s *Store) ListItemsForManifest(ctx context.Context) ([]Item, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+itemColumns+` FROM library_items
+		  ORDER BY album_artist COLLATE NOCASE ASC, album COLLATE NOCASE ASC,
+		           disc_no ASC, track_no ASC, content_id ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("library store: list manifest items: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Item
+	for rows.Next() {
+		it, serr := scanItem(rows)
+		if serr != nil {
+			return nil, fmt.Errorf("library store: scan manifest item: %w", serr)
+		}
+		out = append(out, *it)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("library store: iterate manifest items: %w", err)
+	}
+	return out, nil
+}
+
+// ListPinsOrdered returns every pin ordered by pin_id for a deterministic export.
+func (s *Store) ListPinsOrdered(ctx context.Context) ([]Pin, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT pin_id, content_id, pin_kind, scope_type, scope_id, expires_at, created_at
+		   FROM library_pins ORDER BY pin_id ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("library store: list ordered pins: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Pin
+	for rows.Next() {
+		var (
+			p    Pin
+			kind string
+		)
+		if err := rows.Scan(&p.PinID, &p.ContentID, &kind, &p.ScopeType, &p.ScopeID, &p.ExpiresAt, &p.CreatedAt); err != nil {
+			return nil, fmt.Errorf("library store: scan ordered pin: %w", err)
+		}
+		p.PinKind = PinKind(kind)
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("library store: iterate ordered pins: %w", err)
+	}
+	return out, nil
+}
+
 // UpdateItemStateAt flips the state only while the item still points at relPath.
 // It prevents a concurrent Resolve from writing a stale "missing" state after an
 // audit reattached the item to a new path.

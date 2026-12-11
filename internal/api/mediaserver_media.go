@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,13 +22,9 @@ import (
 	"github.com/peerpolis/peerpolis/internal/library"
 )
 
-// albumArtCandidates are tried in order; matching is case-insensitive.
-var albumArtCandidates = []string{
-	"cover.jpg", "cover.jpeg", "cover.png", "cover.webp",
-	"folder.jpg", "folder.jpeg", "folder.png", "folder.webp",
-	"front.jpg", "front.jpeg", "front.png", "front.webp",
-	"album.jpg", "album.jpeg", "album.png", "album.webp",
-}
+// albumArtCandidates are the shared convention names (library owns the list so the
+// M36 artwork writer and this reader can never disagree).
+var albumArtCandidates = library.AlbumArtCandidates
 
 var (
 	mediaServerPlaceholderOnce sync.Once
@@ -139,6 +136,18 @@ func (s *MediaServer) serveAlbumArtHTTP(w http.ResponseWriter, r *http.Request, 
 	albumID := library.AlbumObjectID(group.AlbumArtist, group.Album)
 	abs, mimeType, name, modTime, size, ok := s.findAlbumArt(r, group)
 	if !ok {
+		if data, embMime, contentID, embOK := s.findEmbeddedArt(r.Context(), group); embOK {
+			s.counters.coverFile.Add(1)
+			if sw, ok := w.(*mediaServerStallWriter); ok {
+				sw.counter = &s.counters.bytesArt
+			}
+			w.Header().Set("Content-Type", embMime)
+			w.Header().Set("Cache-Control", "private, max-age=300")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("ETag", `"`+"art-"+contentID+`"`)
+			http.ServeContent(w, r, "cover", time.Time{}, bytes.NewReader(data))
+			return
+		}
 		s.servePlaceholderArt(w, r)
 		return
 	}
@@ -268,4 +277,97 @@ func placeholderPNG() []byte {
 // mediaServerArtETag builds a stable ETag for a real cover image.
 func mediaServerArtETag(albumID string, modTime time.Time, size int64) string {
 	return fmt.Sprintf(`"art-%s-%d-%d"`, albumID, modTime.UTC().Unix(), size)
+}
+
+// artMemoryCache is a bounded in-process cache for embedded artwork. It is never
+// persisted, so there is no stale-art invalidation problem; the key includes the
+// content id and the file size, so replaced bytes can never be served from a stale
+// entry.
+type artMemoryCache struct {
+	mu         sync.Mutex
+	maxEntries int
+	maxBytes   int64
+	bytes      int64
+	items      map[string]artCacheEntry
+	order      []string
+}
+
+type artCacheEntry struct {
+	data []byte
+	mime string
+}
+
+func newArtMemoryCache(maxEntries int, maxBytes int64) *artMemoryCache {
+	if maxEntries <= 0 {
+		maxEntries = 64
+	}
+	if maxBytes <= 0 {
+		maxBytes = 32 << 20
+	}
+	return &artMemoryCache{maxEntries: maxEntries, maxBytes: maxBytes, items: make(map[string]artCacheEntry, maxEntries)}
+}
+
+func (c *artMemoryCache) get(key string) ([]byte, string, bool) {
+	if c == nil {
+		return nil, "", false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.items[key]
+	if !ok {
+		return nil, "", false
+	}
+	return entry.data, entry.mime, true
+}
+
+func (c *artMemoryCache) put(key string, data []byte, mimeType string) {
+	if c == nil || len(data) == 0 {
+		return
+	}
+	if int64(len(data)) > c.maxBytes {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.items[key]; exists {
+		return
+	}
+	for (len(c.items) >= c.maxEntries || c.bytes+int64(len(data)) > c.maxBytes) && len(c.order) > 0 {
+		oldest := c.order[0]
+		c.order = c.order[1:]
+		if entry, ok := c.items[oldest]; ok {
+			c.bytes -= int64(len(entry.data))
+			delete(c.items, oldest)
+		}
+	}
+	c.items[key] = artCacheEntry{data: data, mime: mimeType}
+	c.order = append(c.order, key)
+	c.bytes += int64(len(data))
+}
+
+// findEmbeddedArt falls back to the first embedded picture of the album's tracks.
+func (s *MediaServer) findEmbeddedArt(ctx context.Context, group library.AlbumGroup) ([]byte, string, string, bool) {
+	tracks, err := s.lib.AlbumTracks(ctx, group.AlbumArtist, group.Album)
+	if err != nil || len(tracks) == 0 {
+		return nil, "", "", false
+	}
+	root := s.lib.Root()
+	for i := range tracks {
+		item := &tracks[i]
+		key := item.ContentID + "|" + strconv.FormatInt(item.SizeBytes, 10)
+		if data, mimeType, ok := s.artCache.get(key); ok {
+			return data, mimeType, item.ContentID, true
+		}
+		abs, serr := library.SecureFilePath(root, item.RelPath)
+		if serr != nil {
+			continue
+		}
+		data, mimeType, ok := indexer.ExtractAlbumArt(abs, s.artMaxBytes)
+		if !ok {
+			continue
+		}
+		s.artCache.put(key, data, mimeType)
+		return data, mimeType, item.ContentID, true
+	}
+	return nil, "", "", false
 }

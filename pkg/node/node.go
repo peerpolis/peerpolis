@@ -327,7 +327,20 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 			},
 			PoolDir:    paths.GroupPoolDir,
 			ActivePath: func(absPath string) bool { return nodeActiveStoragePath(n, absPath) },
-			Logger:     logger,
+			ShareMounts: func(mountCtx context.Context) ([]string, error) {
+				mounts, merr := n.repo.ListShareMounts(mountCtx, "")
+				if merr != nil {
+					return nil, merr
+				}
+				out := make([]string, 0, len(mounts))
+				for _, mount := range mounts {
+					if strings.TrimSpace(mount.LocalPath) != "" {
+						out = append(out, mount.LocalPath)
+					}
+				}
+				return out, nil
+			},
+			Logger: logger,
 		})
 		if lerr != nil {
 			return nil, fmt.Errorf("init content library: %w", lerr)

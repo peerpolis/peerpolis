@@ -338,7 +338,7 @@ func (s *MediaServer) browseMetadata(ctx context.Context, objectID string) (stri
 			return "", false
 		}
 		parent := library.ArtistObjectID(group.AlbumArtist)
-		return s.didlContainer(objectID, parent, albumTitle(group), group.ItemCount), true
+		return s.didlAlbumContainer(objectID, parent, albumTitle(group), group.ItemCount), true
 	case library.ObjectKindTrack:
 		item, err := s.lib.TrackByObjectID(ctx, objectID)
 		if err != nil {
@@ -383,7 +383,7 @@ func (s *MediaServer) browseChildren(ctx context.Context, objectID string, start
 			return nil, 0, false
 		}
 		for _, group := range albums {
-			entries = append(entries, s.didlContainer(
+			entries = append(entries, s.didlAlbumContainer(
 				library.AlbumObjectID(group.AlbumArtist, group.Album), library.ObjectIDAlbums,
 				albumTitle(group), group.ItemCount))
 		}
@@ -397,7 +397,7 @@ func (s *MediaServer) browseChildren(ctx context.Context, objectID string, start
 			return nil, 0, false
 		}
 		for _, group := range albums {
-			entries = append(entries, s.didlContainer(
+			entries = append(entries, s.didlAlbumContainer(
 				library.AlbumObjectID(group.AlbumArtist, group.Album), objectID,
 				albumTitle(group), group.ItemCount))
 		}
@@ -446,6 +446,16 @@ func (s *MediaServer) didlContainer(id, parentID, title string, childCount int) 
 		xmlAttr(id), xmlAttr(parentID), childCount, xmlText(title))
 }
 
+// didlAlbumContainer adds the album artwork URI (Core M36) when a base URL is known.
+func (s *MediaServer) didlAlbumContainer(id, parentID, title string, childCount int) string {
+	art := s.albumArtURL(id)
+	if art == "" {
+		return s.didlContainer(id, parentID, title, childCount)
+	}
+	return fmt.Sprintf(`<container id="%s" parentID="%s" restricted="1" childCount="%d"><dc:title>%s</dc:title><upnp:class>object.container.storageFolder</upnp:class><upnp:albumArtURI>%s</upnp:albumArtURI></container>`,
+		xmlAttr(id), xmlAttr(parentID), childCount, xmlText(title), xmlText(art))
+}
+
 // didlTrack renders one object.item.audioItem.musicTrack element.
 func (s *MediaServer) didlTrack(item *library.Item) string {
 	var b strings.Builder
@@ -453,6 +463,9 @@ func (s *MediaServer) didlTrack(item *library.Item) string {
 		xmlAttr(library.AlbumObjectID(item.AlbumArtist, item.Album)) + `" restricted="1">`)
 	b.WriteString(`<dc:title>` + xmlText(trackTitle(item)) + `</dc:title>`)
 	b.WriteString(`<upnp:class>object.item.audioItem.musicTrack</upnp:class>`)
+	if art := s.albumArtURL(library.AlbumObjectID(item.AlbumArtist, item.Album)); art != "" {
+		b.WriteString(`<upnp:albumArtURI>` + xmlText(art) + `</upnp:albumArtURI>`)
+	}
 	if artist := displayArtistTrack(item); artist != "" {
 		b.WriteString(`<upnp:artist>` + xmlText(artist) + `</upnp:artist>`)
 	}
@@ -488,6 +501,23 @@ func (s *MediaServer) mediaURL(trackID string) string {
 		return ""
 	}
 	return base + "/media/" + url.PathEscape(trackID)
+}
+
+// albumArtURL builds the absolute artwork URL for one album container.
+func (s *MediaServer) albumArtURL(albumID string) string {
+	if albumID == "" {
+		return ""
+	}
+	base := s.BaseURL()
+	if ip := s.ssdpLocation(0); ip != "" {
+		base = ip
+	} else if urls := s.LANURLs(); len(urls) > 0 {
+		base = urls[0]
+	}
+	if base == "" {
+		return ""
+	}
+	return base + "/art/" + url.PathEscape(albumID)
 }
 
 // didlDuration formats milliseconds as H:MM:SS[.mmm].

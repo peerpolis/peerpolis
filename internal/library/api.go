@@ -291,6 +291,11 @@ type Options struct {
 	// ActivePath reports whether a path is currently used by an active swarm/reader.
 	// When nil, consolidation never deletes a duplicate pool copy.
 	ActivePath func(absPath string) bool
+	// ShareMounts reports the absolute paths of user-owned share mounts. Core M36
+	// curation writes (sidecar, artwork, duplicate deletion) are refused under any of
+	// them. A nil provider means "unknown": metadata edits skip the sidecar and
+	// filesystem mutations are refused (fail-closed).
+	ShareMounts func(ctx context.Context) ([]string, error)
 }
 
 // LibraryResolver is the data-plane seam satisfied by *Service. It is documented here

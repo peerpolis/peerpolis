@@ -148,6 +148,12 @@ func (s *Service) scan(ctx context.Context, opts scanOptions) (ScanReport, error
 			}
 			return nil
 		}
+		// Album artwork is served by convention (Core M36); indexing it as a track
+		// would create a title-less, MIME-less library item.
+		if !d.IsDir() && isConventionArtworkRel(rel) {
+			rep.Skipped++
+			return nil
+		}
 		if withinAnyDir(abs, shareMounts) {
 			rep.Skipped++
 			if d.IsDir() {
@@ -411,6 +417,19 @@ func metadataForAdoptedFile(rel string, side *SidecarFile, sc *AlbumSidecar) (Tr
 		meta.Album = sc.Album
 		meta.AlbumArtist = sc.AlbumArtist
 		meta.Year = sc.Year
+	}
+	// Per-file overrides win over the directory defaults so a curated track keeps
+	// its album/album artist/year after a database reset and rescan.
+	if side != nil {
+		if side.Album != "" {
+			meta.Album = side.Album
+		}
+		if side.AlbumArtist != "" {
+			meta.AlbumArtist = side.AlbumArtist
+		}
+		if side.Year > 0 {
+			meta.Year = side.Year
+		}
 	}
 	if meta.Title == "" {
 		meta.Title = fileStem(rel)
