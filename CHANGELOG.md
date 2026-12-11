@@ -214,7 +214,7 @@ All notable changes to PeerPolis Core are documented here. The format follows
 
 ### Documentation
 
-- Delivered the **M37 cross-device continuity design** (`CORE_M37_CROSS_DEVICE_CONTINUITY_DESIGN.md`): go, staged as M37.1 (durable `CONTINUITY_STATE` events in the encrypted Tier 0 DAG + additive `GetContinuityState`) and UI M70 (device list, continue prompt); live handoff stays deferred. Registered **M37.1** in `SPEC.md` §8. Documentation only — no shipped behaviour changed.
+- Delivered the **M37 cross-device continuity design** (`CORE_M37_CROSS_DEVICE_CONTINUITY_DESIGN.md`): go, staged as M37.1 (durable `CONTINUITY_STATE` events in the encrypted Tier 0 DAG + additive `GetContinuityState`) and UI M71 (device list, continue prompt); live handoff stays deferred. Registered **M37.1** in `SPEC.md` §8. Documentation only — no shipped behaviour changed.
 - Registered Milestones **33** (P2P network controls and transfer governance),
   **34** (DLNA/UPnP AV and Subsonic-compatible media server), **35** (remote control
   API and headless web UI), **36** (library curation and portable backup) and **37**

@@ -1,6 +1,6 @@
 # Core M37 — Cross-Device Continuity (Design)
 
-Status: **design decision + go/no-go**. Registered as design-only in `SPEC.md` §8 M37 (`4417e54`). This document freezes the implementation contract for **M37.1** (core) and **UI M70** (client) if the answer is go.
+Status: **design decision + go/no-go**. Registered as design-only in `SPEC.md` §8 M37 (`4417e54`). This document freezes the implementation contract for **M37.1** (core) and **UI M71** (client) if the answer is go.
 Date: 2026-12-11. Baseline: core `c7d0490` (M34), client `0.73.1` (`2766d00`).
 
 ## 1. Problem
@@ -32,7 +32,7 @@ Missing: durable cross-device playback state, device presence, and a handoff com
 ## 4. Recommendation — **Go**, staged
 
 1. **M37.1 (core): durable continuity (A).** Publish a bounded `CONTINUITY_STATE` event per playback change (throttled), expose the latest state per device, and apply it on launch. This alone solves "resume where I left off on the other device" for the common offline/next-day case.
-2. **UI M70 (client): continuity UI.** Device list with last-seen/playing, "Continue on this device", resume prompt on launch, conflict copy.
+2. **UI M71 (client): continuity UI.** Device list with last-seen/playing, "Continue on this device", resume prompt on launch, conflict copy.
 3. **M37.2 (only if M37.1 shows demand): live handoff (B).** Explicit request/ack stream, still opt-in per device. Do not build it speculatively.
 
 **No silent takeover:** continuity never starts playback on another device without an explicit user action. Automatic resume is limited to the device the user is currently using, restoring its own last session (already M56).
@@ -85,7 +85,7 @@ message ContinuityQueueItem {
 
 **Verification (M37.1):** `TestM37ContinuityStatePublishedOnPauseAndTrackChange`, `TestM37ContinuityStateThrottledAndBounded`, `TestM37ContinuityLatestPerDeviceAndExpiry`, `TestM37ContinuityRevokedDeviceOmitted`, `TestM37ContinuityNoSecretsInPayload`, `TestM37ContinuityGRPC`; plus `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`, `make verify`.
 
-## 6. UI M70 Contract (client)
+## 6. UI M71 Contract (client)
 
 * Device list (self group) showing `device_name`, last seen, "Playing now" (state `playing` and fresh < 5 min).
 * "Continue on this device" for a selected device: resolve track, load queue, set position, start **paused** until the user presses play (no surprise audio), with a confirmation if this device is already playing.
@@ -93,7 +93,7 @@ message ContinuityQueueItem {
 * Stale (>30 days) or unresolved states show why, never a dead button.
 * No silent playback on the remote device; M37.2 (live handoff) is a separate, explicit request/ack feature.
 
-**Verification (UI M70):** `TestM70ContinuityListAndFreshness`, `TestM70ContinueResolvesTrackAndQueue`, `TestM70ContinueIsPausedUntilPlay`, `TestM70StaleAndUnknownStatesExplained`, offscreen `m70_ui`.
+**Verification (UI M71):** `TestM71ContinuityListAndFreshness`, `TestM71ContinueResolvesTrackAndQueue`, `TestM71ContinueIsPausedUntilPlay`, `TestM71StaleAndUnknownStatesExplained`, offscreen `m71_ui`.
 
 ## 7. Failure Modes
 
@@ -116,4 +116,4 @@ Non-goals: live remote control (M37.2), casting (UI M66), syncing media bytes (l
 
 ## 9. Go / No-Go
 
-**Go**, with M37.1 + UI M70 as frozen above. M37.2 is explicitly deferred until usage proves the need; no speculative protocol. The design keeps the no-silent-takeover and no-server invariants and reuses the existing encrypted DAG rather than adding a second sync mechanism.
+**Go**, with M37.1 + UI M71 as frozen above. M37.2 is explicitly deferred until usage proves the need; no speculative protocol. The design keeps the no-silent-takeover and no-server invariants and reuses the existing encrypted DAG rather than adding a second sync mechanism.
