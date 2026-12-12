@@ -531,6 +531,10 @@ func TestOpenYouTubeStreamLibraryHitAndExpiryRefresh(t *testing.T) {
 
 func TestYouTubeLogsAndDiagnosticsRedactQueriesAndURLs(t *testing.T) {
 	f := newFixture(t, false)
+	// Force the yt-dlp path: the YouTube Music innertube probe is not stubbed and,
+	// when it answers, the second Search never reaches the fake binary's
+	// rate-limit mode. This keeps the test hermetic and deterministic.
+	f.cfg.UseYouTubeMusicAPI = false
 	ctx := context.Background()
 
 	secretQuery := "SuperSecretUserQuery12345"
