@@ -5,6 +5,32 @@ All notable changes to PeerPolis Core are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.61.0] - 2026-12-12
+
+### Milestone
+
+- [Core M39 — Dual-Stack IPv6/IPv4 Preference](SPEC.md#milestone-39-core-repo-dual-stack-ipv6ipv4-preference)
+
+### Added
+
+- `[network] ip_preference` (`auto`/`ipv4`/`ipv6`, default auto, restart-only):
+  filters explicit listen addresses to the preferred family, uses IPv6 wildcard
+  listeners when the host has a global IPv6 address, ranks announced addresses
+  and dial candidates for the preferred family, and falls back to all families
+  when the preference has no usable address.
+- `NetworkPolicy.ip_preference` plus read-only `ip_fallback`,
+  `listen_families` and `announce_families`; `SetNetworkPolicy` persists the
+  preference and returns `restart_required=true` instead of applying it live.
+- `peerpolis-cli network set --ip-preference` and the families/fallback line in
+  `network show|status`.
+
+### Verification
+
+- `TestM39ListenFamilyFiltering`, `TestM39DialRankingPrefersFamily`,
+  `TestM39FamiliesAreDistinctAndSorted`, `TestM39NormalizePreference`,
+  `TestM39IPPreferenceNormalizeAndValidate`; `CGO_ENABLED=0`, `-race`,
+  `make proto-check`, `make version-check`, `make verify` pass.
+
 ## [0.60.0] - 2026-12-12
 
 ### Milestone

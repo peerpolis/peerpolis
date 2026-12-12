@@ -88,6 +88,13 @@ func printNetworkPolicy(out io.Writer, policy *pbv1.NetworkPolicy) error {
 		return err
 	}
 	if _, err := fmt.Fprintf(out,
+		"ip_preference=%s fallback=%t listen_families=%s announce_families=%s\n",
+		policy.GetIpPreference(), policy.GetIpFallback(),
+		strings.Join(policy.GetListenFamilies(), ","), strings.Join(policy.GetAnnounceFamilies(), ","),
+	); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(out,
 		"filter mode=%s entries=%d file=%q applies_to=%s last_error=%q\n",
 		filter.GetMode(), filter.GetLoadedEntries(), filter.GetFile(), filter.GetAppliesTo(), filter.GetLastError(),
 	); err != nil {
@@ -128,6 +135,7 @@ func runNetworkSet(ctx context.Context, client pbv1.DaemonServiceClient, args []
 		seedGoalMode    string
 		openQueueWait   time.Duration
 		openQueueDepth  int
+		ipPreference    string
 	)
 	fs.Uint64Var(&perTransferUp, "per-transfer-up-bps", 0, "Per-transfer upload cap (0 = unlimited; non-zero >= 16384)")
 	fs.Uint64Var(&perTransferDown, "per-transfer-down-bps", 0, "Per-transfer download cap")
@@ -150,6 +158,7 @@ func runNetworkSet(ctx context.Context, client pbv1.DaemonServiceClient, args []
 	fs.StringVar(&seedGoalMode, "seed-goal-mode", "", "Goal mode: ratio, time, either, or both")
 	fs.DurationVar(&openQueueWait, "open-queue-wait", 0, "Bounded wait for a per-swarm open slot (0 = never wait)")
 	fs.IntVar(&openQueueDepth, "open-queue-depth", 0, "Per-swarm open queue depth")
+	fs.StringVar(&ipPreference, "ip-preference", "", "Address family: auto, ipv4 or ipv6 (restart required)")
 	var cidrs stringList
 	fs.Var(&cidrs, "ip-filter-cidr", "CIDR to add to the filter (repeatable)")
 	if err := fs.Parse(args[1:]); err != nil {
@@ -213,6 +222,9 @@ func runNetworkSet(ctx context.Context, client pbv1.DaemonServiceClient, args []
 			next.SeedGoals.Mode = seedGoalMode
 		}
 	}
+	if setFlags["ip-preference"] {
+		next.IpPreference = ipPreference
+	}
 	if setFlags["open-queue-wait"] || setFlags["open-queue-depth"] {
 		next.OpenQueue.MaxWaitMs = uint32(openQueueWait / time.Millisecond)
 		next.OpenQueue.MaxDepth = uint32(openQueueDepth)
@@ -223,9 +235,16 @@ func runNetworkSet(ctx context.Context, client pbv1.DaemonServiceClient, args []
 		return fmt.Errorf("network set: %w", err)
 	}
 	if asJSON {
-		return writeJSON(out, resp.GetPolicy())
+		return writeJSON(out, resp)
 	}
-	return printNetworkPolicy(out, resp.GetPolicy())
+	if err := printNetworkPolicy(out, resp.GetPolicy()); err != nil {
+		return err
+	}
+	if resp.GetRestartRequired() {
+		_, err := fmt.Fprintln(out, "restart_required: restart peerpolisd to apply ip_preference")
+		return err
+	}
+	return nil
 }
 
 func runNetworkStatus(ctx context.Context, client pbv1.DaemonServiceClient, asJSON bool, out io.Writer) error {

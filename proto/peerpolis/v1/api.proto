@@ -1017,6 +1017,13 @@ message NetworkPolicy {
   uint64 effective_download_bps = 8;
   string active_window_label = 9;
   int64  updated_at = 10;
+  // Core M39: address-family preference. ip_preference is read/write
+  // (restart-only to apply); the remaining fields are read-only status.
+  string ip_preference = 11;
+  bool   ip_fallback = 12;
+  repeated string listen_families = 13;
+  repeated string announce_families = 14;
+  bool   restart_required = 15;
 }
 
 message SwarmQueueDepth {
@@ -1061,6 +1068,8 @@ message SetNetworkPolicyRequest {
 
 message SetNetworkPolicyResponse {
   NetworkPolicy policy = 1;
+  // True when the accepted change (ip_preference) applies after a restart.
+  bool restart_required = 2;
 }
 
 message SetSwarmSeedGoalRequest {

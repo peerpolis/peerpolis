@@ -42,6 +42,14 @@ type NetworkControls struct {
 	ProxyUsername string
 }
 
+// AttachNetworkIPPreference wires the Core M39 read/save accessors. The value is
+// restart-only: saving it persists toml and the running host keeps its current
+// families until the daemon restarts.
+func (s *GRPCServer) AttachNetworkIPPreference(get func() string, save func(string) error) {
+	s.networkIPPreference = get
+	s.saveNetworkIPPreference = save
+}
+
 // AttachNetworkControls wires the Core M33 network controls into the daemon API.
 func (s *GRPCServer) AttachNetworkControls(controls *NetworkControls) {
 	s.networkControls = controls
@@ -51,6 +59,14 @@ func (s *GRPCServer) AttachNetworkControls(controls *NetworkControls) {
 // credential, and the proxy URL is reduced to scheme://host:port.
 func (s *GRPCServer) networkPolicy() *pbv1.NetworkPolicy {
 	policy := &pbv1.NetworkPolicy{}
+	if s.networkIPPreference != nil {
+		policy.IpPreference = s.networkIPPreference()
+	}
+	if s.host != nil {
+		policy.IpFallback = s.host.IPFallback()
+		policy.ListenFamilies = s.host.ListenFamilies()
+		policy.AnnounceFamilies = s.host.AnnounceFamilies()
+	}
 	if s.bandwidthGov != nil {
 		bw := s.bandwidthGov.Policy()
 		policy.Bandwidth = bw
@@ -246,6 +262,30 @@ func (s *GRPCServer) SetNetworkPolicy(ctx context.Context, req *pbv1.SetNetworkP
 		return nil, status.Error(codes.InvalidArgument, "set network policy: policy is required")
 	}
 
+	restartRequired := false
+	// 0. Core M39: ip_preference is accepted, persisted and applied on restart.
+	if prefRaw := strings.ToLower(strings.TrimSpace(policy.GetIpPreference())); prefRaw != "" {
+		switch prefRaw {
+		case "auto", "ipv4", "ipv6":
+		default:
+			return nil, status.Errorf(codes.InvalidArgument, "set network policy: ip_preference must be auto, ipv4 or ipv6")
+		}
+		current := ""
+		if s.networkIPPreference != nil {
+			current = s.networkIPPreference()
+		}
+		if prefRaw != current {
+			if s.saveNetworkIPPreference == nil {
+				return nil, status.Error(codes.FailedPrecondition, "set network policy: ip_preference is not persistable")
+			}
+			if err := s.saveNetworkIPPreference(prefRaw); err != nil {
+				return nil, status.Errorf(codes.Internal, "set network policy: persist ip_preference: %v", err)
+			}
+			restartRequired = true
+		}
+		policy.IpPreference = prefRaw
+	}
+
 	// 1. Restart-only fields are rejected, never silently ignored.
 	if proxy := policy.GetProxy(); proxy != nil && proxy.GetEnabled() != controls.ProxyConfigured {
 		return nil, status.Errorf(codes.FailedPrecondition,
@@ -363,7 +403,9 @@ func (s *GRPCServer) SetNetworkPolicy(ctx context.Context, req *pbv1.SetNetworkP
 		}
 	}
 
-	return &pbv1.SetNetworkPolicyResponse{Policy: s.networkPolicy()}, nil
+	resp := s.networkPolicy()
+	resp.RestartRequired = restartRequired || resp.GetIpPreference() != policy.GetIpPreference()
+	return &pbv1.SetNetworkPolicyResponse{Policy: resp, RestartRequired: restartRequired}, nil
 }
 
 // applyNetworkFilter validates and installs a CIDR filter update.

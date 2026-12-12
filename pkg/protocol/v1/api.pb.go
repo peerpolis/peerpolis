@@ -9072,8 +9072,15 @@ type NetworkPolicy struct {
 	EffectiveDownloadBps uint64 `protobuf:"varint,8,opt,name=effective_download_bps,json=effectiveDownloadBps,proto3" json:"effective_download_bps,omitempty"`
 	ActiveWindowLabel    string `protobuf:"bytes,9,opt,name=active_window_label,json=activeWindowLabel,proto3" json:"active_window_label,omitempty"`
 	UpdatedAt            int64  `protobuf:"varint,10,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Core M39: address-family preference. ip_preference is read/write
+	// (restart-only to apply); the remaining fields are read-only status.
+	IpPreference     string   `protobuf:"bytes,11,opt,name=ip_preference,json=ipPreference,proto3" json:"ip_preference,omitempty"`
+	IpFallback       bool     `protobuf:"varint,12,opt,name=ip_fallback,json=ipFallback,proto3" json:"ip_fallback,omitempty"`
+	ListenFamilies   []string `protobuf:"bytes,13,rep,name=listen_families,json=listenFamilies,proto3" json:"listen_families,omitempty"`
+	AnnounceFamilies []string `protobuf:"bytes,14,rep,name=announce_families,json=announceFamilies,proto3" json:"announce_families,omitempty"`
+	RestartRequired  bool     `protobuf:"varint,15,opt,name=restart_required,json=restartRequired,proto3" json:"restart_required,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *NetworkPolicy) Reset() {
@@ -9174,6 +9181,41 @@ func (x *NetworkPolicy) GetUpdatedAt() int64 {
 		return x.UpdatedAt
 	}
 	return 0
+}
+
+func (x *NetworkPolicy) GetIpPreference() string {
+	if x != nil {
+		return x.IpPreference
+	}
+	return ""
+}
+
+func (x *NetworkPolicy) GetIpFallback() bool {
+	if x != nil {
+		return x.IpFallback
+	}
+	return false
+}
+
+func (x *NetworkPolicy) GetListenFamilies() []string {
+	if x != nil {
+		return x.ListenFamilies
+	}
+	return nil
+}
+
+func (x *NetworkPolicy) GetAnnounceFamilies() []string {
+	if x != nil {
+		return x.AnnounceFamilies
+	}
+	return nil
+}
+
+func (x *NetworkPolicy) GetRestartRequired() bool {
+	if x != nil {
+		return x.RestartRequired
+	}
+	return false
 }
 
 type SwarmQueueDepth struct {
@@ -9544,10 +9586,12 @@ func (x *SetNetworkPolicyRequest) GetPolicy() *NetworkPolicy {
 }
 
 type SetNetworkPolicyResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Policy        *NetworkPolicy         `protobuf:"bytes,1,opt,name=policy,proto3" json:"policy,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Policy *NetworkPolicy         `protobuf:"bytes,1,opt,name=policy,proto3" json:"policy,omitempty"`
+	// True when the accepted change (ip_preference) applies after a restart.
+	RestartRequired bool `protobuf:"varint,2,opt,name=restart_required,json=restartRequired,proto3" json:"restart_required,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *SetNetworkPolicyResponse) Reset() {
@@ -9585,6 +9629,13 @@ func (x *SetNetworkPolicyResponse) GetPolicy() *NetworkPolicy {
 		return x.Policy
 	}
 	return nil
+}
+
+func (x *SetNetworkPolicyResponse) GetRestartRequired() bool {
+	if x != nil {
+		return x.RestartRequired
+	}
+	return false
 }
 
 type SetSwarmSeedGoalRequest struct {
@@ -31388,7 +31439,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\ftime_seconds\x18\x04 \x01(\x04R\vtimeSeconds\"N\n" +
 	"\x0fOpenQueuePolicy\x12\x1e\n" +
 	"\vmax_wait_ms\x18\x01 \x01(\rR\tmaxWaitMs\x12\x1b\n" +
-	"\tmax_depth\x18\x02 \x01(\rR\bmaxDepth\"\xa0\x04\n" +
+	"\tmax_depth\x18\x02 \x01(\rR\bmaxDepth\"\xe7\x05\n" +
 	"\rNetworkPolicy\x12;\n" +
 	"\tbandwidth\x18\x01 \x01(\v2\x1d.peerpolis.v1.BandwidthPolicyR\tbandwidth\x12/\n" +
 	"\x05proxy\x18\x02 \x01(\v2\x19.peerpolis.v1.ProxyPolicyR\x05proxy\x129\n" +
@@ -31403,7 +31454,13 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\x13active_window_label\x18\t \x01(\tR\x11activeWindowLabel\x12\x1d\n" +
 	"\n" +
 	"updated_at\x18\n" +
-	" \x01(\x03R\tupdatedAt\"\xb2\x01\n" +
+	" \x01(\x03R\tupdatedAt\x12#\n" +
+	"\rip_preference\x18\v \x01(\tR\fipPreference\x12\x1f\n" +
+	"\vip_fallback\x18\f \x01(\bR\n" +
+	"ipFallback\x12'\n" +
+	"\x0flisten_families\x18\r \x03(\tR\x0elistenFamilies\x12+\n" +
+	"\x11announce_families\x18\x0e \x03(\tR\x10announceFamilies\x12)\n" +
+	"\x10restart_required\x18\x0f \x01(\bR\x0frestartRequired\"\xb2\x01\n" +
 	"\x0fSwarmQueueDepth\x12\x1b\n" +
 	"\tinfo_hash\x18\x01 \x01(\tR\binfoHash\x12\x12\n" +
 	"\x04open\x18\x02 \x01(\rR\x04open\x12\x18\n" +
@@ -31433,9 +31490,10 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\x18GetNetworkPolicyResponse\x123\n" +
 	"\x06policy\x18\x01 \x01(\v2\x1b.peerpolis.v1.NetworkPolicyR\x06policy\"N\n" +
 	"\x17SetNetworkPolicyRequest\x123\n" +
-	"\x06policy\x18\x01 \x01(\v2\x1b.peerpolis.v1.NetworkPolicyR\x06policy\"O\n" +
+	"\x06policy\x18\x01 \x01(\v2\x1b.peerpolis.v1.NetworkPolicyR\x06policy\"z\n" +
 	"\x18SetNetworkPolicyResponse\x123\n" +
-	"\x06policy\x18\x01 \x01(\v2\x1b.peerpolis.v1.NetworkPolicyR\x06policy\"\x90\x02\n" +
+	"\x06policy\x18\x01 \x01(\v2\x1b.peerpolis.v1.NetworkPolicyR\x06policy\x12)\n" +
+	"\x10restart_required\x18\x02 \x01(\bR\x0frestartRequired\"\x90\x02\n" +
 	"\x17SetSwarmSeedGoalRequest\x12\x1b\n" +
 	"\tinfo_hash\x18\x01 \x01(\tR\binfoHash\x12\x19\n" +
 	"\bgroup_id\x18\x02 \x01(\tR\agroupId\x12\x19\n" +

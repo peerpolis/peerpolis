@@ -68,6 +68,8 @@ type GRPCServer struct {
 	identityMgr                 *identity.Manager
 	bandwidthGov                *ppnet.BandwidthGovernor
 	networkControls             *NetworkControls
+	networkIPPreference         func() string
+	saveNetworkIPPreference     func(string) error
 	storageGC                   *storage.StorageGC
 	integrityAuditor            *storage.IntegrityAuditor
 	diagCollector               *diag.Collector

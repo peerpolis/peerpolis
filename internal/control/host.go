@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +29,7 @@ import (
 	libp2pquic "github.com/libp2p/go-libp2p/p2p/transport/quic"
 	"github.com/libp2p/go-libp2p/p2p/transport/tcp"
 	ma "github.com/multiformats/go-multiaddr"
+	"github.com/peerpolis/peerpolis/internal/config"
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
 	ppnet "github.com/peerpolis/peerpolis/internal/network"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
@@ -43,7 +46,10 @@ const (
 
 // HostConfig configures the Control Plane go-libp2p host.
 type HostConfig struct {
-	ListenAddrs       []string
+	ListenAddrs []string
+	// IPPreference shapes listen/announce/dial families: auto, ipv4 or ipv6.
+	// Empty behaves like auto.
+	IPPreference      string
 	EnableMDNS        bool
 	EnableDHT         bool
 	DHTMode           dht.ModeOpt
@@ -65,6 +71,8 @@ type HostConfig struct {
 // Host encapsulates the single go-libp2p host, Kademlia DHT, mDNS, NAT/Relay manager, and GossipSub instance per daemon.
 type Host struct {
 	identity          *ppcrypto.Identity
+	ipPreference      string
+	ipFallback        bool
 	raw               host.Host
 	kadDHT            *dht.IpfsDHT
 	routingDisc       *routing.RoutingDiscovery
@@ -116,13 +124,12 @@ func NewHost(ctx context.Context, id *ppcrypto.Identity, cfg HostConfig) (*Host,
 
 	proxyActive := cfg.Proxy != nil && cfg.Proxy.Enabled()
 
+	preference := normalizeIPPreference(cfg.IPPreference)
 	listenAddrs := cfg.ListenAddrs
 	if len(listenAddrs) == 0 {
-		listenAddrs = []string{
-			"/ip4/0.0.0.0/udp/0/quic-v1",
-			"/ip4/0.0.0.0/tcp/0",
-		}
+		listenAddrs = defaultListenAddrsForPreference(preference)
 	}
+	listenAddrs, fallback := filterListenAddrsByPreference(listenAddrs, preference)
 	if proxyActive {
 		listenAddrs = ppnet.ProxyCompatibleListenAddrs(listenAddrs)
 	}
@@ -135,6 +142,28 @@ func NewHost(ctx context.Context, id *ppcrypto.Identity, cfg HostConfig) (*Host,
 		libp2p.Security(noise.ID, noise.New),
 		libp2p.Muxer(yamux.ID, yamux.DefaultTransport),
 		libp2p.BandwidthReporter(bwCounter),
+	}
+	if preference == config.IPPreferenceIPv4 || preference == config.IPPreferenceIPv6 {
+		opts = append(opts,
+			libp2p.AddrsFactory(func(addrs []ma.Multiaddr) []ma.Multiaddr {
+				return preferMultiaddrsByFamily(addrs, preference)
+			}),
+			libp2p.DialRanker(network.DialRanker(func(addrs []ma.Multiaddr) []network.AddrDelay {
+				want := "ipv4"
+				if preference == "ipv6" {
+					want = "ipv6"
+				}
+				out := make([]network.AddrDelay, 0, len(addrs))
+				for _, a := range addrs {
+					delay := 250 * time.Millisecond
+					if multiaddrFamily(a) == want {
+						delay = 0
+					}
+					out = append(out, network.AddrDelay{Addr: a, Delay: delay})
+				}
+				return out
+			})),
+		)
 	}
 	switch {
 	case proxyActive && cfg.BandwidthGovernor != nil:
@@ -209,6 +238,8 @@ func NewHost(ctx context.Context, id *ppcrypto.Identity, cfg HostConfig) (*Host,
 
 	h := &Host{
 		identity:          id,
+		ipPreference:      preference,
+		ipFallback:        fallback,
 		raw:               rawHost,
 		pubsub:            ps,
 		natMgr:            natMgr,
@@ -560,4 +591,157 @@ func VerifyDeviceCertMatchesPeer(cert *pbv1.DeviceCertificate, remotePeer peer.I
 		return fmt.Errorf("verify peer cert: node_pub_key peer id %s does not match remote peer %s", derivedID, remotePeer)
 	}
 	return nil
+}
+
+// Core M39: address-family preference helpers. They are pure so the listen,
+// announce and dial behaviour can be tested without a live host.
+
+func normalizeIPPreference(pref string) string {
+	switch strings.ToLower(strings.TrimSpace(pref)) {
+	case "ipv4":
+		return "ipv4"
+	case "ipv6":
+		return "ipv6"
+	default:
+		return "auto"
+	}
+}
+
+func defaultListenAddrsForPreference(pref string) []string {
+	if pref == "ipv6" {
+		if hasGlobalIPv6() {
+			return []string{"/ip6/::/udp/0/quic-v1", "/ip6/::/tcp/0"}
+		}
+		// No usable IPv6: keep the host reachable over IPv4 and report fallback.
+		return []string{"/ip4/0.0.0.0/udp/0/quic-v1", "/ip4/0.0.0.0/tcp/0"}
+	}
+	return []string{"/ip4/0.0.0.0/udp/0/quic-v1", "/ip4/0.0.0.0/tcp/0"}
+}
+
+func filterListenAddrsByPreference(addrs []string, pref string) ([]string, bool) {
+	if pref != "ipv4" && pref != "ipv6" {
+		return addrs, false
+	}
+	want := "ip4"
+	if pref == "ipv6" {
+		want = "ip6"
+	}
+	out := make([]string, 0, len(addrs))
+	for _, raw := range addrs {
+		if strings.Contains(raw, "/"+want+"/") {
+			out = append(out, raw)
+		}
+	}
+	if len(out) == 0 {
+		return addrs, true
+	}
+	return out, false
+}
+
+func multiaddrFamily(a ma.Multiaddr) string {
+	for _, p := range a.Protocols() {
+		switch p.Code {
+		case ma.P_IP4:
+			return "ipv4"
+		case ma.P_IP6:
+			return "ipv6"
+		}
+	}
+	return ""
+}
+
+func preferMultiaddrsByFamily(addrs []ma.Multiaddr, pref string) []ma.Multiaddr {
+	if pref != "ipv4" && pref != "ipv6" || len(addrs) < 2 {
+		return addrs
+	}
+	want := "ipv4"
+	if pref == "ipv6" {
+		want = "ipv6"
+	}
+	first := make([]ma.Multiaddr, 0, len(addrs))
+	rest := make([]ma.Multiaddr, 0, len(addrs))
+	for _, a := range addrs {
+		if multiaddrFamily(a) == want {
+			first = append(first, a)
+		} else {
+			rest = append(rest, a)
+		}
+	}
+	return append(first, rest...)
+}
+
+func hasGlobalIPv6() bool {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return false
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipnet, ok := a.(*net.IPNet)
+			if !ok || ipnet.IP.To4() != nil || ipnet.IP.IsLoopback() || ipnet.IP.IsLinkLocalUnicast() {
+				continue
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// IPPreference returns the effective family preference ("auto", "ipv4", "ipv6").
+func (h *Host) IPPreference() string {
+	if h == nil {
+		return "auto"
+	}
+	return h.ipPreference
+}
+
+// IPFallback reports that the preferred family was requested but no listen
+// address of that family existed.
+func (h *Host) IPFallback() bool {
+	if h == nil {
+		return false
+	}
+	return h.ipFallback
+}
+
+// ListenFamilies reports the distinct address families the host listens on.
+func (h *Host) ListenFamilies() []string {
+	if h == nil || h.raw == nil {
+		return nil
+	}
+	return MultiaddrFamilies(h.raw.Network().ListenAddresses())
+}
+
+// AnnounceFamilies reports the distinct address families announced to peers.
+func (h *Host) AnnounceFamilies() []string {
+	if h == nil || h.raw == nil {
+		return nil
+	}
+	return MultiaddrFamilies(h.raw.Addrs())
+}
+
+// MultiaddrFamilies returns the sorted distinct families of addrs.
+func MultiaddrFamilies(addrs []ma.Multiaddr) []string {
+	seen := make(map[string]struct{}, 2)
+	out := make([]string, 0, 2)
+	for _, a := range addrs {
+		fam := multiaddrFamily(a)
+		if fam == "" {
+			continue
+		}
+		if _, ok := seen[fam]; ok {
+			continue
+		}
+		seen[fam] = struct{}{}
+		out = append(out, fam)
+	}
+	sort.Strings(out)
+	return out
 }

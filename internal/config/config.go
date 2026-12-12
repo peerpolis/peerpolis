@@ -858,6 +858,9 @@ type TransferConfig struct {
 }
 
 type NetworkConfig struct {
+	// IPPreference shapes listen/announce/dial address families: "auto"
+	// (default), "ipv4" or "ipv6". Restart-only.
+	IPPreference   string   `toml:"ip_preference"`
 	RelayAddrs     []string `toml:"relay_addrs"`
 	BootstrapPeers []string `toml:"bootstrap_peers"`
 	MetricsAddr    string   `toml:"metrics_addr"`
@@ -874,6 +877,11 @@ type NetworkConfig struct {
 }
 
 const (
+	// IPPreferenceAuto, IPPreferenceIPv4 and IPPreferenceIPv6 are the accepted
+	// network.ip_preference values.
+	IPPreferenceAuto = "auto"
+	IPPreferenceIPv4 = "ipv4"
+	IPPreferenceIPv6 = "ipv6"
 	// DefaultPortMappingMode is the baseline mapping strategy.
 	DefaultPortMappingMode = "auto"
 	// DefaultPortMappingLeaseSeconds is the baseline requested lease.
@@ -887,6 +895,10 @@ const (
 // Normalize trims and lowercases the mapping mode (empty = auto) and maps a
 // zero lease to the default. It also applies the Core M33 proxy/filter defaults.
 func (c *NetworkConfig) Normalize() {
+	c.IPPreference = strings.ToLower(strings.TrimSpace(c.IPPreference))
+	if c.IPPreference == "" {
+		c.IPPreference = IPPreferenceAuto
+	}
 	mode := strings.ToLower(strings.TrimSpace(c.PortMapping))
 	if mode == "" {
 		mode = DefaultPortMappingMode
@@ -948,6 +960,11 @@ func (c *TransferConfig) Normalize() {
 
 // Validate checks the normalized network settings.
 func (c NetworkConfig) Validate() error {
+	switch c.IPPreference {
+	case "", IPPreferenceAuto, IPPreferenceIPv4, IPPreferenceIPv6:
+	default:
+		return fmt.Errorf("network.ip_preference must be auto, ipv4 or ipv6 (got %q)", c.IPPreference)
+	}
 	switch c.PortMapping {
 	case "auto", "upnp", "natpmp", "off":
 	default:
@@ -1172,6 +1189,7 @@ func DefaultConfig() Config {
 			MaxDownloadBytesPerSec: 0,
 		},
 		Network: NetworkConfig{
+			IPPreference:            IPPreferenceAuto,
 			PortMapping:             DefaultPortMappingMode,
 			PortMappingLeaseSeconds: DefaultPortMappingLeaseSeconds,
 			Proxy: ProxyConfig{

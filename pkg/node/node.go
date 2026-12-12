@@ -403,6 +403,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 
 	host, err := control.NewHost(ctx, id, control.HostConfig{
 		ListenAddrs:       fileCfg.Listen.P2PAddrs,
+		IPPreference:      fileCfg.Network.IPPreference,
 		EnableMDNS:        enableMDNS,
 		EnableDHT:         !cfg.DisableDHT,
 		DHTMode:           dhtMode,
@@ -1026,6 +1027,13 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	grpcSrv.AttachIdentityManager(identityMgr)
 	grpcSrv.AttachBandwidthGovernor(bandwidthGov)
 	grpcSrv.AttachNetworkControls(netCtl.apiControls(swarmEngine))
+	grpcSrv.AttachNetworkIPPreference(
+		func() string { return n.cfg.Network.IPPreference },
+		func(pref string) error {
+			n.cfg.Network.IPPreference = pref
+			return config.Save(n.paths.ConfigPath, n.cfg)
+		},
+	)
 	diagCollector.SetNetworkControls(grpcSrv)
 	grpcSrv.AttachStorageHygiene(storageGC, integrityAuditor)
 	grpcSrv.AttachDebridSource(sourceSvc, paths.ConfigPath)
