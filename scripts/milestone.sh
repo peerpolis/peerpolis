@@ -252,6 +252,24 @@ cmd_finish() {
   fi
 
 
+  # Tooling-only fast path: restricted to scripts/docs and verified without a
+  # full build. Anything touching code must run the normal `make verify` gate.
+  local tooling_only="${PEERPOLIS_TOOLING_ONLY:-0}"
+  if [[ "${tooling_only}" == "1" ]]; then
+    local changed_paths path
+    changed_paths="$(git -C "${wt_dir}" diff --name-only main...HEAD)"
+    [[ -n "${changed_paths}" ]] || die "PEERPOLIS_TOOLING_ONLY=1 but the branch has no file changes."
+    while IFS= read -r path; do
+      [[ -n "${path}" ]] || continue
+      case "${path}" in
+        scripts/*|*.md|Makefile|.githooks/*|.github/*) ;;
+        *) die "PEERPOLIS_TOOLING_ONLY=1 refused: '${path}' is not a tooling/docs path. Run the full make verify." ;;
+      esac
+    done <<<"${changed_paths}"
+    "${wt_dir}/scripts/verify-tooling.sh" || die "TOOLING VERIFICATION FAILED (scripts/verify-tooling.sh)."
+    echo "milestone: tooling-only verification ok (full build/test skipped)."
+  fi
+
   # Version policy gate: pre-1.0 milestones bump the minor (or hotfix patch).
   # 1.0.0 is a human product decision, never an inferred milestone step.
   if [[ "${PEERPOLIS_SKIP_VERSION_GATE:-0}" != "1" ]]; then
@@ -283,7 +301,9 @@ cmd_finish() {
   fi
 
   # Verification gate: never merge a tree that was not verified.
-  if [[ "${PEERPOLIS_SKIP_VERIFY_GATE:-0}" == "1" ]]; then
+  if [[ "${tooling_only}" == "1" ]]; then
+    : # already verified by scripts/verify-tooling.sh above
+  elif [[ "${PEERPOLIS_SKIP_VERIFY_GATE:-0}" == "1" ]]; then
     echo "milestone: WARNING: verification gate bypassed (PEERPOLIS_SKIP_VERIFY_GATE=1)." >&2
   else
     if ! "${wt_dir}/scripts/verify-state.sh" check --dir "${wt_dir}"; then
