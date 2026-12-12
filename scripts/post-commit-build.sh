@@ -13,6 +13,8 @@
 #
 # Environment:
 #   PEERPOLIS_SKIP_POST_COMMIT_BUILD=1   Skip the landing build (emergency only).
+#   PEERPOLIS_TOOLING_ONLY=1             Tooling/docs landing: skip the rebuild
+#                                        (override with PEERPOLIS_FORCE_LANDING_BUILD=1).
 set -euo pipefail
 
 REPO="$(git rev-parse --show-toplevel)"
@@ -20,6 +22,12 @@ cd "${REPO}"
 
 if [[ "${PEERPOLIS_SKIP_POST_COMMIT_BUILD:-0}" == "1" ]]; then
   echo "landing build: skipped (PEERPOLIS_SKIP_POST_COMMIT_BUILD=1)."
+  exit 0
+fi
+
+# Tooling/docs-only landings do not touch shipped code; rebuild is unnecessary.
+if [[ "${PEERPOLIS_TOOLING_ONLY:-0}" == "1" && "${PEERPOLIS_FORCE_LANDING_BUILD:-0}" != "1" ]]; then
+  echo "landing build: skipped (tooling-only landing; set PEERPOLIS_FORCE_LANDING_BUILD=1 to force)."
   exit 0
 fi
 
