@@ -8,11 +8,15 @@ import (
 	"strings"
 )
 
-// Core M34 media-server defaults. The media server is a separate, opt-in,
-// read-only LAN surface; every default keeps it inert and loopback-only.
+// Core M34 media-server defaults. The server is enabled by default so the
+// desktop client can cast to Chromecast/Google TV; it stays read-only,
+// LAN-gated, and the media/art faces stay tokenless. Set
+// [mediaserver] enabled = false to turn the whole surface off.
 const (
-	// DefaultMediaServerAddr is the default media-server HTTP bind (loopback only).
-	DefaultMediaServerAddr = "127.0.0.1:17424"
+	// DefaultMediaServerAddr is the default media-server HTTP bind (LAN, ephemeral
+	// port so several daemons on one host never collide; the status RPC reports
+	// the bound port).
+	DefaultMediaServerAddr = "0.0.0.0:0"
 	// DefaultMediaServerUsername is the Subsonic-compatible username.
 	DefaultMediaServerUsername = "peerpolis"
 	// DefaultMediaServerMaxStreams bounds concurrent media streams per daemon.
@@ -66,12 +70,14 @@ type MediaServerConfig struct {
 	ArtMaxBytes int64 `toml:"art_max_bytes"`
 }
 
-// DefaultMediaServerConfig returns the inert, loopback-only defaults.
+// DefaultMediaServerConfig returns the casting-ready defaults: enabled, bound
+// to the LAN and gated to loopback/RFC1918/ULA/link-local peers. The DLNA face
+// stays off (Chromecast only needs the HTTP media/art faces).
 func DefaultMediaServerConfig() MediaServerConfig {
 	return MediaServerConfig{
-		Enabled:                 false,
+		Enabled:                 true,
 		Bind:                    DefaultMediaServerAddr,
-		AllowLAN:                false,
+		AllowLAN:                true,
 		DLNA:                    false,
 		Subsonic:                true,
 		Username:                DefaultMediaServerUsername,

@@ -68,6 +68,40 @@ client UI M70 ([SPEC.md §8 Milestone 38](SPEC.md#milestone-38-core-repo-remote-
   `TestM70ConsolePlayersViewAssets`; `CGO_ENABLED=0`, `-race`, `make proto-check`,
   `make version-check`, `make verify`.
 
+## [0.58.0] - 2026-12-11
+
+### Milestone
+
+Core Milestone 34.2 — Casting-ready Media Server Defaults
+([SPEC.md §8 M34.2](SPEC.md#milestone-342-core-repo-casting-ready-media-server-defaults)).
+
+### Changed
+
+- The media server is **enabled by default** (`[mediaserver] enabled = true`,
+  `allow_lan = true`, `bind = "0.0.0.0:0"`), so the desktop client can cast to
+  Chromecast/Google TV without a manual config edit. The default port is
+  ephemeral; `GetMediaServerInfo` reports the bound port in `bind`/`lan_urls`.
+  `dlna` stays `false` (Chromecast only needs the HTTP media/art faces) and
+  `subsonic` stays `true`. The single `enabled = false` switch still turns the
+  whole surface off, and the LAN/CIDR gate, read-only media/art faces, CORS
+  contract and credential handling are unchanged.
+- A daemon with no configured library root now logs a warning and skips the
+  media server instead of failing startup.
+- The `--enable-media-server` flag help now reflects the default-on behavior.
+
+### Security
+
+- This intentionally exposes the read-only `/media/` and `/art/` faces on the
+  local network by default (loopback/RFC1918/ULA/link-local only; no WAN bind,
+  no credentials on those faces). Operators who do not cast should set
+  `[mediaserver] enabled = false`; the media server serves no data when off.
+
+### Verification
+
+- `TestM34DefaultEnabledForCasting`, `TestM34ConfigBackwardCompatibility`,
+  `TestM34ConfigValidationMatrix`, the full M34 API suite, `CGO_ENABLED=0`,
+  `-race`, `make version-check`, `make verify`.
+
 ## [0.57.1] - 2026-12-11
 
 ### Fixed

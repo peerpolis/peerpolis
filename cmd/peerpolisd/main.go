@@ -98,7 +98,7 @@ func run(args []string) error {
 	fs.Var(&ipFilterCIDRs, "ip-filter-cidr", "Peer IP filter CIDR (repeatable)")
 	fs.BoolVar(&enableStremioBridge, "enable-stremio-bridge", false, "Enable opt-in loopback-only Stremio Addon Protocol v3 HTTP bridge")
 	fs.StringVar(&stremioToken, "stremio-token", "", "Optional high-entropy token for Stremio bridge (auto-generated if empty)")
-	fs.BoolVar(&enableMediaServer, "enable-media-server", false, "Enable the opt-in read-only media server (DLNA/UPnP AV + Subsonic-compatible subset)")
+	fs.BoolVar(&enableMediaServer, "enable-media-server", false, "Force-enable the read-only media server (on by default since 0.58.0; disable with [mediaserver] enabled = false)")
 	fs.StringVar(&mediaServerAddr, "media-server-addr", "", "Media server listen address (loopback only unless --media-server-allow-lan)")
 	fs.BoolVar(&mediaServerAllowLAN, "media-server-allow-lan", false, "Allow the media server to bind/advertise on the local network")
 	fs.BoolVar(&mediaServerDLNA, "media-server-dlna", false, "Enable DLNA/UPnP AV discovery (requires --media-server-allow-lan)")

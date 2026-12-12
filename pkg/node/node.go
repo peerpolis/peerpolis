@@ -935,10 +935,13 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 	if cfg.DisableMediaServer {
 		enableMediaServer = false
 	}
+	if enableMediaServer && n.library == nil {
+		// The media server is enabled by default for casting, but a daemon with no
+		// library root has nothing to serve; skip it instead of failing startup.
+		logger.Warn("media server enabled but no library root configured; skipping")
+		enableMediaServer = false
+	}
 	if enableMediaServer {
-		if n.library == nil {
-			return nil, errors.New("start media server: a configured library root is required")
-		}
 		mediaBind := strings.TrimSpace(cfg.MediaServerBind)
 		if mediaBind == "" {
 			mediaBind = fileCfg.MediaServer.Bind

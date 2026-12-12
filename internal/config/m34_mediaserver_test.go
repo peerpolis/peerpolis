@@ -9,28 +9,30 @@ import (
 	"testing"
 )
 
-// TestM34DisabledByDefault pins the inert, loopback-only defaults.
-func TestM34DisabledByDefault(t *testing.T) {
+// TestM34DefaultEnabledForCasting pins the casting-ready defaults: the desktop
+// client can hand a track to a Chromecast without any manual [mediaserver] edit,
+// while the surface stays LAN-gated and read-only.
+func TestM34DefaultEnabledForCasting(t *testing.T) {
 	cfg := DefaultConfig()
 	ms := cfg.MediaServer
-	if ms.Enabled {
-		t.Fatalf("media server must be disabled by default")
+	if !ms.Enabled {
+		t.Fatalf("media server must be enabled by default for casting")
 	}
-	if ms.AllowLAN {
-		t.Fatalf("allow_lan must default to false")
+	if !ms.AllowLAN {
+		t.Fatalf("allow_lan must default to true")
 	}
 	if ms.DLNA {
-		t.Fatalf("dlna must default to false")
+		t.Fatalf("dlna must default to false; Chromecast only needs HTTP")
 	}
 	if !ms.Subsonic {
-		t.Fatalf("the Subsonic face should default on (only reachable when enabled)")
+		t.Fatalf("the Subsonic face should default on")
 	}
 	host, _, err := net.SplitHostPort(ms.Bind)
 	if err != nil {
 		t.Fatalf("default bind %q: %v", ms.Bind, err)
 	}
-	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
-		t.Fatalf("default media-server bind %q is not loopback", ms.Bind)
+	if ip := net.ParseIP(host); ip == nil || !ip.IsUnspecified() {
+		t.Fatalf("default media-server bind %q is not a wildcard LAN bind", ms.Bind)
 	}
 	if ms.PasswordSealed != "" {
 		t.Fatalf("default credential must be empty")
@@ -38,8 +40,15 @@ func TestM34DisabledByDefault(t *testing.T) {
 	if err := cfg.MediaServer.Validate(); err != nil {
 		t.Fatalf("default media-server config must validate: %v", err)
 	}
-	if DefaultMediaServerAddr != "127.0.0.1:17424" {
+	if DefaultMediaServerAddr != "0.0.0.0:0" {
 		t.Fatalf("default media-server addr changed to %q", DefaultMediaServerAddr)
+	}
+
+	// The single disable switch still turns the whole surface inert.
+	off := DefaultConfig()
+	off.MediaServer.Enabled = false
+	if err := off.MediaServer.Validate(); err != nil {
+		t.Fatalf("disabled media server must validate: %v", err)
 	}
 }
 
@@ -48,6 +57,10 @@ func TestM34ConfigValidationMatrix(t *testing.T) {
 	base := func() MediaServerConfig {
 		c := DefaultMediaServerConfig()
 		c.Enabled = true
+		// Keep the matrix on a loopback bind so each case exercises exactly the
+		// field it names.
+		c.AllowLAN = false
+		c.Bind = "127.0.0.1:17424"
 		return c
 	}
 	cases := []struct {
@@ -175,8 +188,8 @@ p2p_addrs = ["/ip4/127.0.0.1/tcp/0"]
 	if err != nil {
 		t.Fatalf("Load pre-M34 config: %v", err)
 	}
-	if cfg.MediaServer.Enabled {
-		t.Fatalf("media server must stay disabled for a pre-M34 config")
+	if !cfg.MediaServer.Enabled {
+		t.Fatalf("media server should be enabled for a pre-M34 config (casting default)")
 	}
 	if cfg.MediaServer.Bind != DefaultMediaServerAddr {
 		t.Fatalf("bind=%q, want default %q", cfg.MediaServer.Bind, DefaultMediaServerAddr)
