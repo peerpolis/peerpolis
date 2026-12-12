@@ -696,11 +696,13 @@ func findStagingMedia(dir string) (string, string, bool) {
 		}
 		name := entry.Name()
 		lower := strings.ToLower(name)
-		if strings.HasSuffix(lower, ".part") || strings.HasSuffix(lower, ".ytdl") ||
-			strings.HasSuffix(lower, ".tmp") {
+		if strings.HasSuffix(lower, ".ytdl") || strings.HasSuffix(lower, ".tmp") {
 			continue
 		}
-		ext := strings.ToLower(filepath.Ext(name))
+		// yt-dlp writes "<file>.part" while downloading and renames it at the
+		// end; the partial file is exactly what must be streamed early.
+		base := strings.TrimSuffix(name, ".part")
+		ext := strings.ToLower(filepath.Ext(base))
 		mime := ""
 		switch ext {
 		case ".m4a", ".mp4":

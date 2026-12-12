@@ -177,6 +177,22 @@ client UI M70 ([SPEC.md §8 Milestone 38](SPEC.md#milestone-38-core-repo-remote-
 
 ## [Unreleased]
 
+## [0.61.2] - 2026-12-12
+
+### Fixed
+
+- Early YouTube playback now also works while yt-dlp writes the `.part` file.
+  The staging scanner skipped `.part` (it is renamed only at completion), so the
+  daemon still waited for the full download despite the growing-file reader.
+  Partial files are now discovered and their media type is taken from the
+  extension before `.part`.
+
+### Verification
+
+- `TestFindStagingMediaAcceptsPartFile`, `TestGrowingReaderFollowsDownload`,
+  `go test ./internal/youtubesource/`, `CGO_ENABLED=0`, `-race`, and
+  `make verify` pass.
+
 ## [0.61.1] - 2026-12-12
 
 ### Fixed
