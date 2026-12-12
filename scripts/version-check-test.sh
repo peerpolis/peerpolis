@@ -347,6 +347,11 @@ chmod +x "$bad/peerpolis-tui"
 expect_cmd_fail "binary surface mismatch fails" "$BASE" "0.14.0+dev" \
   ./scripts/verify-version-surfaces.sh --bin-dir "$bad" --no-build
 
+# Pre-1.0 policy: a 1.0.0 major bump without the stable stage is rejected.
+d="$(new_case pre-release-major)"
+printf '1.0.0\n' >"$d/VERSION"
+expect_check_fail "pre-1.0 major without stable stage fails" "$d" "pre-1.0"
+
 if [[ "$FAILED" -gt 0 ]]; then
   printf 'version-check-test: FAILED: %d/%d cases failed\n' "$FAILED" "$CASES" >&2
   exit 1

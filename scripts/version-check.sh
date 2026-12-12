@@ -67,6 +67,14 @@ VERSION_VALUE="$(sed -n '1p' VERSION)"
 if [[ ! "$VERSION_VALUE" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
   fatal "VERSION must be bare MAJOR.MINOR.PATCH (got '$VERSION_VALUE'); no leading 'v', '-dev', or '+dev'"
 fi
+IFS='.' read -r VER_MAJOR VER_MINOR VER_PATCH <<<"$VERSION_VALUE"
+
+# Pre-1.0 policy: 1.0.0 is a human product decision, never an automatic milestone
+# bump. PEERPOLIS_RELEASE_STAGE=stable is the explicit, per-command approval.
+STAGE="${PEERPOLIS_RELEASE_STAGE:-pre}"
+if (( VER_MAJOR >= 1 )) && [[ "$STAGE" != "stable" ]]; then
+  fail "VERSION '$VERSION_VALUE' has major >= 1 but the repository is pre-1.0; next milestone is $(./scripts/next-version.sh minor 2>/dev/null || printf '0.MINOR+1.0') (use PEERPOLIS_RELEASE_STAGE=stable only with human approval)"
+fi
 
 check_contains() {
   local file="$1" needle="$2" message="$3"

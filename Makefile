@@ -26,6 +26,7 @@ version-check:
 
 version-check-test:
 	./scripts/version-check-test.sh
+	./scripts/version-policy-test.sh
 
 version-surfaces:
 	./scripts/verify-version-surfaces.sh

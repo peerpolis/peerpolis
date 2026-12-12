@@ -251,6 +251,37 @@ cmd_finish() {
     exit 1
   fi
 
+
+  # Version policy gate: pre-1.0 milestones bump the minor (or hotfix patch).
+  # 1.0.0 is a human product decision, never an inferred milestone step.
+  if [[ "${PEERPOLIS_SKIP_VERSION_GATE:-0}" != "1" ]]; then
+    local main_ver wt_ver mj mn pt expected_minor expected_patch wt_major
+    main_ver="$(git -C "${PRIMARY_REPO}" show main:VERSION 2>/dev/null | sed -n '1p' || true)"
+    wt_ver="$(sed -n '1p' "${wt_dir}/VERSION" 2>/dev/null || true)"
+    if [[ ! "${main_ver}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+      die "VERSION GATE: cannot read a bare version from main (got '${main_ver}')."
+    fi
+    IFS='.' read -r mj mn pt <<<"${main_ver}"
+    expected_minor="${mj}.$((mn + 1)).0"
+    expected_patch="${mj}.${mn}.$((pt + 1))"
+    if [[ "${wt_ver}" == "${main_ver}" && "${PEERPOLIS_TOOLING_ONLY:-0}" == "1" ]]; then
+      echo "milestone: version unchanged (tooling-only landing: ${main_ver})"
+    elif [[ "${wt_ver}" != "${expected_minor}" && "${wt_ver}" != "${expected_patch}" ]]; then
+      die "VERSION GATE: worktree VERSION '${wt_ver}' is neither the next milestone '${expected_minor}' nor the hotfix '${expected_patch}' (main is '${main_ver}').
+  Use: ./scripts/next-version.sh minor   # next milestone
+       ./scripts/next-version.sh patch   # fix-only release
+  Then regenerate with 'make version' and commit. 1.0.0 requires explicit human approval."
+    fi
+    wt_major="${wt_ver%%.*}"
+    if (( wt_major >= 1 )) && [[ "${PEERPOLIS_RELEASE_STAGE:-pre}" != "stable" ]]; then
+      die "VERSION GATE: '${wt_ver}' has major >= 1 while the repository is pre-1.0.
+  1.0.0 requires explicit human approval and PEERPOLIS_RELEASE_STAGE=stable."
+    fi
+    echo "milestone: version ok (${main_ver} -> ${wt_ver})"
+  else
+    echo "milestone: WARNING: version gate bypassed (PEERPOLIS_SKIP_VERSION_GATE=1)." >&2
+  fi
+
   # Verification gate: never merge a tree that was not verified.
   if [[ "${PEERPOLIS_SKIP_VERIFY_GATE:-0}" == "1" ]]; then
     echo "milestone: WARNING: verification gate bypassed (PEERPOLIS_SKIP_VERIFY_GATE=1)." >&2

@@ -177,6 +177,14 @@ client UI M70 ([SPEC.md §8 Milestone 38](SPEC.md#milestone-38-core-repo-remote-
 
 ## [Unreleased]
 
+### Changed
+
+- Version policy: pre-1.0 milestones derive the next number with
+  `scripts/next-version.sh` (`0.x` → `0.(x+1).0`, fixes → patch). `version-check`
+  and the milestone landing gate reject `1.0.0` unless a human sets
+  `PEERPOLIS_RELEASE_STAGE=stable`. Tooling-only landings keep `VERSION` with
+  `PEERPOLIS_TOOLING_ONLY=1`.
+
 ## [0.61.2] - 2026-12-12
 
 ### Fixed
