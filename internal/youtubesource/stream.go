@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,10 @@ type streamSession struct {
 	tokenExpiresAt  time.Time
 	sourceExpiresAt time.Time
 	refreshMu       sync.Mutex
+	// growing marks a staging file still being written by a YouTube download;
+	// OpenStreamReader serves bytes as they arrive.
+	growing bool
+	jobID   string
 }
 
 // SetStreamBaseURL configures the loopback HTTP base URL (http://127.0.0.1:PORT).
@@ -188,7 +193,7 @@ func (s *Service) openStreamFromDownload(ctx context.Context, req OpenStreamRequ
 	if err != nil {
 		return OpenStreamResult{}, err
 	}
-	ticker := time.NewTicker(200 * time.Millisecond)
+	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
@@ -203,6 +208,34 @@ func (s *Service) openStreamFromDownload(ctx context.Context, req OpenStreamRequ
 		switch current.State {
 		case JobError, JobCanceled, JobInterrupted:
 			return OpenStreamResult{}, fmt.Errorf("%w: download fallback failed: %s", ErrUpstream, redactText(current.ErrorText))
+		case JobQueued, JobRunning:
+			// Start playback as soon as the first bytes hit the staging file
+			// instead of waiting for the whole download and library import.
+			if current.TotalBytes > 0 {
+				if path, mime, found := findStagingMedia(current.StagingDir); found {
+					token, terr := newStreamToken()
+					if terr != nil {
+						return OpenStreamResult{}, terr
+					}
+					s.putStreamSession(token, &streamSession{
+						videoID:        vid,
+						localPath:      path,
+						sizeBytes:      current.TotalBytes,
+						mimeType:       mime,
+						tokenExpiresAt: tokenExpires,
+						growing:        true,
+						jobID:          job.JobID,
+					})
+					return OpenStreamResult{
+						StreamURL:  s.streamBaseURL + "/stream/youtube/" + token,
+						TransferID: "youtube-download:" + job.JobID,
+						JobID:      job.JobID,
+						MimeType:   mime,
+						SizeBytes:  current.TotalBytes,
+						ExpiresAt:  tokenExpires,
+					}, nil
+				}
+			}
 		case JobReady:
 			if cid, found, ferr := s.store.FindContentByVideoID(ctx, vid); ferr == nil && found && cid != "" {
 				if it, abs, present, rerr := s.library.Resolve(ctx, libraryKeyContent(cid)); rerr == nil && it != nil && present {
@@ -247,6 +280,9 @@ func (s *Service) OpenStreamReader(ctx context.Context, token string) (io.ReadSe
 		return nil, 0, "", ErrNotFound
 	}
 	if sess.localPath != "" {
+		if sess.growing {
+			return s.openGrowingStreamReader(ctx, sess)
+		}
 		f, err := os.Open(sess.localPath)
 		if err != nil {
 			return nil, 0, "", err
@@ -642,4 +678,73 @@ func mimeForExt(ext string) string {
 	default:
 		return ""
 	}
+}
+
+// findStagingMedia returns the media file yt-dlp is currently writing in the
+// job staging directory. Partial artefacts are ignored.
+func findStagingMedia(dir string) (string, string, bool) {
+	if strings.TrimSpace(dir) == "" {
+		return "", "", false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", "", false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		lower := strings.ToLower(name)
+		if strings.HasSuffix(lower, ".part") || strings.HasSuffix(lower, ".ytdl") ||
+			strings.HasSuffix(lower, ".tmp") {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(name))
+		mime := ""
+		switch ext {
+		case ".m4a", ".mp4":
+			mime = "audio/mp4"
+		case ".webm":
+			mime = "audio/webm"
+		case ".opus":
+			mime = "audio/opus"
+		case ".mp3":
+			mime = "audio/mpeg"
+		case ".flac":
+			mime = "audio/flac"
+		case ".ogg":
+			mime = "audio/ogg"
+		default:
+			continue
+		}
+		info, ierr := entry.Info()
+		if ierr != nil || info.Size() <= 0 {
+			continue
+		}
+		return filepath.Join(dir, name), mime, true
+	}
+	return "", "", false
+}
+
+func (s *Service) openGrowingStreamReader(ctx context.Context, sess *streamSession) (io.ReadSeekCloser, int64, string, error) {
+	reader, err := newGrowingFileReader(ctx, sess.localPath, sess.sizeBytes, func() (JobState, int64, string) {
+		job, ok, jerr := s.store.GetJob(context.Background(), sess.jobID)
+		if jerr != nil || !ok {
+			return JobReady, sess.sizeBytes, ""
+		}
+		return job.State, job.TotalBytes, job.ErrorText
+	})
+	if err != nil {
+		return nil, 0, "", err
+	}
+	size := sess.sizeBytes
+	if size <= 0 {
+		size = reader.CurrentSize()
+	}
+	if size <= 0 {
+		_ = reader.Close()
+		return nil, 0, "", ErrStreamExpired
+	}
+	return reader, size, sess.mimeType, nil
 }

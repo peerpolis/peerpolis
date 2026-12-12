@@ -177,6 +177,23 @@ client UI M70 ([SPEC.md §8 Milestone 38](SPEC.md#milestone-38-core-repo-remote-
 
 ## [Unreleased]
 
+## [0.61.1] - 2026-12-12
+
+### Fixed
+
+- YouTube Music playback now starts from the staging file while the CDN
+  fallback download is still running. When the direct stream is blocked (HTTP
+  403), the daemon previously waited for the full download and library import
+  before returning a stream URL; it now serves the growing file, with forward
+  seeks waiting for the requested bytes. Completed downloads still resolve to
+  the canonical library file.
+
+### Verification
+
+- `TestGrowingReaderFollowsDownload`, `TestGrowingReaderSeekWaitsForGrowth`,
+  `go test ./internal/youtubesource/`, `CGO_ENABLED=0`, `-race`, and
+  `make verify` pass.
+
 ### Fixed
 
 - The YouTube log/diagnostics redaction test now forces the yt-dlp path, so it no
