@@ -115,6 +115,10 @@ type MediaServerOptions struct {
 	DeviceID                string
 	Library                 MediaServerLibrary
 	Logger                  *slog.Logger
+	// StreamBaseURL is the daemon's loopback HTTP stream base
+	// (http://127.0.0.1:PORT). Cast source registration only accepts URLs under
+	// this base, never arbitrary loopback/admin services.
+	StreamBaseURL string
 
 	// Test seams.
 	StallTimeout time.Duration
@@ -175,6 +179,10 @@ type MediaServer struct {
 	counters    mediaServerCounters
 	artMaxBytes int64
 	artCache    *artMemoryCache
+	streamBase  string
+	castMu      sync.Mutex
+	castStreams map[string]castStreamEntry
+	castClient  *http.Client
 	stall       time.Duration
 	clock       func() time.Time
 	logger      *slog.Logger
@@ -220,8 +228,17 @@ func NewMediaServer(opts MediaServerOptions) (*MediaServer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listen media server %q: %w", bind, err)
 	}
+	streamBase := strings.TrimRight(strings.TrimSpace(opts.StreamBaseURL), "/")
 	s := &MediaServer{
-		bind:            bind,
+		bind:        bind,
+		streamBase:  streamBase,
+		castStreams: make(map[string]castStreamEntry),
+		castClient: &http.Client{
+			Timeout: 30 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 		allowLAN:        opts.AllowLAN,
 		dlna:            opts.DLNA,
 		subsonic:        opts.Subsonic,
@@ -280,6 +297,7 @@ func NewMediaServer(opts MediaServerOptions) (*MediaServer, error) {
 	mux.HandleFunc("/dlna/scpd/", s.handleSCPD)
 	mux.HandleFunc("/dlna/ctl/", s.handleControl)
 	mux.HandleFunc("/media/", s.handleMedia)
+	mux.HandleFunc("/cast/", s.handleCastStream)
 	mux.HandleFunc("/art/", s.handleArt)
 	mux.HandleFunc("/rest/", s.handleSubsonic)
 	s.server = &http.Server{

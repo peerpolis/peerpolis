@@ -102,6 +102,10 @@ service DaemonService {
   // (DLNA/UPnP AV + Subsonic-compatible subset).
   rpc GetMediaServerInfo(GetMediaServerInfoRequest) returns (GetMediaServerInfoResponse);
 
+  // Core M34.3: register a currently playable stream (external/YouTube/torrent)
+  // so the LAN media server can expose it to a cast receiver.
+  rpc RegisterCastStream(RegisterCastStreamRequest) returns (RegisterCastStreamResponse);
+
   // Core M35: opt-in, token-authenticated HTTP control console. Token lifecycle
   // runs over the local socket only; the secret is returned exactly once.
   rpc CreateRemoteToken(CreateRemoteTokenRequest) returns (CreateRemoteTokenResponse);
@@ -1622,6 +1626,17 @@ message GetStremioBridgeInfoResponse {
 
 // Core M34: opt-in, local-network-only, read-only media server.
 message GetMediaServerInfoRequest {}
+
+message RegisterCastStreamRequest {
+  string stream_url = 1;
+  string content_type = 2;
+  int64 duration_ms = 3;
+}
+
+message RegisterCastStreamResponse {
+  string path = 1;
+  int64 expires_at_unix = 2;
+}
 
 message GetMediaServerInfoResponse {
   MediaServerStatus status = 1;

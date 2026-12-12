@@ -5,6 +5,36 @@ All notable changes to PeerPolis Core are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.60.0] - 2026-12-12
+
+### Milestone
+
+Core Milestone 34.3 — Cast Stream Proxy for Non-Library Tracks
+([SPEC.md §8 M34.3](SPEC.md#milestone-343-core-repo-cast-stream-proxy-for-non-library-tracks)).
+
+### Added
+
+- Additive `RegisterCastStream(stream_url, content_type)` RPC and a
+  `/cast/<token>` route on the M34 media server. The client registers the
+  daemon stream URL of the track that is playing locally (YouTube, torrent or
+  external source) and hands the returned LAN URL to the receiver, so casting no
+  longer requires the track to be in the shared library. The proxy passes
+  `GET`/`HEAD`/`Range` through with the media CORS contract and answers `404`
+  for unknown or expired tokens.
+
+### Security
+
+- Tokens are 128-bit random, expire after 2 hours, and are capped at 64 live
+  entries. Registration only accepts `http://<daemon-stream-base>/stream/...`
+  URLs: arbitrary loopback/admin services, foreign ports, HTTPS and other paths
+  are rejected; the existing LAN/CIDR peer guard still applies.
+
+### Verification
+
+- `TestM34_3CastStreamProxyRangeAndExpiry`,
+  `TestM34_3CastStreamRejectsForeignURLs`, the full M34 suite, `CGO_ENABLED=0`,
+  `-race`, `make proto-check`, `make version-check`, `make verify`.
+
 ## [0.59.0] - 2026-12-11
 
 ### Milestone

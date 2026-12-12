@@ -1953,6 +1953,17 @@ func (s *GRPCServer) GetStremioBridgeInfo(_ context.Context, _ *pbv1.GetStremioB
 
 // GetMediaServerInfo reports the Core M34 opt-in media server status. It is a
 // read-only surface: it never returns the credential, a key, or a filesystem path.
+func (s *GRPCServer) RegisterCastStream(_ context.Context, req *pbv1.RegisterCastStreamRequest) (*pbv1.RegisterCastStreamResponse, error) {
+	if s.mediaServer == nil {
+		return nil, status.Error(codes.FailedPrecondition, "media server is disabled")
+	}
+	path, expires, err := s.mediaServer.RegisterCastStream(req.GetStreamUrl(), req.GetContentType(), 0)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	return &pbv1.RegisterCastStreamResponse{Path: path, ExpiresAtUnix: expires.Unix()}, nil
+}
+
 func (s *GRPCServer) GetMediaServerInfo(_ context.Context, _ *pbv1.GetMediaServerInfoRequest) (*pbv1.GetMediaServerInfoResponse, error) {
 	if s.mediaServer == nil {
 		return &pbv1.GetMediaServerInfoResponse{Status: &pbv1.MediaServerStatus{Enabled: false}}, nil

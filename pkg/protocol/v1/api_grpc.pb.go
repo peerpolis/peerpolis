@@ -84,6 +84,7 @@ const (
 	DaemonService_WatchGroupSession_FullMethodName              = "/peerpolis.v1.DaemonService/WatchGroupSession"
 	DaemonService_GetStremioBridgeInfo_FullMethodName           = "/peerpolis.v1.DaemonService/GetStremioBridgeInfo"
 	DaemonService_GetMediaServerInfo_FullMethodName             = "/peerpolis.v1.DaemonService/GetMediaServerInfo"
+	DaemonService_RegisterCastStream_FullMethodName             = "/peerpolis.v1.DaemonService/RegisterCastStream"
 	DaemonService_CreateRemoteToken_FullMethodName              = "/peerpolis.v1.DaemonService/CreateRemoteToken"
 	DaemonService_ListRemoteTokens_FullMethodName               = "/peerpolis.v1.DaemonService/ListRemoteTokens"
 	DaemonService_RevokeRemoteToken_FullMethodName              = "/peerpolis.v1.DaemonService/RevokeRemoteToken"
@@ -251,6 +252,9 @@ type DaemonServiceClient interface {
 	// Core M34: opt-in, local-network-only, read-only media server
 	// (DLNA/UPnP AV + Subsonic-compatible subset).
 	GetMediaServerInfo(ctx context.Context, in *GetMediaServerInfoRequest, opts ...grpc.CallOption) (*GetMediaServerInfoResponse, error)
+	// Core M34.3: register a currently playable stream (external/YouTube/torrent)
+	// so the LAN media server can expose it to a cast receiver.
+	RegisterCastStream(ctx context.Context, in *RegisterCastStreamRequest, opts ...grpc.CallOption) (*RegisterCastStreamResponse, error)
 	// Core M35: opt-in, token-authenticated HTTP control console. Token lifecycle
 	// runs over the local socket only; the secret is returned exactly once.
 	CreateRemoteToken(ctx context.Context, in *CreateRemoteTokenRequest, opts ...grpc.CallOption) (*CreateRemoteTokenResponse, error)
@@ -1024,6 +1028,16 @@ func (c *daemonServiceClient) GetMediaServerInfo(ctx context.Context, in *GetMed
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetMediaServerInfoResponse)
 	err := c.cc.Invoke(ctx, DaemonService_GetMediaServerInfo_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) RegisterCastStream(ctx context.Context, in *RegisterCastStreamRequest, opts ...grpc.CallOption) (*RegisterCastStreamResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RegisterCastStreamResponse)
+	err := c.cc.Invoke(ctx, DaemonService_RegisterCastStream_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1927,6 +1941,9 @@ type DaemonServiceServer interface {
 	// Core M34: opt-in, local-network-only, read-only media server
 	// (DLNA/UPnP AV + Subsonic-compatible subset).
 	GetMediaServerInfo(context.Context, *GetMediaServerInfoRequest) (*GetMediaServerInfoResponse, error)
+	// Core M34.3: register a currently playable stream (external/YouTube/torrent)
+	// so the LAN media server can expose it to a cast receiver.
+	RegisterCastStream(context.Context, *RegisterCastStreamRequest) (*RegisterCastStreamResponse, error)
 	// Core M35: opt-in, token-authenticated HTTP control console. Token lifecycle
 	// runs over the local socket only; the secret is returned exactly once.
 	CreateRemoteToken(context.Context, *CreateRemoteTokenRequest) (*CreateRemoteTokenResponse, error)
@@ -2232,6 +2249,9 @@ func (UnimplementedDaemonServiceServer) GetStremioBridgeInfo(context.Context, *G
 }
 func (UnimplementedDaemonServiceServer) GetMediaServerInfo(context.Context, *GetMediaServerInfoRequest) (*GetMediaServerInfoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetMediaServerInfo not implemented")
+}
+func (UnimplementedDaemonServiceServer) RegisterCastStream(context.Context, *RegisterCastStreamRequest) (*RegisterCastStreamResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RegisterCastStream not implemented")
 }
 func (UnimplementedDaemonServiceServer) CreateRemoteToken(context.Context, *CreateRemoteTokenRequest) (*CreateRemoteTokenResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateRemoteToken not implemented")
@@ -3637,6 +3657,24 @@ func _DaemonService_GetMediaServerInfo_Handler(srv interface{}, ctx context.Cont
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(DaemonServiceServer).GetMediaServerInfo(ctx, req.(*GetMediaServerInfoRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_RegisterCastStream_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RegisterCastStreamRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).RegisterCastStream(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_RegisterCastStream_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).RegisterCastStream(ctx, req.(*RegisterCastStreamRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5246,6 +5284,10 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetMediaServerInfo",
 			Handler:    _DaemonService_GetMediaServerInfo_Handler,
+		},
+		{
+			MethodName: "RegisterCastStream",
+			Handler:    _DaemonService_RegisterCastStream_Handler,
 		},
 		{
 			MethodName: "CreateRemoteToken",

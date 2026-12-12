@@ -964,6 +964,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 			DeviceID:                id.DeviceID(),
 			Library:                 api.NewLibraryMediaSource(n.library),
 			Logger:                  logger,
+			StreamBaseURL:           httpStreamSrv.BaseURL(),
 		})
 		if merr != nil {
 			return nil, fmt.Errorf("start media server: %w", merr)
