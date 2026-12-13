@@ -126,6 +126,9 @@ type GroupManager struct {
 	continuityMu sync.Mutex
 	continuity   map[string]*continuityPublishState
 
+	inventoryMu sync.Mutex
+	inventory   map[string]*libraryInventoryPublishState
+
 	mu                 sync.RWMutex
 	runtimes           map[string]*groupRuntime
 	subscribers        map[string][]chan *pbv1.GroupEvent

@@ -5,6 +5,37 @@ All notable changes to PeerPolis Core are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.62.0] - 2026-12-13
+
+### Milestone
+
+- [Core M42 — Cross-Device Library Inventory State](SPEC.md#milestone-42-core-repo-cross-device-library-inventory-state)
+
+### Added
+
+- Additive `LibraryInventoryEntryV1`/`LibraryInventoryStateV1` messages and the
+  `PublishLibraryInventoryState`/`GetLibraryInventoryState` RPCs. A device
+  publishes a bounded snapshot of its verified offline library into the Tier 0
+  self-group; other devices read the latest inventory per device.
+- Entries carry display metadata, size, codec/bitrate/sample rate/bit depth/
+  channels, pin kind, version count and verification time only. No filesystem
+  path, stream URL, magnet, token, info hash or pieces root is accepted.
+- Daemon-owned identity and revision are always overwritten; duplicate track
+  keys, control characters, URL/path-bearing text and out-of-range values are
+  rejected invalid-argument. Identical snapshots within 30 s are throttled.
+- `GetLibraryInventoryState` returns the latest state per device, newest first,
+  drops states older than the requested window (default 30 days, max 365),
+  omits revoked devices and re-validates stored payloads before returning them.
+
+### Verification
+
+- `TestM42LibraryInventoryValidation`,
+  `TestM42LibraryInventoryLatestPerDeviceAndExpiry`,
+  `TestM42LibraryInventoryRevokedDeviceOmitted`,
+  `TestM42LibraryInventoryNoSecretsInPayload`, `TestM42LibraryInventoryGRPC`,
+  `TestM42LibraryInventoryThrottledAndValidated`; `CGO_ENABLED=0`, `-race`,
+  `make proto-check`, `make version-check`, `make verify`.
+
 ## [0.61.0] - 2026-12-12
 
 ### Milestone

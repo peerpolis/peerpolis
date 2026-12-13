@@ -30,6 +30,10 @@ service DaemonService {
   // self-group and read the latest state per device.
   rpc PublishContinuityState(PublishContinuityStateRequest) returns (PublishContinuityStateResponse);
   rpc GetContinuityState(GetContinuityStateRequest) returns (GetContinuityStateResponse);
+  // Core M42: publish this device's bounded offline library inventory to the
+  // Tier 0 self-group and read the latest inventory per device.
+  rpc PublishLibraryInventoryState(PublishLibraryInventoryStateRequest) returns (PublishLibraryInventoryStateResponse);
+  rpc GetLibraryInventoryState(GetLibraryInventoryStateRequest) returns (GetLibraryInventoryStateResponse);
   // Core M32: read-only per-swarm peer detail for the Transfers surface.
   rpc ListSwarmPeers(ListSwarmPeersRequest) returns (ListSwarmPeersResponse);
 
@@ -1234,6 +1238,59 @@ message GetContinuityStateRequest {
 
 message GetContinuityStateResponse {
   repeated ContinuityStateV1 states = 1;
+}
+
+// Core M42: bounded cross-device library inventory.
+//
+// Each device publishes what it has verified as available offline. The payload
+// carries display metadata and sizes only: no filesystem path, stream URL,
+// magnet, token, raw info hash or pieces root. Track identity is a client
+// canonical key (recording MBID when known, otherwise artist|title).
+message LibraryInventoryEntryV1 {
+  string track_key = 1;
+  string recording_mbid = 2;
+  string title = 3;
+  string artist = 4;
+  string album = 5;
+  string content_id = 6;        // sha256:<hex> when known
+  uint64 size_bytes = 7;
+  string codec = 8;
+  uint32 bitrate_kbps = 9;
+  uint32 sample_rate_hz = 10;
+  uint32 bit_depth = 11;
+  uint32 channels = 12;
+  string pin_kind = 13;         // deliberate|auto_cache|prefetch
+  uint32 version_count = 14;
+  int64 verified_at_unix = 15;
+}
+
+message LibraryInventoryStateV1 {
+  string device_id = 1;         // set by the daemon
+  string device_name = 2;       // set by the daemon
+  uint64 revision = 3;
+  int64 updated_at_ms = 4;
+  bool truncated = 5;           // more entries exist than were published
+  uint32 total_tracks = 6;
+  uint64 total_bytes = 7;
+  repeated LibraryInventoryEntryV1 entries = 8;
+}
+
+message PublishLibraryInventoryStateRequest {
+  LibraryInventoryStateV1 state = 1;
+}
+
+message PublishLibraryInventoryStateResponse {
+  bool throttled = 1;
+  uint64 revision = 2;
+  int64 updated_at_ms = 3;
+}
+
+message GetLibraryInventoryStateRequest {
+  uint32 max_age_days = 1; // default 30, max 365
+}
+
+message GetLibraryInventoryStateResponse {
+  repeated LibraryInventoryStateV1 states = 1;
 }
 
 message SwarmBottleneckSummary {

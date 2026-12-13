@@ -33,6 +33,8 @@ const (
 	DaemonService_GetSwarmStatus_FullMethodName                 = "/peerpolis.v1.DaemonService/GetSwarmStatus"
 	DaemonService_PublishContinuityState_FullMethodName         = "/peerpolis.v1.DaemonService/PublishContinuityState"
 	DaemonService_GetContinuityState_FullMethodName             = "/peerpolis.v1.DaemonService/GetContinuityState"
+	DaemonService_PublishLibraryInventoryState_FullMethodName   = "/peerpolis.v1.DaemonService/PublishLibraryInventoryState"
+	DaemonService_GetLibraryInventoryState_FullMethodName       = "/peerpolis.v1.DaemonService/GetLibraryInventoryState"
 	DaemonService_ListSwarmPeers_FullMethodName                 = "/peerpolis.v1.DaemonService/ListSwarmPeers"
 	DaemonService_Search_FullMethodName                         = "/peerpolis.v1.DaemonService/Search"
 	DaemonService_CreateChannel_FullMethodName                  = "/peerpolis.v1.DaemonService/CreateChannel"
@@ -190,6 +192,10 @@ type DaemonServiceClient interface {
 	// self-group and read the latest state per device.
 	PublishContinuityState(ctx context.Context, in *PublishContinuityStateRequest, opts ...grpc.CallOption) (*PublishContinuityStateResponse, error)
 	GetContinuityState(ctx context.Context, in *GetContinuityStateRequest, opts ...grpc.CallOption) (*GetContinuityStateResponse, error)
+	// Core M42: publish this device's bounded offline library inventory to the
+	// Tier 0 self-group and read the latest inventory per device.
+	PublishLibraryInventoryState(ctx context.Context, in *PublishLibraryInventoryStateRequest, opts ...grpc.CallOption) (*PublishLibraryInventoryStateResponse, error)
+	GetLibraryInventoryState(ctx context.Context, in *GetLibraryInventoryStateRequest, opts ...grpc.CallOption) (*GetLibraryInventoryStateResponse, error)
 	// Core M32: read-only per-swarm peer detail for the Transfers surface.
 	ListSwarmPeers(ctx context.Context, in *ListSwarmPeersRequest, opts ...grpc.CallOption) (*ListSwarmPeersResponse, error)
 	// Milestone 3: Multi-Group Search (Pull) & Multi-Author Channels (Push)
@@ -500,6 +506,26 @@ func (c *daemonServiceClient) GetContinuityState(ctx context.Context, in *GetCon
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetContinuityStateResponse)
 	err := c.cc.Invoke(ctx, DaemonService_GetContinuityState_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) PublishLibraryInventoryState(ctx context.Context, in *PublishLibraryInventoryStateRequest, opts ...grpc.CallOption) (*PublishLibraryInventoryStateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublishLibraryInventoryStateResponse)
+	err := c.cc.Invoke(ctx, DaemonService_PublishLibraryInventoryState_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonServiceClient) GetLibraryInventoryState(ctx context.Context, in *GetLibraryInventoryStateRequest, opts ...grpc.CallOption) (*GetLibraryInventoryStateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetLibraryInventoryStateResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetLibraryInventoryState_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1879,6 +1905,10 @@ type DaemonServiceServer interface {
 	// self-group and read the latest state per device.
 	PublishContinuityState(context.Context, *PublishContinuityStateRequest) (*PublishContinuityStateResponse, error)
 	GetContinuityState(context.Context, *GetContinuityStateRequest) (*GetContinuityStateResponse, error)
+	// Core M42: publish this device's bounded offline library inventory to the
+	// Tier 0 self-group and read the latest inventory per device.
+	PublishLibraryInventoryState(context.Context, *PublishLibraryInventoryStateRequest) (*PublishLibraryInventoryStateResponse, error)
+	GetLibraryInventoryState(context.Context, *GetLibraryInventoryStateRequest) (*GetLibraryInventoryStateResponse, error)
 	// Core M32: read-only per-swarm peer detail for the Transfers surface.
 	ListSwarmPeers(context.Context, *ListSwarmPeersRequest) (*ListSwarmPeersResponse, error)
 	// Milestone 3: Multi-Group Search (Pull) & Multi-Author Channels (Push)
@@ -2096,6 +2126,12 @@ func (UnimplementedDaemonServiceServer) PublishContinuityState(context.Context, 
 }
 func (UnimplementedDaemonServiceServer) GetContinuityState(context.Context, *GetContinuityStateRequest) (*GetContinuityStateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetContinuityState not implemented")
+}
+func (UnimplementedDaemonServiceServer) PublishLibraryInventoryState(context.Context, *PublishLibraryInventoryStateRequest) (*PublishLibraryInventoryStateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PublishLibraryInventoryState not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetLibraryInventoryState(context.Context, *GetLibraryInventoryStateRequest) (*GetLibraryInventoryStateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetLibraryInventoryState not implemented")
 }
 func (UnimplementedDaemonServiceServer) ListSwarmPeers(context.Context, *ListSwarmPeersRequest) (*ListSwarmPeersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListSwarmPeers not implemented")
@@ -2753,6 +2789,42 @@ func _DaemonService_GetContinuityState_Handler(srv interface{}, ctx context.Cont
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(DaemonServiceServer).GetContinuityState(ctx, req.(*GetContinuityStateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_PublishLibraryInventoryState_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PublishLibraryInventoryStateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).PublishLibraryInventoryState(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_PublishLibraryInventoryState_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).PublishLibraryInventoryState(ctx, req.(*PublishLibraryInventoryStateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DaemonService_GetLibraryInventoryState_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetLibraryInventoryStateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetLibraryInventoryState(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetLibraryInventoryState_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetLibraryInventoryState(ctx, req.(*GetLibraryInventoryStateRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5088,6 +5160,14 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetContinuityState",
 			Handler:    _DaemonService_GetContinuityState_Handler,
+		},
+		{
+			MethodName: "PublishLibraryInventoryState",
+			Handler:    _DaemonService_PublishLibraryInventoryState_Handler,
+		},
+		{
+			MethodName: "GetLibraryInventoryState",
+			Handler:    _DaemonService_GetLibraryInventoryState_Handler,
 		},
 		{
 			MethodName: "ListSwarmPeers",
