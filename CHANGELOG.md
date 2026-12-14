@@ -5,6 +5,53 @@ All notable changes to PeerPolis Core are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.64.0] - 2026-12-14
+
+### Milestone
+
+- [Core M34.4 — Cast Proxy Streaming, Track Artwork & LAN Interface Ordering](SPEC.md#milestone-344-core-repo-cast-proxy-streaming-track-artwork--lan-interface-ordering)
+
+### Added
+
+- Additive `art_bytes` (field 4) and `art_mime` (field 5) on
+  `RegisterCastStreamRequest`, and `art_path` (field 3) on
+  `RegisterCastStreamResponse`, for optional non-library cast cover art.
+- Bounded `/cast-art/<token>` HTTP endpoint served under the LAN/CIDR peer
+  guard with full media CORS (`OPTIONS` 204, `GET`/`HEAD`,
+  `Cache-Control: private, max-age=300`, `X-Content-Type-Options: nosniff`,
+  `ETag`), magic-byte validation (JPEG/PNG/WebP only; `art_mime` hint is not
+  trusted), hard 512 KiB per-entry cap, 2 h TTL, and 64-entry eviction cap.
+- Track object ID artwork resolution on `/art/tr<hash>`, mapping the track to
+  its `library.AlbumGroup` and serving real, embedded, or placeholder artwork
+  with the M34.1 media CORS contract.
+
+### Changed
+
+- `MediaServer.LANURLs()` enumerates `net.Interfaces()` and ranks physical
+  routable IPv4 interfaces ahead of virtual bridges and tunnels (`docker*`,
+  `virbr*`, `br-*`, `veth*`, `cni*`, `flannel*`, `podman*`, `tailscale*`,
+  `wg*`, `tun*`, `tap*`, `utun*`, `zt*`, `lxc*`, `lxd*`, `vboxnet*`, `vmnet*`)
+  while preserving all valid non-loopback IPv4 URLs and deduplication.
+
+### Fixed
+
+- Eliminated the 30-second mid-track cast stream cutoff on `/cast/<token>`:
+  `castClient` now uses `Timeout: 0` with `DialContext` timeout `5s` and
+  `ResponseHeaderTimeout: 15s`, and `handleCastStream` uses `r.Context()`
+  directly instead of a 30-second total body timeout so full-length non-library
+  streams complete while stalled clients remain bounded by the 90 s
+  `mediaServerStallWriter` and stalled upstream headers abort cleanly with 502.
+
+### Verification
+
+- `TestM34_4CastStreamProxyDoesNotAbortAfterHeaderTimeout`,
+  `TestM34_4CastStreamAllowsParallelRangeProbes`,
+  `TestM34_4TrackObjectIDServesAlbumArtWithCORS`,
+  `TestM34_4CastArtValidatesMagicCapsAndCORS`,
+  `TestM34_4LANURLsPrefersPhysicalOverVirtualInterfaces`, the full M34 suite,
+  `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`,
+  `make verify`.
+
 ## [0.63.0] - 2026-12-13
 
 ### Milestone

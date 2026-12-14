@@ -14000,6 +14000,8 @@ type RegisterCastStreamRequest struct {
 	StreamUrl     string                 `protobuf:"bytes,1,opt,name=stream_url,json=streamUrl,proto3" json:"stream_url,omitempty"`
 	ContentType   string                 `protobuf:"bytes,2,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
 	DurationMs    int64                  `protobuf:"varint,3,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
+	ArtBytes      []byte                 `protobuf:"bytes,4,opt,name=art_bytes,json=artBytes,proto3" json:"art_bytes,omitempty"` // Optional JPEG/PNG/WebP cover bytes (<= 512 KiB, magic-byte validated)
+	ArtMime       string                 `protobuf:"bytes,5,opt,name=art_mime,json=artMime,proto3" json:"art_mime,omitempty"`    // Optional advisory hint; server trusts magic bytes only
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -14055,10 +14057,25 @@ func (x *RegisterCastStreamRequest) GetDurationMs() int64 {
 	return 0
 }
 
+func (x *RegisterCastStreamRequest) GetArtBytes() []byte {
+	if x != nil {
+		return x.ArtBytes
+	}
+	return nil
+}
+
+func (x *RegisterCastStreamRequest) GetArtMime() string {
+	if x != nil {
+		return x.ArtMime
+	}
+	return ""
+}
+
 type RegisterCastStreamResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	ExpiresAtUnix int64                  `protobuf:"varint,2,opt,name=expires_at_unix,json=expiresAtUnix,proto3" json:"expires_at_unix,omitempty"`
+	ArtPath       string                 `protobuf:"bytes,3,opt,name=art_path,json=artPath,proto3" json:"art_path,omitempty"` // Empty unless valid art_bytes were registered ("/cast-art/<token>")
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -14105,6 +14122,13 @@ func (x *RegisterCastStreamResponse) GetExpiresAtUnix() int64 {
 		return x.ExpiresAtUnix
 	}
 	return 0
+}
+
+func (x *RegisterCastStreamResponse) GetArtPath() string {
+	if x != nil {
+		return x.ArtPath
+	}
+	return ""
 }
 
 type GetMediaServerInfoResponse struct {
@@ -32373,16 +32397,19 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12!\n" +
 	"\fmanifest_url\x18\x02 \x01(\tR\vmanifestUrl\x12\x19\n" +
 	"\bbase_url\x18\x03 \x01(\tR\abaseUrl\"\x1b\n" +
-	"\x19GetMediaServerInfoRequest\"~\n" +
+	"\x19GetMediaServerInfoRequest\"\xb6\x01\n" +
 	"\x19RegisterCastStreamRequest\x12\x1d\n" +
 	"\n" +
 	"stream_url\x18\x01 \x01(\tR\tstreamUrl\x12!\n" +
 	"\fcontent_type\x18\x02 \x01(\tR\vcontentType\x12\x1f\n" +
 	"\vduration_ms\x18\x03 \x01(\x03R\n" +
-	"durationMs\"X\n" +
+	"durationMs\x12\x1b\n" +
+	"\tart_bytes\x18\x04 \x01(\fR\bartBytes\x12\x19\n" +
+	"\bart_mime\x18\x05 \x01(\tR\aartMime\"s\n" +
 	"\x1aRegisterCastStreamResponse\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12&\n" +
-	"\x0fexpires_at_unix\x18\x02 \x01(\x03R\rexpiresAtUnix\"U\n" +
+	"\x0fexpires_at_unix\x18\x02 \x01(\x03R\rexpiresAtUnix\x12\x19\n" +
+	"\bart_path\x18\x03 \x01(\tR\aartPath\"U\n" +
 	"\x1aGetMediaServerInfoResponse\x127\n" +
 	"\x06status\x18\x01 \x01(\v2\x1f.peerpolis.v1.MediaServerStatusR\x06status\"\x9a\x03\n" +
 	"\x11MediaServerStatus\x12\x18\n" +

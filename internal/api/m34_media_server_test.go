@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -723,5 +724,187 @@ func TestM34SubsonicAuthAndStreaming(t *testing.T) {
 	all := string(body)
 	if strings.Contains(all, lib.Root()) || strings.Contains(all, "Kind of Blue/01") {
 		t.Fatalf("response leaked a filesystem path: %s", all)
+	}
+}
+
+func TestM34_4TrackObjectIDServesAlbumArtWithCORS(t *testing.T) {
+	lib, _ := standardLibrary(t)
+	albumDir := filepath.Join(lib.Root(), "Miles Davis", "Kind of Blue")
+	jpeg := []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00, 0x01}
+	if err := os.WriteFile(filepath.Join(albumDir, "cover.jpg"), jpeg, 0o600); err != nil {
+		t.Fatalf("write cover.jpg: %v", err)
+	}
+
+	f := startMediaServer(t, lib, nil)
+	trackID := library.TrackObjectID("sha256:1111")
+
+	// GET /art/tr<hash> resolves the track's album and serves real art with CORS.
+	req, _ := http.NewRequest(http.MethodGet, f.baseURL+"/art/"+trackID, nil)
+	req.Header.Set("Origin", "https://www.gstatic.com")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /art/%s: %v", trackID, err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /art/%s status = %d, want 200", trackID, resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "image/jpeg" {
+		t.Fatalf("Content-Type = %q, want image/jpeg", ct)
+	}
+	if !bytes.Equal(body, jpeg) {
+		t.Fatalf("body mismatch: got %d bytes, want %d JPEG bytes", len(body), len(jpeg))
+	}
+	assertCORSAllowAll(t, resp)
+
+	// HEAD /art/tr<hash> preserves headers and CORS.
+	headReq, _ := http.NewRequest(http.MethodHead, f.baseURL+"/art/"+trackID, nil)
+	headResp, err := http.DefaultClient.Do(headReq)
+	if err != nil {
+		t.Fatalf("HEAD /art/%s: %v", trackID, err)
+	}
+	_ = headResp.Body.Close()
+	if headResp.StatusCode != http.StatusOK || headResp.Header.Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("HEAD /art/%s status=%d type=%q", trackID, headResp.StatusCode, headResp.Header.Get("Content-Type"))
+	}
+	assertCORSAllowAll(t, headResp)
+
+	// OPTIONS /art/tr<hash> returns 204 with CORS.
+	optReq, _ := http.NewRequest(http.MethodOptions, f.baseURL+"/art/"+trackID, nil)
+	optReq.Header.Set("Origin", "https://www.gstatic.com")
+	optResp, err := http.DefaultClient.Do(optReq)
+	if err != nil {
+		t.Fatalf("OPTIONS /art/%s: %v", trackID, err)
+	}
+	_ = optResp.Body.Close()
+	if optResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("OPTIONS /art/%s status = %d, want 204", trackID, optResp.StatusCode)
+	}
+	if got := optResp.Header.Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Fatalf("OPTIONS Access-Control-Allow-Origin = %q, want *", got)
+	}
+
+	// Unknown tr... ID falls back to deterministic placeholder PNG with CORS.
+	unknownResp, err := http.Get(f.baseURL + "/art/tr000000000000000000000000")
+	if err != nil {
+		t.Fatalf("GET unknown track art: %v", err)
+	}
+	unknownBody, _ := io.ReadAll(unknownResp.Body)
+	_ = unknownResp.Body.Close()
+	if unknownResp.StatusCode != http.StatusOK || unknownResp.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("unknown track art: status=%d type=%q", unknownResp.StatusCode, unknownResp.Header.Get("Content-Type"))
+	}
+	if len(unknownBody) < 100 {
+		t.Fatalf("unknown track art placeholder too small: %d bytes", len(unknownBody))
+	}
+	assertCORSAllowAll(t, unknownResp)
+
+	// Non-LAN peer is rejected with 403 Forbidden.
+	nonLAN := httptest.NewRequest(http.MethodGet, "/art/"+trackID, nil)
+	nonLAN.RemoteAddr = "203.0.113.9:5555"
+	rec := httptest.NewRecorder()
+	f.server.server.Handler.ServeHTTP(rec, nonLAN)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-LAN /art/%s status = %d, want 403", trackID, rec.Code)
+	}
+}
+
+func TestM34_4LANURLsPrefersPhysicalOverVirtualInterfaces(t *testing.T) {
+	cases := []struct {
+		name  string
+		input []lanIfaceCandidate
+		want  []string
+	}{
+		{
+			name: "physical wifi and ethernet rank ahead of docker virbr bridges and tunnels",
+			input: []lanIfaceCandidate{
+				{Name: "docker0", IP: "172.17.0.1"},
+				{Name: "virbr0", IP: "192.168.122.1"},
+				{Name: "br-abc123", IP: "172.18.0.1"},
+				{Name: "veth12345", IP: "10.244.0.1"},
+				{Name: "tailscale0", IP: "100.64.0.5"},
+				{Name: "wg0", IP: "10.8.0.1"},
+				{Name: "wlp0s20f3", IP: "192.168.100.50"},
+				{Name: "enp3s0", IP: "192.168.100.40"},
+			},
+			want: []string{
+				"192.168.100.40", // enp3s0 (physical)
+				"192.168.100.50", // wlp0s20f3 (physical)
+				"172.18.0.1",     // br-abc123 (virtual)
+				"172.17.0.1",     // docker0 (virtual)
+				"100.64.0.5",     // tailscale0 (virtual)
+				"10.244.0.1",     // veth12345 (virtual)
+				"192.168.122.1",  // virbr0 (virtual)
+				"10.8.0.1",       // wg0 (virtual)
+			},
+		},
+		{
+			name: "all virtual bridge and tunnel prefixes rank after physical",
+			input: []lanIfaceCandidate{
+				{Name: "cni0", IP: "10.88.0.1"},
+				{Name: "flannel.1", IP: "10.244.1.0"},
+				{Name: "podman0", IP: "10.89.0.1"},
+				{Name: "tun0", IP: "10.9.0.1"},
+				{Name: "tap0", IP: "10.9.0.2"},
+				{Name: "utun3", IP: "10.9.0.3"},
+				{Name: "zt0123", IP: "10.147.0.1"},
+				{Name: "lxcbr0", IP: "10.0.3.1"},
+				{Name: "lxdbr0", IP: "10.0.4.1"},
+				{Name: "vboxnet0", IP: "192.168.56.1"},
+				{Name: "vmnet8", IP: "192.168.144.1"},
+				{Name: "wlan0", IP: "192.168.1.25"},
+			},
+			want: []string{
+				"192.168.1.25",
+				"10.88.0.1",
+				"10.244.1.0",
+				"10.0.3.1",
+				"10.0.4.1",
+				"10.89.0.1",
+				"10.9.0.2",
+				"10.9.0.1",
+				"10.9.0.3",
+				"192.168.56.1",
+				"192.168.144.1",
+				"10.147.0.1",
+			},
+		},
+		{
+			name: "virtual only host still preserves all non-loopback IPs",
+			input: []lanIfaceCandidate{
+				{Name: "virbr0", IP: "192.168.122.1"},
+				{Name: "docker0", IP: "172.17.0.1"},
+			},
+			want: []string{
+				"172.17.0.1",
+				"192.168.122.1",
+			},
+		},
+		{
+			name: "deduplicates identical IPs preferring physical interface",
+			input: []lanIfaceCandidate{
+				{Name: "docker0", IP: "192.168.1.10"},
+				{Name: "eth0", IP: "192.168.1.10"},
+				{Name: "eth0", IP: "192.168.1.10"},
+			},
+			want: []string{
+				"192.168.1.10",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := rankLANInterfaces(tc.input)
+			if len(got) != len(tc.want) {
+				t.Fatalf("rankLANInterfaces len = %d (%v), want %d (%v)", len(got), got, len(tc.want), tc.want)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Fatalf("rankLANInterfaces[%d] = %q, want %q (full=%v)", i, got[i], tc.want[i], got)
+				}
+			}
+		})
 	}
 }

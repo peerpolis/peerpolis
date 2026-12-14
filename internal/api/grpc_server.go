@@ -1959,11 +1959,21 @@ func (s *GRPCServer) RegisterCastStream(_ context.Context, req *pbv1.RegisterCas
 	if s.mediaServer == nil {
 		return nil, status.Error(codes.FailedPrecondition, "media server is disabled")
 	}
-	path, expires, err := s.mediaServer.RegisterCastStream(req.GetStreamUrl(), req.GetContentType(), 0)
+	path, artPath, expires, err := s.mediaServer.RegisterCastStreamWithArt(
+		req.GetStreamUrl(),
+		req.GetContentType(),
+		0,
+		req.GetArtBytes(),
+		req.GetArtMime(),
+	)
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	return &pbv1.RegisterCastStreamResponse{Path: path, ExpiresAtUnix: expires.Unix()}, nil
+	return &pbv1.RegisterCastStreamResponse{
+		Path:          path,
+		ExpiresAtUnix: expires.Unix(),
+		ArtPath:       artPath,
+	}, nil
 }
 
 func (s *GRPCServer) GetMediaServerInfo(_ context.Context, _ *pbv1.GetMediaServerInfoRequest) (*pbv1.GetMediaServerInfoResponse, error) {

@@ -147,6 +147,19 @@ func (s *MediaServer) handleArt(w http.ResponseWriter, r *http.Request) {
 		s.servePlaceholderArt(w, r)
 		return
 	}
+	if strings.HasPrefix(id, "tr") {
+		item, err := s.lib.TrackByObjectID(r.Context(), id)
+		if err != nil || item == nil {
+			s.servePlaceholderArt(w, r)
+			return
+		}
+		group, gerr := s.lib.AlbumByObjectID(r.Context(), library.AlbumObjectID(item.AlbumArtist, item.Album))
+		if gerr != nil {
+			group = library.AlbumGroup{AlbumArtist: item.AlbumArtist, Album: item.Album}
+		}
+		s.serveAlbumArtHTTP(w, r, group)
+		return
+	}
 	group, err := s.lib.AlbumByObjectID(r.Context(), id)
 	if err != nil {
 		s.servePlaceholderArt(w, r)
@@ -241,6 +254,19 @@ func (s *MediaServer) findAlbumArt(r *http.Request, group library.AlbumGroup) (s
 	return "", "", "", time.Time{}, 0, false
 }
 
+// sniffImageMimeBytes validates the real image format by magic bytes.
+func sniffImageMimeBytes(magic []byte) (string, bool) {
+	switch {
+	case len(magic) >= 3 && magic[0] == 0xFF && magic[1] == 0xD8 && magic[2] == 0xFF:
+		return "image/jpeg", true
+	case len(magic) >= 8 && bytes.Equal(magic[:8], []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}):
+		return "image/png", true
+	case len(magic) >= 12 && bytes.Equal(magic[:4], []byte("RIFF")) && bytes.Equal(magic[8:12], []byte("WEBP")):
+		return "image/webp", true
+	}
+	return "", false
+}
+
 // sniffImageMime validates the real image format by magic bytes; a renamed .jpg
 // therefore never becomes an arbitrary file read.
 func sniffImageMime(abs string) (string, bool) {
@@ -251,18 +277,10 @@ func sniffImageMime(abs string) (string, bool) {
 	defer func() { _ = f.Close() }()
 	var magic [12]byte
 	n, err := io.ReadFull(f, magic[:])
-	if err != nil && n < 4 {
+	if err != nil && n < 3 {
 		return "", false
 	}
-	switch {
-	case n >= 3 && magic[0] == 0xFF && magic[1] == 0xD8 && magic[2] == 0xFF:
-		return "image/jpeg", true
-	case n >= 8 && bytes.Equal(magic[:8], []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}):
-		return "image/png", true
-	case n >= 12 && bytes.Equal(magic[:4], []byte("RIFF")) && bytes.Equal(magic[8:12], []byte("WEBP")):
-		return "image/webp", true
-	}
-	return "", false
+	return sniffImageMimeBytes(magic[:n])
 }
 
 // servePlaceholderArt serves the deterministic placeholder PNG.

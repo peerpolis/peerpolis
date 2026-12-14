@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -182,6 +183,8 @@ type MediaServer struct {
 	streamBase  string
 	castMu      sync.Mutex
 	castStreams map[string]castStreamEntry
+	castArt     map[string]castArtEntry
+	castArtSeq  uint64
 	castClient  *http.Client
 	stall       time.Duration
 	clock       func() time.Time
@@ -233,8 +236,17 @@ func NewMediaServer(opts MediaServerOptions) (*MediaServer, error) {
 		bind:        bind,
 		streamBase:  streamBase,
 		castStreams: make(map[string]castStreamEntry),
+		castArt:     make(map[string]castArtEntry),
 		castClient: &http.Client{
-			Timeout: 30 * time.Second,
+			Timeout: 0,
+			Transport: &http.Transport{
+				Proxy: nil,
+				DialContext: (&net.Dialer{
+					Timeout: 5 * time.Second,
+				}).DialContext,
+				ResponseHeaderTimeout: 15 * time.Second,
+				DisableCompression:    true,
+			},
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -298,6 +310,7 @@ func NewMediaServer(opts MediaServerOptions) (*MediaServer, error) {
 	mux.HandleFunc("/dlna/ctl/", s.handleControl)
 	mux.HandleFunc("/media/", s.handleMedia)
 	mux.HandleFunc("/cast/", s.handleCastStream)
+	mux.HandleFunc("/cast-art/", s.handleCastArt)
 	mux.HandleFunc("/art/", s.handleArt)
 	mux.HandleFunc("/rest/", s.handleSubsonic)
 	s.server = &http.Server{
@@ -362,7 +375,87 @@ func (s *MediaServer) SubsonicBaseURL() string {
 	return ""
 }
 
-// LANURLs returns one http://<lan-ip>:<port> URL per non-loopback IPv4 interface.
+// lanIfaceCandidate represents one candidate non-loopback IPv4 interface for
+// LAN URL advertisement.
+type lanIfaceCandidate struct {
+	Name string
+	IP   string
+}
+
+// isVirtualInterfaceName reports whether name matches a container bridge,
+// hypervisor bridge, or VPN/tunnel interface that should rank behind physical
+// LAN interfaces.
+func isVirtualInterfaceName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	for _, prefix := range []string{
+		"docker",
+		"virbr",
+		"br-",
+		"veth",
+		"cni",
+		"flannel",
+		"podman",
+		"tailscale",
+		"wg",
+		"tun",
+		"tap",
+		"utun",
+		"zt",
+		"lxc",
+		"lxd",
+		"vboxnet",
+		"vmnet",
+	} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// rankLANInterfaces orders candidate LAN interface IPs so physical/routable
+// interfaces precede virtual bridges and tunnels, with deterministic
+// tie-breaking and IP deduplication.
+func rankLANInterfaces(ifaces []lanIfaceCandidate) []string {
+	if len(ifaces) == 0 {
+		return nil
+	}
+	ranked := make([]lanIfaceCandidate, 0, len(ifaces))
+	for _, cand := range ifaces {
+		ip := strings.TrimSpace(cand.IP)
+		if ip == "" {
+			continue
+		}
+		ranked = append(ranked, lanIfaceCandidate{
+			Name: strings.TrimSpace(cand.Name),
+			IP:   ip,
+		})
+	}
+	sort.SliceStable(ranked, func(i, j int) bool {
+		vi := isVirtualInterfaceName(ranked[i].Name)
+		vj := isVirtualInterfaceName(ranked[j].Name)
+		if vi != vj {
+			return !vi
+		}
+		if ranked[i].Name != ranked[j].Name {
+			return ranked[i].Name < ranked[j].Name
+		}
+		return ranked[i].IP < ranked[j].IP
+	})
+	seen := make(map[string]struct{}, len(ranked))
+	out := make([]string, 0, len(ranked))
+	for _, cand := range ranked {
+		if _, dup := seen[cand.IP]; dup {
+			continue
+		}
+		seen[cand.IP] = struct{}{}
+		out = append(out, cand.IP)
+	}
+	return out
+}
+
+// LANURLs returns one http://<lan-ip>:<port> URL per non-loopback IPv4 interface,
+// ranking physical LAN interfaces ahead of virtual bridges and tunnels.
 // It is empty when the listener is bound to loopback or a specific LAN address is
 // already known (then it contains exactly that address).
 func (s *MediaServer) LANURLs() []string {
@@ -380,27 +473,38 @@ func (s *MediaServer) LANURLs() []string {
 		}
 		return nil
 	}
-	seen := make(map[string]struct{}, 4)
-	var out []string
-	addrs, aerr := net.InterfaceAddrs()
-	if aerr != nil {
+	ifaces, ierr := net.Interfaces()
+	if ierr != nil {
 		return nil
 	}
-	for _, addr := range addrs {
-		ipNet, ok := addr.(*net.IPNet)
-		if !ok || ipNet.IP == nil {
+	var candidates []lanIfaceCandidate
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		ip := ipNet.IP.To4()
-		if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+		addrs, aerr := iface.Addrs()
+		if aerr != nil {
 			continue
 		}
-		url := "http://" + net.JoinHostPort(ip.String(), port)
-		if _, dup := seen[url]; dup {
-			continue
+		for _, addr := range addrs {
+			ipNet, ok := addr.(*net.IPNet)
+			if !ok || ipNet.IP == nil {
+				continue
+			}
+			ip := ipNet.IP.To4()
+			if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+				continue
+			}
+			candidates = append(candidates, lanIfaceCandidate{
+				Name: iface.Name,
+				IP:   ip.String(),
+			})
 		}
-		seen[url] = struct{}{}
-		out = append(out, url)
+	}
+	ips := rankLANInterfaces(candidates)
+	out := make([]string, 0, len(ips))
+	for _, ip := range ips {
+		out = append(out, "http://"+net.JoinHostPort(ip, port))
 	}
 	return out
 }
@@ -511,9 +615,9 @@ func (s *MediaServer) guard(next http.Handler) http.Handler {
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/rest/"):
 			s.counters.requestsSubsonic.Add(1)
-		case strings.HasPrefix(r.URL.Path, "/media/"):
+		case strings.HasPrefix(r.URL.Path, "/media/"), strings.HasPrefix(r.URL.Path, "/cast/"):
 			s.counters.requestsMedia.Add(1)
-		case strings.HasPrefix(r.URL.Path, "/art/"):
+		case strings.HasPrefix(r.URL.Path, "/art/"), strings.HasPrefix(r.URL.Path, "/cast-art/"):
 			s.counters.requestsArt.Add(1)
 		default:
 			s.counters.requestsDLNA.Add(1)

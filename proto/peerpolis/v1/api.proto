@@ -1708,11 +1708,14 @@ message RegisterCastStreamRequest {
   string stream_url = 1;
   string content_type = 2;
   int64 duration_ms = 3;
+  bytes art_bytes = 4;   // Optional JPEG/PNG/WebP cover bytes (<= 512 KiB, magic-byte validated)
+  string art_mime = 5;   // Optional advisory hint; server trusts magic bytes only
 }
 
 message RegisterCastStreamResponse {
   string path = 1;
   int64 expires_at_unix = 2;
+  string art_path = 3;   // Empty unless valid art_bytes were registered ("/cast-art/<token>")
 }
 
 message GetMediaServerInfoResponse {
