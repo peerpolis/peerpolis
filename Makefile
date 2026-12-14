@@ -6,7 +6,13 @@ COMMANDS := peerpolisd peerpolis-cli peerpolis-relay peerpolis-tui
 PLATFORMS := linux/amd64 linux/arm64 windows/amd64 darwin/arm64
 TEST_COUNT ?=
 
-.PHONY: proto proto-check version version-check verify-tooling version-check-test version-surfaces build bin test test-cold test-race test-race-cold fmt vet check clean cross-check chaos-test chaos-docker release-build verify verify-full hooks-install milestone-start milestone-status milestone-finish milestone-abort workflow-test
+# Shared build caches across sibling worktrees. Override explicitly only when a
+# truly isolated cache is required; per-milestone caches defeat reuse.
+BUILD_CACHE_ROOT ?= $(abspath ..)
+GOCACHE ?= $(BUILD_CACHE_ROOT)/.gocache
+export GOCACHE
+
+.PHONY: proto proto-check version version-check verify-tooling version-check-test version-surfaces cache-status build bin test test-cold test-race test-race-cold fmt vet check clean cross-check chaos-test chaos-docker release-build verify verify-full hooks-install milestone-start milestone-status milestone-finish milestone-abort workflow-test
 
 proto:
 	@mkdir -p pkg/protocol/v1
@@ -23,6 +29,9 @@ version:
 
 version-check:
 	./scripts/version-check.sh
+
+cache-status:
+	./scripts/cache-status.sh
 
 verify-tooling:
 	./scripts/verify-tooling.sh

@@ -135,7 +135,7 @@ The repository ships versioned Git hooks in `.githooks/`. Install them once per 
 * **No `post-commit` hook:** commits, amends, and rebase replays do not build. Git fires `post-commit` once per replayed commit during a rebase (and on amend), which multiplies rebuilds for identical content; run `make verify` at milestone readiness instead.
 * **`make proto-check`** runs the same bindings/source comparison hermetically (temporary `protoc` output diffed against the tree) without writing. Use it in CI and during agent self-verification.
 * **Never bypass the gates** with `git commit --no-verify` unless a human explicitly asks; fix the root cause instead. `PEERPOLIS_SKIP_VERIFY_GATE=1` (skip the verification gate) and `PEERPOLIS_SKIP_POST_COMMIT_BUILD=1` (skip the landing build) are reserved for emergencies (e.g., a host without the toolchain) and must be reported.
-* If `GOCACHE` is not writable (sandbox/CI), the build script falls back to the repo-local `.gocache/` directory; `bin/` and `.gocache/` are gitignored.
+* The build uses a **shared workspace cache** (`../.gocache`, `../.ccache`) across sibling worktrees, so later milestones reuse compiled packages; `bin/` and cache directories are gitignored. Do not point `GOCACHE`/`CCACHE_DIR` at per-milestone directories. If `GOCACHE` is not writable (sandbox/CI), the build script falls back to the workspace cache.
 
 ### 4.2. Versioning & Release Hygiene (M15)
 
