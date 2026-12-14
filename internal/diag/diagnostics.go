@@ -267,6 +267,7 @@ type CollectorConfig struct {
 	NetworkControls NetworkControlsProvider
 	MediaServer     MediaServerTelemetryProvider
 	RemoteControl   RemoteControlTelemetryProvider
+	DisplayMetadata SwarmDisplayMetadataProvider
 	HeadlessSeedbox bool
 	MetricsAddrFunc func() string
 }
@@ -340,6 +341,8 @@ type Collector struct {
 	networkControls NetworkControlsProvider
 	mediaServer     MediaServerTelemetryProvider
 	remoteControl   RemoteControlTelemetryProvider
+	display         SwarmDisplayMetadataProvider
+	displayCache    *displayMetadataCache
 	headlessSeedbox bool
 	metricsAddrFunc func() string
 }
@@ -360,6 +363,8 @@ func NewCollector(cfg CollectorConfig) *Collector {
 		networkControls: cfg.NetworkControls,
 		mediaServer:     cfg.MediaServer,
 		remoteControl:   cfg.RemoteControl,
+		display:         cfg.DisplayMetadata,
+		displayCache:    newDisplayMetadataCache(),
 		headlessSeedbox: cfg.HeadlessSeedbox,
 		metricsAddrFunc: cfg.MetricsAddrFunc,
 	}
@@ -494,6 +499,9 @@ func (c *Collector) SnapshotPage(ctx context.Context, opts PageOptions) (*Diagno
 			}
 			return summaries[i].InfoHashV2Hex < summaries[j].InfoHashV2Hex
 		})
+		// M40: optional, best-effort display metadata for group/pool content the
+		// client cannot resolve. Never fails the snapshot.
+		c.attachSwarmDisplayMetadata(ctx, summaries)
 		snap.ActiveSwarms = summaries
 	}
 

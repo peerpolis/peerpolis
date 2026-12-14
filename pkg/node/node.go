@@ -770,6 +770,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		Storage:         &storageTelemetryAdapter{gc: storageGC, repo: n.repo},
 		Library:         &libraryTelemetryAdapter{node: n},
 		YouTube:         &youtubeTelemetryAdapter{node: n},
+		DisplayMetadata: n.repo,
 		HeadlessSeedbox: headlessSeedbox,
 		MetricsAddrFunc: n.MetricsAddr,
 	})

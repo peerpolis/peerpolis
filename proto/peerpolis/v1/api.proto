@@ -1307,6 +1307,17 @@ message SwarmBottleneckSummary {
   uint64 total_bytes = 11;
   uint64 completed_bytes = 12;
   string bottleneck = 13; // "healthy", "no_seeders", "no_peers", "upload_throttled", "download_throttled", "stalled"
+
+  // Core M40: bounded display metadata for group/pool content the client cannot
+  // resolve from its own index. Values are copied only from the already-published
+  // ContentManifest of this exact (group_id, info_hash_v2) pair. Display only:
+  // never used for navigation, identification, authorization, "Open album" or
+  // playback. "" means unavailable; it is never a placeholder or a partial value.
+  string display_title = 14;  // manifest title, else single-file title tag, else album tag
+  string display_artist = 15; // unanimous FileEntry.tags["artist"]; "" on missing/conflict
+  string display_album = 16;  // unanimous FileEntry.tags["album"]; "" on missing/conflict
+  // Field 17 is intentionally unused in M40; a future provenance field must be
+  // named display_metadata_source and registered separately.
 }
 
 // Milestone 17: Connection & Tracker Diagnostics Telemetry

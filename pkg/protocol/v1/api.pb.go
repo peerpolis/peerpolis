@@ -11226,8 +11226,16 @@ type SwarmBottleneckSummary struct {
 	TotalBytes       uint64                 `protobuf:"varint,11,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"`
 	CompletedBytes   uint64                 `protobuf:"varint,12,opt,name=completed_bytes,json=completedBytes,proto3" json:"completed_bytes,omitempty"`
 	Bottleneck       string                 `protobuf:"bytes,13,opt,name=bottleneck,proto3" json:"bottleneck,omitempty"` // "healthy", "no_seeders", "no_peers", "upload_throttled", "download_throttled", "stalled"
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Core M40: bounded display metadata for group/pool content the client cannot
+	// resolve from its own index. Values are copied only from the already-published
+	// ContentManifest of this exact (group_id, info_hash_v2) pair. Display only:
+	// never used for navigation, identification, authorization, "Open album" or
+	// playback. "" means unavailable; it is never a placeholder or a partial value.
+	DisplayTitle  string `protobuf:"bytes,14,opt,name=display_title,json=displayTitle,proto3" json:"display_title,omitempty"`    // manifest title, else single-file title tag, else album tag
+	DisplayArtist string `protobuf:"bytes,15,opt,name=display_artist,json=displayArtist,proto3" json:"display_artist,omitempty"` // unanimous FileEntry.tags["artist"]; "" on missing/conflict
+	DisplayAlbum  string `protobuf:"bytes,16,opt,name=display_album,json=displayAlbum,proto3" json:"display_album,omitempty"`    // unanimous FileEntry.tags["album"]; "" on missing/conflict
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SwarmBottleneckSummary) Reset() {
@@ -11347,6 +11355,27 @@ func (x *SwarmBottleneckSummary) GetCompletedBytes() uint64 {
 func (x *SwarmBottleneckSummary) GetBottleneck() string {
 	if x != nil {
 		return x.Bottleneck
+	}
+	return ""
+}
+
+func (x *SwarmBottleneckSummary) GetDisplayTitle() string {
+	if x != nil {
+		return x.DisplayTitle
+	}
+	return ""
+}
+
+func (x *SwarmBottleneckSummary) GetDisplayArtist() string {
+	if x != nil {
+		return x.DisplayArtist
+	}
+	return ""
+}
+
+func (x *SwarmBottleneckSummary) GetDisplayAlbum() string {
+	if x != nil {
+		return x.DisplayAlbum
 	}
 	return ""
 }
@@ -32081,7 +32110,7 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\fmax_age_days\x18\x01 \x01(\rR\n" +
 	"maxAgeDays\"a\n" +
 	" GetLibraryInventoryStateResponse\x12=\n" +
-	"\x06states\x18\x01 \x03(\v2%.peerpolis.v1.LibraryInventoryStateV1R\x06states\"\xa9\x04\n" +
+	"\x06states\x18\x01 \x03(\v2%.peerpolis.v1.LibraryInventoryStateV1R\x06states\"\x9a\x05\n" +
 	"\x16SwarmBottleneckSummary\x12\x19\n" +
 	"\bgroup_id\x18\x01 \x01(\tR\agroupId\x12'\n" +
 	"\x10info_hash_v2_hex\x18\x02 \x01(\tR\rinfoHashV2Hex\x12H\n" +
@@ -32099,7 +32128,10 @@ const file_peerpolis_v1_api_proto_rawDesc = "" +
 	"\x0fcompleted_bytes\x18\f \x01(\x04R\x0ecompletedBytes\x12\x1e\n" +
 	"\n" +
 	"bottleneck\x18\r \x01(\tR\n" +
-	"bottleneck\"\xc3\x01\n" +
+	"bottleneck\x12#\n" +
+	"\rdisplay_title\x18\x0e \x01(\tR\fdisplayTitle\x12%\n" +
+	"\x0edisplay_artist\x18\x0f \x01(\tR\rdisplayArtist\x12#\n" +
+	"\rdisplay_album\x18\x10 \x01(\tR\fdisplayAlbum\"\xc3\x01\n" +
 	"\x15GetDiagnosticsRequest\x12-\n" +
 	"\x12connections_offset\x18\x01 \x01(\rR\x11connectionsOffset\x12+\n" +
 	"\x11connections_limit\x18\x02 \x01(\rR\x10connectionsLimit\x12'\n" +

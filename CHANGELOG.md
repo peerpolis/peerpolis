@@ -5,6 +5,43 @@ All notable changes to PeerPolis Core are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.63.0] - 2026-12-13
+
+### Milestone
+
+- [Core M40 — Swarm Bottleneck Display Metadata](SPEC.md#milestone-40-core-repo-swarm-bottleneck-display-metadata)
+
+### Added
+
+- Additive `display_title`, `display_artist` and `display_album` on
+  `SwarmBottleneckSummary` (fields 14-16). They are display-only hints for
+  group/pool content the client index cannot resolve: no MBID, no navigation and
+  no "Open album" capability; an older daemon leaves them empty.
+- Values come only from the already-published `ContentManifest` of the exact
+  `(group_id, info_hash_v2)` pair (`MANIFEST_PUBLISH` or `CHANNEL_RELEASE`):
+  `ContentManifest.title`, then a single-file `tags["title"]`, then a multi-file
+  unanimous `tags["album"]`; artist and album require unanimous tags. The library
+  album sidecar is not a source.
+- One bounded batch lookup per diagnostics snapshot (`ORDER BY rowid DESC
+  LIMIT 256`, at most 8 groups and 64 swarms, 250 ms budget) with a bounded
+  positive/negative TTL cache, so no per-swarm query or N+1 lookup is added.
+- Every value is redacted: paths (including `/`, `\`, `~`), URLs, magnet/file
+  schemes, control/bidi characters, hash- and filename-shaped values and values
+  over 120 runes/512 bytes are omitted. Fields are filled only when the manifest
+  visibility matches the running swarm's visibility and plane; mismatches and
+  ineligible swarms stay empty.
+
+### Verification
+
+- `TestM40SwarmBottleneckDisplayFields`,
+  `TestM40DisplayFieldsBoundedAndRedacted`,
+  `TestM40DisplayMetadataVisibilityMatrix`,
+  `TestM40DisplayMetadataBatchAndCache`, `TestM40ManifestBatchLookup`,
+  `TestM40ManifestBatchLookupBoundedAndCanceled`,
+  `TestM40GetDiagnosticsDisplayFields`, `TestM40SwarmBottleneckSummaryContract`;
+  `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`,
+  `make verify`.
+
 ## [0.62.0] - 2026-12-13
 
 ### Milestone
