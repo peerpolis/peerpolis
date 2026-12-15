@@ -142,6 +142,8 @@ func (z *ZipRange) OpenMember(name string) (io.ReadCloser, error) {
 }
 
 // FetchMember streams one member into dst, enforcing the per-file cap and CRC.
+// Bytes are written to a unique temp file next to dst, size-checked, synced and
+// atomically renamed so a failed extraction never leaves a truncated dst.
 func (z *ZipRange) FetchMember(ctx context.Context, name, dst string) (ZipRangeMember, error) {
 	rc, err := z.OpenMember(name)
 	if err != nil {
@@ -151,36 +153,62 @@ func (z *ZipRange) FetchMember(ctx context.Context, name, dst string) (ZipRangeM
 	if err := ctx.Err(); err != nil {
 		return ZipRangeMember{}, err
 	}
+	var member ZipRangeMember
+	found := false
+	for _, m := range z.members {
+		if m.Name == name {
+			member = m
+			found = true
+			break
+		}
+	}
+	if !found {
+		return ZipRangeMember{}, fmt.Errorf("%w: %q", ErrZipMemberNotFound, name)
+	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
 		return ZipRangeMember{}, err
 	}
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o640)
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".zip-extract-*.tmp")
 	if err != nil {
 		return ZipRangeMember{}, err
 	}
-	written, cerr := io.Copy(out, io.LimitReader(rc, z.caps.MaxFileBytes+1))
-	closeErr := out.Close()
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	_ = tmp.Chmod(0o640)
+	written, cerr := io.Copy(tmp, io.LimitReader(rc, z.caps.MaxFileBytes+1))
 	if cerr != nil {
-		_ = os.Remove(dst)
+		_ = tmp.Close()
 		if errors.Is(cerr, zip.ErrChecksum) {
 			return ZipRangeMember{}, fmt.Errorf("%w: %q", ErrZipMemberChecksumMismatch, name)
 		}
 		return ZipRangeMember{}, cerr
 	}
-	if closeErr != nil {
-		_ = os.Remove(dst)
-		return ZipRangeMember{}, closeErr
-	}
 	if written > z.caps.MaxFileBytes {
-		_ = os.Remove(dst)
+		_ = tmp.Close()
 		return ZipRangeMember{}, fmt.Errorf("%w: %q", ErrZipRangeTooLarge, name)
 	}
-	for _, m := range z.members {
-		if m.Name == name {
-			return m, nil
-		}
+	if member.SizeBytes >= 0 && written != member.SizeBytes {
+		_ = tmp.Close()
+		return ZipRangeMember{}, fmt.Errorf("%w: %q: wrote %d of %d bytes",
+			ErrZipMemberChecksumMismatch, name, written, member.SizeBytes)
 	}
-	return ZipRangeMember{}, fmt.Errorf("%w: %q", ErrZipMemberNotFound, name)
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return ZipRangeMember{}, err
+	}
+	if err := tmp.Close(); err != nil {
+		return ZipRangeMember{}, err
+	}
+	if err := os.Rename(tmpPath, dst); err != nil {
+		return ZipRangeMember{}, err
+	}
+	cleanup = false
+	return member, nil
 }
 
 // Close releases the range reader.

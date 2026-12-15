@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -64,11 +65,47 @@ type Config struct {
 	Burst         int
 }
 
+type destLockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
 // Client is a hardened external HTTP client.
 type Client struct {
 	cfg     Config
 	client  *http.Client
 	limiter *rate.Limiter
+
+	destMu    sync.Mutex
+	destLocks map[string]*destLockEntry
+}
+
+// lockDest serializes downloads targeting the same canonical destination path.
+// The returned function releases the lock and reference-counted entry.
+func (c *Client) lockDest(dest string) func() {
+	key := filepath.Clean(dest)
+	c.destMu.Lock()
+	if c.destLocks == nil {
+		c.destLocks = make(map[string]*destLockEntry)
+	}
+	entry := c.destLocks[key]
+	if entry == nil {
+		entry = &destLockEntry{}
+		c.destLocks[key] = entry
+	}
+	entry.refs++
+	c.destMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		c.destMu.Lock()
+		entry.refs--
+		if entry.refs == 0 && c.destLocks[key] == entry {
+			delete(c.destLocks, key)
+		}
+		c.destMu.Unlock()
+	}
 }
 
 // Probe is a lightweight HEAD/Range probe result.
@@ -332,6 +369,8 @@ func (c *Client) Download(ctx context.Context, req DownloadRequest) (DownloadRes
 	if strings.TrimSpace(req.DestPath) == "" {
 		return DownloadResult{}, errors.New("httpsource: empty destination")
 	}
+	unlockDest := c.lockDest(req.DestPath)
+	defer unlockDest()
 	maxBytes := req.MaxBytes
 	if maxBytes == 0 {
 		maxBytes = c.cfg.MaxBytes
@@ -406,6 +445,22 @@ func (c *Client) Download(ctx context.Context, req DownloadRequest) (DownloadRes
 	default:
 		return DownloadResult{}, fmt.Errorf("httpsource: download %s: HTTP %d", redactURL(req.URL), resp.StatusCode)
 	}
+	expectedSize := req.ExpectedSize
+	if expectedSize == 0 {
+		switch resp.StatusCode {
+		case http.StatusPartialContent:
+			if _, total, ok := parseContentRange(resp.Header.Get("Content-Range")); ok && total > 0 {
+				expectedSize = uint64(total)
+			}
+		case http.StatusOK:
+			if resp.ContentLength > 0 {
+				expectedSize = uint64(resp.ContentLength)
+			}
+		}
+		if expectedSize == 0 && probe.Size > 0 {
+			expectedSize = probe.Size
+		}
+	}
 	f, err := os.OpenFile(part, os.O_CREATE|os.O_WRONLY, 0o640)
 	if err != nil {
 		return DownloadResult{}, fmt.Errorf("httpsource: open part: %w", err)
@@ -447,10 +502,17 @@ func (c *Client) Download(ctx context.Context, req DownloadRequest) (DownloadRes
 			}
 		}
 		if readErr == io.EOF {
+			if expectedSize > 0 && written != expectedSize {
+				_ = f.Close()
+				return DownloadResult{}, fmt.Errorf("%w: downloaded %d of %d bytes", ErrSizeMismatch, written, expectedSize)
+			}
 			break
 		}
 		if readErr != nil {
 			_ = f.Close()
+			if errors.Is(readErr, io.ErrUnexpectedEOF) && expectedSize > 0 && written != expectedSize {
+				return DownloadResult{}, fmt.Errorf("%w: downloaded %d of %d bytes", ErrSizeMismatch, written, expectedSize)
+			}
 			return DownloadResult{}, fmt.Errorf("httpsource: read body: %w", readErr)
 		}
 		if err := ctx.Err(); err != nil {

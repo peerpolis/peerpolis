@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/peerpolis/peerpolis/internal/indexer"
 	"github.com/peerpolis/peerpolis/internal/library"
@@ -906,6 +907,83 @@ func (e *SwarmEngine) PromotionEnabled() bool {
 	return fp != nil && fp.currentPolicy().Enabled
 }
 
+// externalCandidateSwarm resolves the live external swarm (if any) that owns a
+// promoted external-transfer candidate. The file index is derived from the
+// deterministic "external:<hash>:<index>" transfer id.
+func (e *SwarmEngine) externalCandidateSwarm(cand FillPromotionCandidate) (*externalSwarm, int) {
+	if e == nil || cand.Origin != library.OriginExternal {
+		return nil, -1
+	}
+	idx := -1
+	if strings.HasPrefix(cand.TransferID, "external:") {
+		if sep := strings.LastIndexByte(cand.TransferID, ':'); sep > len("external:") {
+			if n, err := strconv.Atoi(cand.TransferID[sep+1:]); err == nil {
+				idx = n
+			}
+		}
+	}
+	if idx < 0 {
+		return nil, -1
+	}
+	key := strings.ToLower(strings.TrimSpace(cand.ReleaseKey))
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	es := e.externalSwarms[key]
+	if es == nil {
+		if canon := e.externalAliases[key]; canon != "" {
+			es = e.externalSwarms[canon]
+		}
+	}
+	if es == nil {
+		cleanStaging := ""
+		if cand.StagingPath != "" {
+			cleanStaging = filepath.Clean(cand.StagingPath)
+		}
+		for _, candidate := range e.externalSwarms {
+			if candidate == nil {
+				continue
+			}
+			if strings.EqualFold(candidate.canonicalHash, key) {
+				es = candidate
+				break
+			}
+			if cleanStaging != "" && candidate.streamCacheDir != "" {
+				root := filepath.Clean(candidate.streamCacheDir)
+				if strings.HasPrefix(cleanStaging, root+string(filepath.Separator)) {
+					es = candidate
+					break
+				}
+			}
+		}
+	}
+	return es, idx
+}
+
+// checkExternalCandidateIntegrity re-verifies the on-disk piece hashes for a
+// synchronous external promotion while the source torrent is still attached.
+func (e *SwarmEngine) checkExternalCandidateIntegrity(ctx context.Context, cand FillPromotionCandidate) *FillPromotionResult {
+	es, idx := e.externalCandidateSwarm(cand)
+	if es == nil || idx < 0 || es.torrent == nil {
+		return nil
+	}
+	select {
+	case <-es.torrent.Closed():
+		// Torrent handles are already released (deferred teardown); integrity was
+		// verified before drop in externalCompletedCandidates.
+		return nil
+	default:
+	}
+	files := es.torrent.Files()
+	if idx < 0 || idx >= len(files) || files[idx] == nil || isPaddingFile(files[idx]) {
+		return nil
+	}
+	if verifyExternalFileOnDisk(ctx, es.torrent, files[idx]) {
+		return nil
+	}
+	e.recordExternalIntegrityFailure(es, idx)
+	return &FillPromotionResult{Status: "failed", Reason: "integrity_check_failed"}
+}
+
 // PromoteVerifiedFill synchronously promotes one verified fill. It links the live
 // staging inode into library staging (never renaming the live file) and is safe
 // while the transfer is still seeding.
@@ -916,6 +994,9 @@ func (e *SwarmEngine) PromoteVerifiedFill(ctx context.Context, cand FillPromotio
 			e.ensurePromotionMetrics().RecordSkip("promotion_not_configured")
 		}
 		return FillPromotionResult{Status: "skipped", Reason: "promotion_not_configured"}
+	}
+	if failed := e.checkExternalCandidateIntegrity(ctx, cand); failed != nil {
+		return *failed
 	}
 	return fp.promote(ctx, cand, false)
 }
@@ -930,6 +1011,9 @@ func (e *SwarmEngine) PromoteVerifiedFillDeferred(ctx context.Context, cand Fill
 			e.ensurePromotionMetrics().RecordSkip("promotion_not_configured")
 		}
 		return FillPromotionResult{Status: "skipped", Reason: "promotion_not_configured"}
+	}
+	if failed := e.checkExternalCandidateIntegrity(ctx, cand); failed != nil {
+		return *failed
 	}
 	return fp.promote(ctx, cand, true)
 }
@@ -989,15 +1073,68 @@ func (e *SwarmEngine) waitPromotionClaim(ctx context.Context, dir string, timeou
 	}
 }
 
-// externalCompletedFileIndexes returns file indexes that are fully downloaded (and
-// therefore piece-hash verified by the client), padding excluded, excluding files
-// already promoted into the library.
+// verifyExternalFileOnDisk re-hashes every on-disk piece covering tf while the
+// torrent is still attached. A failed verification marks the piece incomplete
+// in anacrolix/torrent so peers can re-fetch it instead of promoting bad bytes.
+func verifyExternalFileOnDisk(ctx context.Context, t *torrent.Torrent, tf *torrent.File) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if t == nil || tf == nil || t.Info() == nil || tf.Length() <= 0 {
+		return false
+	}
+	info := t.Info()
+	if info.PieceLength <= 0 {
+		return false
+	}
+	begin := tf.BeginPieceIndex()
+	end := tf.EndPieceIndex()
+	if end < begin {
+		return false
+	}
+	for pi := begin; pi < end; pi++ {
+		if err := ctx.Err(); err != nil {
+			return false
+		}
+		if err := t.Piece(pi).VerifyDataContext(ctx); err != nil {
+			return false
+		}
+		if !t.PieceState(pi).Complete {
+			return false
+		}
+	}
+	return true
+}
+
+func (e *SwarmEngine) recordExternalIntegrityFailure(es *externalSwarm, fileIndex int) {
+	if e == nil || es == nil {
+		return
+	}
+	const reason = "integrity_check_failed"
+	if m := e.ensurePromotionMetrics(); m != nil {
+		m.RecordFailure(reason)
+	}
+	transferID := "external:" + es.canonicalHash + ":" + strconv.Itoa(fileIndex)
+	if fp := e.promotionService(); fp != nil {
+		fp.recordOutcome(transferID, FillPromotionResult{Status: "failed", Reason: reason})
+	}
+	if e.logger != nil {
+		e.logger.Warn("external fill on-disk integrity verification failed; promotion aborted",
+			"info_hash", es.canonicalHash, "file_index", fileIndex, "reason", reason)
+	}
+}
+
+// externalCompletedFileIndexes returns file indexes that are fully downloaded and
+// re-verified on disk, padding excluded, excluding files already promoted into the
+// library.
 func (e *SwarmEngine) externalCompletedFileIndexes(es *externalSwarm) []int {
 	if e == nil || es == nil || es.torrent == nil || es.torrent.Info() == nil {
 		return nil
 	}
 	files := es.torrent.Files()
 	var out []int
+	verifyCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	for idx, tf := range files {
 		if tf == nil || isPaddingFile(tf) || tf.Length() <= 0 {
 			continue
@@ -1009,6 +1146,10 @@ func (e *SwarmEngine) externalCompletedFileIndexes(es *externalSwarm) []int {
 		_, promoted := es.promotedFiles[idx]
 		e.mu.RUnlock()
 		if promoted {
+			continue
+		}
+		if !verifyExternalFileOnDisk(verifyCtx, es.torrent, tf) {
+			e.recordExternalIntegrityFailure(es, idx)
 			continue
 		}
 		out = append(out, idx)

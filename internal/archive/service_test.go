@@ -19,7 +19,7 @@ import (
 )
 
 func TestArchiveServiceHTTPDownloadImportsToLibrary(t *testing.T) {
-	payload := []byte("fake flac bytes for archive service test")
+	payload := []byte("fLaC flac bytes for archive service test")
 	mux := http.NewServeMux()
 	mux.HandleFunc("/metadata/svc-item-1000", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -208,8 +208,8 @@ func TestEnsureAutoCacheCapacityEvictsOldestPins(t *testing.T) {
 			t.Fatalf("ingest %s: %+v err=%v", name, rep, ierr)
 		}
 	}
-	add("t1", "a.flac", []byte("aaaaaa"))
-	add("t2", "b.flac", []byte("bbbbbb"))
+	add("t1", "a.flac", []byte("fLaCaa"))
+	add("t2", "b.flac", []byte("fLaCbb"))
 	cfg := config.DefaultConfig().Archive
 	cfg.AutoCacheEnabled = true
 	cfg.AutoCacheMaxTotalBytes = 10
@@ -262,8 +262,8 @@ func TestEnsureAutoCacheCapacityUsesInjectedLiveBudget(t *testing.T) {
 			t.Fatalf("ingest %s: %+v err=%v", name, rep, ierr)
 		}
 	}
-	add("t1", "a.flac", []byte("aaaaaa")) // 6 bytes
-	add("t2", "b.flac", []byte("bbbbbb")) // 6 bytes
+	add("t1", "a.flac", []byte("fLaCaa")) // 6 bytes
+	add("t2", "b.flac", []byte("fLaCbb")) // 6 bytes
 
 	cfg := config.DefaultConfig().Archive
 	cfg.AutoCacheEnabled = true
@@ -304,7 +304,7 @@ func TestEnsureAutoCacheCapacityUsesInjectedLiveBudget(t *testing.T) {
 }
 
 func TestArchiveServiceStartDownloadUsesLiveAutoCacheBudget(t *testing.T) {
-	payload := []byte("0123456789abcdef0123456789abcdef") // 32 bytes
+	payload := []byte("fLaC456789abcdef0123456789abcdef") // 32 bytes
 	mux := http.NewServeMux()
 	mux.HandleFunc("/metadata/live-budget-item", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{

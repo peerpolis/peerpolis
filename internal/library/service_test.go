@@ -1,6 +1,7 @@
 package library
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,8 +13,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anacrolix/torrent/merkle"
 	"github.com/peerpolis/peerpolis/internal/storage"
 )
+
+// validFLACMagicForTest gives tiny synthetic .flac fixtures a valid container
+// header while preserving their original length and content identity.
+func validFLACMagicForTest(name string, data []byte) []byte {
+	cp := append([]byte(nil), data...)
+	if strings.EqualFold(filepath.Ext(name), ".flac") && len(cp) >= 4 && !bytes.HasPrefix(cp, []byte("fLaC")) {
+		copy(cp[:4], "fLaC")
+	}
+	return cp
+}
+
+func testPiecesRootForBytes(data []byte) []byte {
+	h := merkle.NewHash()
+	_, _ = h.Write(data)
+	return append([]byte(nil), h.Sum(nil)...)
+}
 
 type libFixture struct {
 	t    *testing.T
@@ -51,6 +69,7 @@ func (f *libFixture) ctx() context.Context { return context.Background() }
 
 func (f *libFixture) stageFile(name string, data []byte) (string, string) {
 	f.t.Helper()
+	data = validFLACMagicForTest(name, data)
 	id := fmt.Sprintf("transfer-%03d", f.seq.Add(1))
 	st, err := f.svc.StageReserve(f.ctx(), StageHint{TransferID: id, Name: name, SizeBytes: int64(len(data))})
 	if err != nil {
@@ -263,7 +282,7 @@ func TestM19LegacyImportIdempotent(t *testing.T) {
 	f := newLibFixture(t)
 	legacyDir := t.TempDir()
 	srcPath := filepath.Join(legacyDir, "legacy-track.flac")
-	data := []byte("legacy offline bytes")
+	data := validFLACMagicForTest("legacy-track.flac", []byte("legacy offline bytes"))
 	if err := os.WriteFile(srcPath, data, 0o640); err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +319,8 @@ func TestM19LegacyImportIdempotent(t *testing.T) {
 
 func TestM19StagingPromotionAtomic(t *testing.T) {
 	f := newLibFixture(t)
-	id, staged := f.stageFile("atomic.flac", []byte("atomic reader bytes"))
+	atomicData := []byte("fLaCic reader bytes")
+	id, staged := f.stageFile("atomic.flac", atomicData)
 	reader, err := os.Open(staged)
 	if err != nil {
 		t.Fatal(err)
@@ -316,7 +336,7 @@ func TestM19StagingPromotionAtomic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open reader after rename: %v", err)
 	}
-	if string(data) != "atomic reader bytes" {
+	if string(data) != string(atomicData) {
 		t.Fatalf("reader saw %q", data)
 	}
 	if _, err := os.Stat(staged); !errors.Is(err, os.ErrNotExist) {

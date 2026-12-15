@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anacrolix/torrent/merkle"
 	"github.com/peerpolis/peerpolis/internal/api"
 	"github.com/peerpolis/peerpolis/internal/config"
 	"github.com/peerpolis/peerpolis/internal/library"
@@ -70,9 +71,24 @@ func newM19APIFixture(t *testing.T) *m19APIFixture {
 
 func (f *m19APIFixture) ctx() context.Context { return context.Background() }
 
+func apiTestAudioData(name string, data []byte) []byte {
+	cp := append([]byte(nil), data...)
+	if strings.EqualFold(filepath.Ext(name), ".flac") && len(cp) >= 4 && !bytes.HasPrefix(cp, []byte("fLaC")) {
+		copy(cp[:4], "fLaC")
+	}
+	return cp
+}
+
+func apiTestPiecesRoot(data []byte) []byte {
+	h := merkle.NewHash()
+	_, _ = h.Write(data)
+	return append([]byte(nil), h.Sum(nil)...)
+}
+
 // promote writes one file into a staging transfer and promotes it into the library.
 func (f *m19APIFixture) promote(data []byte, meta library.TrackMeta, src library.Source) *library.Item {
 	f.t.Helper()
+	data = apiTestAudioData(filepath.Base(src.RelPath), data)
 	stage, err := f.svc.StageReserve(f.ctx(), library.StageHint{
 		Name:      filepath.Base(src.RelPath),
 		SizeBytes: int64(len(data)),
@@ -320,7 +336,7 @@ func TestM19LibraryImportLegacy(t *testing.T) {
 		t.Fatalf("mkdir legacy dir: %v", err)
 	}
 	legacyPath := filepath.Join(legacyDir, "01 - Song.flac")
-	if err := os.WriteFile(legacyPath, []byte("legacy offline bytes"), 0o640); err != nil {
+	if err := os.WriteFile(legacyPath, apiTestAudioData("01 - Song.flac", []byte("legacy offline bytes")), 0o640); err != nil {
 		t.Fatalf("write legacy file: %v", err)
 	}
 
@@ -368,8 +384,8 @@ func TestM19LibraryResolveAndPinByInfoHash(t *testing.T) {
 	ctx := context.Background()
 	f := newM19APIFixture(t)
 
-	piecesRoot := bytes.Repeat([]byte{0x7A}, 32)
-	data := []byte("catalog backed content")
+	data := apiTestAudioData("track.flac", []byte("catalog backed content"))
+	piecesRoot := apiTestPiecesRoot(data)
 	item := f.promote(data,
 		library.TrackMeta{Artist: "Artist", Album: "Album", Title: "Track"},
 		library.Source{

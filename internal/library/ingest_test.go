@@ -19,6 +19,7 @@ func stageIngestBatch(t *testing.T, svc *Service, transferID string, files map[s
 		t.Fatalf("stage reserve %q: %v", transferID, err)
 	}
 	for rel, data := range files {
+		data = validFLACMagicForTest(rel, data)
 		abs := filepath.Join(stage.Dir, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(abs), 0o750); err != nil {
 			t.Fatalf("create staged dir for %q: %v", rel, err)
@@ -45,8 +46,8 @@ func ingestResultError(t *testing.T, res IngestResult, wantStatus string) string
 func TestIngestStagedImportsPinsAndDedupes(t *testing.T) {
 	f := newLibFixture(t)
 	ctx := f.ctx()
-	piecesRoot := bytes.Repeat([]byte{0x11}, 32)
 	firstBytes := []byte("first track bytes")
+	piecesRoot := testPiecesRootForBytes(validFLACMagicForTest("album/01 - One.flac", firstBytes))
 	files := map[string][]byte{
 		"album/01 - One.flac": firstBytes,
 		"album/02 - Two.flac": []byte("second track bytes, distinct"),

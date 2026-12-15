@@ -69,6 +69,9 @@ func m28Payload(size, seed int) []byte {
 	for i := range out {
 		out[i] = byte((i*17 + seed*31 + i/53 + 11) & 0xFF)
 	}
+	if len(out) >= 4 {
+		copy(out[:4], "fLaC")
+	}
 	return out
 }
 

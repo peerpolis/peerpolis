@@ -9,11 +9,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anacrolix/torrent/merkle"
 	"github.com/peerpolis/peerpolis/internal/config"
 	"github.com/peerpolis/peerpolis/internal/data"
 	"github.com/peerpolis/peerpolis/internal/library"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 )
+
+func nodeTestAudioPayload(seed string, n int) ([]byte, []byte) {
+	payload := bytes.Repeat([]byte(seed), n)
+	if len(payload) >= 4 {
+		copy(payload[:4], "fLaC")
+	}
+	h := merkle.NewHash()
+	_, _ = h.Write(payload)
+	return payload, append([]byte(nil), h.Sum(nil)...)
+}
 
 func TestM193NodeUnifiedAutoCacheBudgetAndLivePolicy(t *testing.T) {
 	n := newM16Node(t, func(cfg *Config) {
@@ -74,12 +85,11 @@ func TestM193NodeUnifiedAutoCacheBudgetAndLivePolicy(t *testing.T) {
 	}
 
 	// 2. Promote one 60-byte fill via SwarmEngine under the 100-byte budget.
-	p1 := bytes.Repeat([]byte("1"), 60)
+	p1, root1 := nodeTestAudioPayload("1", 60)
 	stage1 := filepath.Join(t.TempDir(), "fill1.bin")
 	if err := os.WriteFile(stage1, p1, 0o640); err != nil {
 		t.Fatalf("write fill1: %v", err)
 	}
-	root1 := sha256.Sum256([]byte("m193-root-1"))
 	hash1 := sha256.Sum256([]byte("m193-hash-1"))
 	res1 := n.swarmEngine.PromoteVerifiedFill(ctx, data.FillPromotionCandidate{
 		TransferID:  "m193-t1",
@@ -89,7 +99,7 @@ func TestM193NodeUnifiedAutoCacheBudgetAndLivePolicy(t *testing.T) {
 		TorrentName: "M193 Fill 1",
 		MIME:        "audio/flac",
 		SizeBytes:   int64(len(p1)),
-		PiecesRoot:  root1[:],
+		PiecesRoot:  root1,
 		InfoHashV2:  hash1[:],
 		ReleaseKey:  "m193-r1",
 	})
@@ -98,12 +108,11 @@ func TestM193NodeUnifiedAutoCacheBudgetAndLivePolicy(t *testing.T) {
 	}
 
 	// 3. Promote a second 60-byte fill: must evict the first under the 100-byte unified limit.
-	p2 := bytes.Repeat([]byte("2"), 60)
+	p2, root2 := nodeTestAudioPayload("2", 60)
 	stage2 := filepath.Join(t.TempDir(), "fill2.bin")
 	if err := os.WriteFile(stage2, p2, 0o640); err != nil {
 		t.Fatalf("write fill2: %v", err)
 	}
-	root2 := sha256.Sum256([]byte("m193-root-2"))
 	hash2 := sha256.Sum256([]byte("m193-hash-2"))
 	res2 := n.swarmEngine.PromoteVerifiedFill(ctx, data.FillPromotionCandidate{
 		TransferID:  "m193-t2",
@@ -113,7 +122,7 @@ func TestM193NodeUnifiedAutoCacheBudgetAndLivePolicy(t *testing.T) {
 		TorrentName: "M193 Fill 2",
 		MIME:        "audio/flac",
 		SizeBytes:   int64(len(p2)),
-		PiecesRoot:  root2[:],
+		PiecesRoot:  root2,
 		InfoHashV2:  hash2[:],
 		ReleaseKey:  "m193-r2",
 	})
@@ -164,12 +173,11 @@ func TestM193NodeUnifiedAutoCacheBudgetAndLivePolicy(t *testing.T) {
 	if n.swarmEngine.PromotionEnabled() {
 		t.Fatal("expected SwarmEngine.PromotionEnabled() == false after SetLibraryConfig")
 	}
-	p3 := bytes.Repeat([]byte("3"), 20)
+	p3, root3 := nodeTestAudioPayload("3", 20)
 	stage3 := filepath.Join(t.TempDir(), "fill3.bin")
 	if err := os.WriteFile(stage3, p3, 0o640); err != nil {
 		t.Fatalf("write fill3: %v", err)
 	}
-	root3 := sha256.Sum256([]byte("m193-root-3"))
 	hash3 := sha256.Sum256([]byte("m193-hash-3"))
 	res3 := n.swarmEngine.PromoteVerifiedFill(ctx, data.FillPromotionCandidate{
 		TransferID:  "m193-t3",
@@ -179,7 +187,7 @@ func TestM193NodeUnifiedAutoCacheBudgetAndLivePolicy(t *testing.T) {
 		TorrentName: "M193 Fill 3",
 		MIME:        "audio/flac",
 		SizeBytes:   int64(len(p3)),
-		PiecesRoot:  root3[:],
+		PiecesRoot:  root3,
 		InfoHashV2:  hash3[:],
 		ReleaseKey:  "m193-r3",
 	})
@@ -227,12 +235,11 @@ func TestM193NodeEnablePromotionLiveFromDisabledStartup(t *testing.T) {
 		t.Fatal("expected PromotionEnabled() == true after SetLibraryConfig")
 	}
 
-	payload := bytes.Repeat([]byte("Z"), 32)
+	payload, root := nodeTestAudioPayload("Z", 32)
 	stage := filepath.Join(t.TempDir(), "fill.bin")
 	if err := os.WriteFile(stage, payload, 0o640); err != nil {
 		t.Fatalf("write fill: %v", err)
 	}
-	root := sha256.Sum256([]byte("m193-enable-root"))
 	hash := sha256.Sum256([]byte("m193-enable-hash"))
 	res := n.swarmEngine.PromoteVerifiedFill(ctx, data.FillPromotionCandidate{
 		TransferID:  "m193-enable-t1",
@@ -242,7 +249,7 @@ func TestM193NodeEnablePromotionLiveFromDisabledStartup(t *testing.T) {
 		TorrentName: "M193 Live Enable",
 		MIME:        "audio/flac",
 		SizeBytes:   int64(len(payload)),
-		PiecesRoot:  root[:],
+		PiecesRoot:  root,
 		InfoHashV2:  hash[:],
 		ReleaseKey:  "m193-enable-r1",
 	})

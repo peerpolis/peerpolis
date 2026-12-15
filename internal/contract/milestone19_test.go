@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anacrolix/torrent/merkle"
 	ppcrypto "github.com/peerpolis/peerpolis/internal/crypto"
 	"github.com/peerpolis/peerpolis/internal/library"
 	"github.com/peerpolis/peerpolis/internal/storage"
@@ -128,19 +129,25 @@ func (f *m19Fixture) promoteTrack(t *testing.T, name string, seed string) (piece
 	}
 	stagedPath := filepath.Join(stage.Dir, name)
 	content := bytes.Repeat([]byte(seed), 64)
+	if len(content) >= 4 {
+		copy(content[:4], "fLaC")
+	}
 	if err := os.WriteFile(stagedPath, content, 0o640); err != nil {
 		t.Fatalf("write staged file: %v", err)
 	}
-	root := sha256.Sum256([]byte(seed))
+	h := merkle.NewHash()
+	_, _ = h.Write(content)
+	rootBytes := h.Sum(nil)
+	root := append([]byte(nil), rootBytes...)
 	item, err = f.lib.Promote(ctx, stage.TransferID, library.TrackMeta{
 		Artist: "Artist", Title: name, MIME: "audio/flac",
 	}, library.Source{
-		Kind: library.OriginTorrent, RelPath: name, PiecesRoot: root[:],
+		Kind: library.OriginTorrent, RelPath: name, PiecesRoot: root,
 	})
 	if err != nil {
 		t.Fatalf("Promote: %v", err)
 	}
-	return root[:], item
+	return root, item
 }
 
 func TestM19ReferenceLeaseSeedsLibraryPath(t *testing.T) {

@@ -453,6 +453,9 @@ func writeRandomFile(t *testing.T, path string, size int) ([]byte, [32]byte) {
 	if _, err := rand.Read(buf); err != nil {
 		t.Fatalf("rand.Read: %v", err)
 	}
+	if filepath.Ext(path) == ".flac" && len(buf) >= 4 {
+		copy(buf[:4], "fLaC")
+	}
 	if err := os.WriteFile(path, buf, 0o600); err != nil {
 		t.Fatalf("write %s: %v", path, err)
 	}

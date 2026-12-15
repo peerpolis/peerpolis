@@ -1,7 +1,6 @@
 package node
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -50,12 +49,11 @@ func TestM194NodeDiagnosticsAndMetricsEndToEnd(t *testing.T) {
 	}
 
 	// 2. Promote one 60-byte fill -> imported.
-	p1 := bytes.Repeat([]byte("M"), 60)
+	p1, root1 := nodeTestAudioPayload("M", 60)
 	s1 := filepath.Join(t.TempDir(), "f1.bin")
 	if err := os.WriteFile(s1, p1, 0o640); err != nil {
 		t.Fatalf("write f1: %v", err)
 	}
-	root1 := sha256.Sum256([]byte("m194-root-1"))
 	hash1 := sha256.Sum256([]byte("m194-hash-1"))
 	res1 := n.swarmEngine.PromoteVerifiedFill(ctx, data.FillPromotionCandidate{
 		TransferID:  "m194-t1",
@@ -65,7 +63,7 @@ func TestM194NodeDiagnosticsAndMetricsEndToEnd(t *testing.T) {
 		TorrentName: "M194 Album",
 		MIME:        "audio/flac",
 		SizeBytes:   int64(len(p1)),
-		PiecesRoot:  root1[:],
+		PiecesRoot:  root1,
 		InfoHashV2:  hash1[:],
 		ReleaseKey:  "m194-r1",
 	})
@@ -74,12 +72,11 @@ func TestM194NodeDiagnosticsAndMetricsEndToEnd(t *testing.T) {
 	}
 
 	// 3. Skip one fill over file_cap (90 > 80).
-	pBig := bytes.Repeat([]byte("B"), 90)
+	pBig, rootBig := nodeTestAudioPayload("B", 90)
 	sBig := filepath.Join(t.TempDir(), "big.bin")
 	if err := os.WriteFile(sBig, pBig, 0o640); err != nil {
 		t.Fatalf("write big: %v", err)
 	}
-	rootBig := sha256.Sum256([]byte("m194-root-big"))
 	hashBig := sha256.Sum256([]byte("m194-hash-big"))
 	resBig := n.swarmEngine.PromoteVerifiedFill(ctx, data.FillPromotionCandidate{
 		TransferID:  "m194-tbig",
@@ -89,7 +86,7 @@ func TestM194NodeDiagnosticsAndMetricsEndToEnd(t *testing.T) {
 		TorrentName: "M194 Big",
 		MIME:        "audio/flac",
 		SizeBytes:   int64(len(pBig)),
-		PiecesRoot:  rootBig[:],
+		PiecesRoot:  rootBig,
 		InfoHashV2:  hashBig[:],
 		ReleaseKey:  "m194-rbig",
 	})

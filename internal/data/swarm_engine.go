@@ -241,6 +241,7 @@ type SwarmEngine struct {
 	externalSwarms    map[string]*externalSwarm          // key: canonical lowercase hex info_hash (v2 64-hex or v1 40-hex)
 	externalAliases   map[string]string                  // lowercase hex alias (v1/v2/short) -> canonical externalSwarms key
 	externalInspects  map[metainfo.Hash]*externalInspect // key: short infohash
+	openingExternal   map[string]*externalOpenCall       // Core M43 single-flight per open key
 	externalInfoCache map[metainfo.Hash]cachedExternalInfo
 	// Milestone 17 tracker diagnostics: bounded, sanitized tracker status registry
 	// for external public/hybrid swarms. Never populated for group/ISOLATED swarms.
@@ -512,6 +513,7 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		externalSwarms:          make(map[string]*externalSwarm),
 		externalAliases:         make(map[string]string),
 		externalInspects:        make(map[metainfo.Hash]*externalInspect),
+		openingExternal:         make(map[string]*externalOpenCall),
 		externalInfoCache:       make(map[metainfo.Hash]cachedExternalInfo),
 		trackerStatus:           trackerStatus,
 		externalClosing:         make(map[string]struct{}),
@@ -1709,6 +1711,7 @@ func (e *SwarmEngine) Close() error {
 	e.externalSwarms = make(map[string]*externalSwarm)
 	e.externalAliases = make(map[string]string)
 	e.externalInspects = make(map[metainfo.Hash]*externalInspect)
+	e.openingExternal = make(map[string]*externalOpenCall)
 	e.externalInfoCache = make(map[metainfo.Hash]cachedExternalInfo)
 	e.externalClosing = make(map[string]struct{})
 	e.debridClosing = make(map[string]struct{})

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anacrolix/torrent/merkle"
 	"github.com/peerpolis/peerpolis/internal/indexer"
 	"github.com/peerpolis/peerpolis/internal/library"
 	"github.com/peerpolis/peerpolis/internal/storage"
@@ -47,6 +48,20 @@ func newPromotionTestLibrary(t *testing.T) *library.Service {
 	return svc
 }
 
+func promotionTestPayload(payload []byte) []byte {
+	cp := append([]byte(nil), payload...)
+	if len(cp) >= 4 && !bytes.HasPrefix(cp, []byte("fLaC")) {
+		copy(cp[:4], "fLaC")
+	}
+	return cp
+}
+
+func promotionTestPiecesRoot(payload []byte) []byte {
+	h := merkle.NewHash()
+	_, _ = h.Write(payload)
+	return append([]byte(nil), h.Sum(nil)...)
+}
+
 // promotionStagingFile writes a verified-fill staging file under a stream_cache-like path.
 func promotionStagingFile(t *testing.T, name string, payload []byte) string {
 	t.Helper()
@@ -55,7 +70,7 @@ func promotionStagingFile(t *testing.T, name string, payload []byte) string {
 		t.Fatalf("mkdir staging: %v", err)
 	}
 	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, payload, 0o640); err != nil {
+	if err := os.WriteFile(path, promotionTestPayload(payload), 0o640); err != nil {
 		t.Fatalf("write staging: %v", err)
 	}
 	return path
@@ -64,8 +79,9 @@ func promotionStagingFile(t *testing.T, name string, payload []byte) string {
 func promotionCandidate(staging, infoHashHex string, payload []byte) FillPromotionCandidate {
 	// Distinct payloads must have distinct pieces roots and infohashes, exactly like
 	// real verified metainfo; otherwise library_items.pieces_root would collide.
-	root := sha256.Sum256(append([]byte("m191-pieces-root"), payload...))
-	hash := sha256.Sum256(append([]byte("m191-info-hash|"+infoHashHex), payload...))
+	normalized := promotionTestPayload(payload)
+	root := promotionTestPiecesRoot(normalized)
+	hash := sha256.Sum256(append([]byte("m191-info-hash|"+infoHashHex), normalized...))
 	return FillPromotionCandidate{
 		TransferID:  "test-fill-" + infoHashHex,
 		Origin:      library.OriginDebrid,
@@ -74,7 +90,7 @@ func promotionCandidate(staging, infoHashHex string, payload []byte) FillPromoti
 		TorrentName: "Test Album",
 		MIME:        "audio/flac",
 		SizeBytes:   int64(len(payload)),
-		PiecesRoot:  root[:],
+		PiecesRoot:  root,
 		InfoHashV2:  hash[:],
 		ReleaseKey:  infoHashHex,
 	}
@@ -379,6 +395,7 @@ func TestM191DebridFillAutoPromotesAndDedupes(t *testing.T) {
 	if _, err := rand.Read(payload); err != nil {
 		t.Fatalf("rand payload: %v", err)
 	}
+	copy(payload[:4], "fLaC")
 	payloadPath := filepath.Join(t.TempDir(), "track.flac")
 	if err := os.WriteFile(payloadPath, payload, 0o640); err != nil {
 		t.Fatalf("write payload: %v", err)

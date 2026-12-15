@@ -121,6 +121,7 @@ func TestM192CrossDeviceDebridTeardownPromotesAndCleansCache(t *testing.T) {
 	if _, err := rand.Read(payload); err != nil {
 		t.Fatalf("rand payload: %v", err)
 	}
+	copy(payload[:4], "fLaC")
 	payloadPath := filepath.Join(t.TempDir(), "track.flac")
 	if err := os.WriteFile(payloadPath, payload, 0o640); err != nil {
 		t.Fatalf("write payload: %v", err)

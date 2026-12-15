@@ -43,7 +43,7 @@ func TestM192SweepCleansOrphanPromoteTemps(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stage: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(stage.Dir, "01.flac"), []byte("real-audio"), 0o640); err != nil {
+	if err := os.WriteFile(filepath.Join(stage.Dir, "01.flac"), validFLACMagicForTest("01.flac", []byte("real-audio")), 0o640); err != nil {
 		t.Fatalf("write real: %v", err)
 	}
 	rep, err := svc.IngestStaged(ctx, IngestRequest{

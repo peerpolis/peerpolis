@@ -5,6 +5,57 @@ All notable changes to PeerPolis Core are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.65.0] - 2026-12-15
+
+### Milestone
+
+- [Core M43 — Download Integrity, Concurrency Isolation & Promotion Hash Verification](SPEC.md#milestone-43-core-repo-download-integrity-concurrency-isolation--promotion-hash-verification)
+
+### Added
+
+- `internal/library/verify.go` with `IdentityAndPiecesRoot` (single-pass SHA-256
+  `ContentID` + BEP 52 16 KiB-block Merkle root), `ValidateAudioFileIntegrity` /
+  `ValidateStagedAudioContainer`, and exported errors `ErrPiecesRootMismatch`,
+  `ErrCorruptMedia`, and `ErrSizeMismatch`.
+
+### Changed
+
+- `OpenExternalPublicStream` now coalesces concurrent opens for the same
+  info-hash through a per-hash single-flight barrier (`openingExternal`). Only
+  the single owner creates and may clean up the external cache directory;
+  non-new torrents and swarms owned by another goroutine never trigger
+  `os.RemoveAll(cacheDir)`.
+- `httpsource.Client.Download` serializes downloads targeting the same canonical
+  destination via a ref-counted per-`DestPath` lock table, derives the expected
+  size from `ExpectedSize`, `Content-Range`, `Content-Length`, or the probe, and
+  rejects short/truncated reads with `ErrSizeMismatch` without renaming `.part`
+  to the destination.
+- `archive.ZipRange.FetchMember` extracts into a unique adjacent temp file,
+  validates the uncompressed size, fsyncs, and atomically renames into place so
+  failed extractions never leave a truncated destination.
+
+### Fixed
+
+- External fill promotion now re-verifies on-disk piece hashes with
+  `VerifyDataContext` before linking/copying a completed file into library
+  staging, aborting with `integrity_check_failed` instead of trusting stale
+  in-memory piece completion.
+- `library.Service.Promote` verifies a supplied 32-byte BEP 52 `PiecesRoot`,
+  checks the staged expected size, and validates audio container headers
+  (rejecting empty, all-zero, HTML/XML error payloads, and corrupt known audio
+  headers) before `moveIntoPlace`, discarding rejected staged files without
+  indexing them.
+
+### Verification
+
+- `TestM43ConcurrentExternalOpenNeverWipesCacheDir`,
+  `TestM43HTTPSourceSerializesSameDestinationPart`,
+  `TestM43ZipRangeExtractsAtomically`,
+  `TestM43PromoteRejectsPiecesRootMismatchAndCorruptAudio`,
+  `TestM43ExternalFillPromotionVerifiesOnDiskBeforePromoting`, full package
+  regressions, `CGO_ENABLED=0`, `-race`, `make proto-check`,
+  `make version-check`, `make verify`.
+
 ## [0.64.0] - 2026-12-14
 
 ### Milestone

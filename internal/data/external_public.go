@@ -131,6 +131,12 @@ type externalInspect struct {
 	promoted  bool
 }
 
+type externalOpenCall struct {
+	ready chan struct{}
+	swarm *externalSwarm
+	err   error
+}
+
 type cachedExternalInfo struct {
 	infoBytes []byte
 	storedAt  time.Time
@@ -364,7 +370,7 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 	ctx context.Context,
 	req ExternalTorrentRequest,
 	fileIndex int,
-) (*ExternalPublicStreamInfo, error) {
+) (out *ExternalPublicStreamInfo, retErr error) {
 	if fileIndex < 0 {
 		return nil, fmt.Errorf("%w: negative file_index %d", ErrInvalidFileIndex, fileIndex)
 	}
@@ -404,6 +410,11 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 		}, nil
 	}
 
+	openKey := strings.ToLower(strings.TrimSpace(parsed.requestedHash))
+	if openKey == "" {
+		openKey = parsed.shortHash.HexString()
+	}
+
 	e.mu.Lock()
 	if e.closed {
 		e.mu.Unlock()
@@ -426,6 +437,60 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 		return e.prepareExternalStreamInfo(ctx, existing, fileIndex, false)
 	}
 
+	// Core M43: coalesce concurrent opens for the same info-hash behind a single
+	// flight creator so only one goroutine ever creates or owns the cache directory.
+	if call, ok := e.openingExternal[openKey]; ok {
+		e.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-call.ready:
+		}
+		if call.err != nil {
+			return nil, call.err
+		}
+		es := call.swarm
+		if es == nil {
+			return nil, fmt.Errorf("%w: %s", ErrExternalStreamNotFound, parsed.requestedHash)
+		}
+		e.mu.Lock()
+		if e.closed {
+			e.mu.Unlock()
+			return nil, errors.New("open external public stream: swarm engine closed")
+		}
+		if es.closing || e.externalClosingLocked(es.canonicalHash, parsed.requestedHash, parsed.shortHash.HexString()) {
+			e.mu.Unlock()
+			return nil, ErrExternalStreamClosing
+		}
+		es.lastStreamAccess = e.clock().UTC()
+		recordSelectiveAllowlistLocked(es, fileIndex, req.AllowedFileIndices)
+		e.mu.Unlock()
+		_ = es.torrent.MergeSpec(mergeOnlyPeersAndTrackers(parsed.spec))
+		return e.prepareExternalStreamInfo(ctx, es, fileIndex, false)
+	}
+	call := &externalOpenCall{ready: make(chan struct{})}
+	if e.openingExternal == nil {
+		e.openingExternal = make(map[string]*externalOpenCall)
+	}
+	e.openingExternal[openKey] = call
+	callClosed := false
+	defer func() {
+		if callClosed {
+			return
+		}
+		e.mu.Lock()
+		if e.openingExternal[openKey] == call {
+			delete(e.openingExternal, openKey)
+		}
+		e.mu.Unlock()
+		if retErr != nil {
+			call.err = retErr
+		} else {
+			call.err = errors.New("open external public stream: aborted")
+		}
+		close(call.ready)
+	}()
+
 	// If an InspectExternalTorrent is currently running for the same short infohash, promote it
 	// seamlessly so we don't drop the in-flight connection or open duplicate storage.
 	var promotedIns *externalInspect
@@ -445,26 +510,37 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 		return nil, fmt.Errorf("open external public stream: create stream_cache dir: %w", err)
 	}
 	store := newExternalStreamStorage(cacheDir)
+	ownsCacheDir := true
 
 	var (
 		t           *torrent.Torrent
 		ownsTorrent bool
 	)
+	cleanupOwned := func(dropTorrent bool) {
+		if dropTorrent && ownsTorrent && t != nil {
+			t.Drop()
+		}
+		if store != nil {
+			_ = store.Close()
+			store = nil
+		}
+		if ownsCacheDir && cacheDir != "" {
+			_ = os.RemoveAll(cacheDir)
+			cacheDir = ""
+		}
+		ownsCacheDir = false
+	}
 
 	if promotedIns != nil {
 		t = promotedIns.torrent
 		ownsTorrent = true
 		_ = t.MergeSpec(mergeOnlyPeersAndTrackers(parsed.spec))
 		if err := waitExternalGotInfo(ctx, ctx, t); err != nil {
-			t.Drop()
-			_ = store.Close()
-			_ = os.RemoveAll(cacheDir)
+			cleanupOwned(true)
 			return nil, err
 		}
 		if err := t.OpenStorage(ctx, store); err != nil {
-			t.Drop()
-			_ = store.Close()
-			_ = os.RemoveAll(cacheDir)
+			cleanupOwned(true)
 			return nil, fmt.Errorf("open external public stream: open deferred storage: %w", err)
 		}
 		t.AllowDataDownload()
@@ -482,28 +558,22 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 		var isNew bool
 		t, isNew, err = e.addExternalPublicTorrent(spec, parsed)
 		if err != nil {
-			_ = store.Close()
-			_ = os.RemoveAll(cacheDir)
+			cleanupOwned(false)
 			return nil, fmt.Errorf("open external public stream: add torrent spec: %w", err)
 		}
 		ownsTorrent = isNew
 		if !isNew {
 			// Torrent already exists on publicClient (e.g. active public/hybrid group share);
 			// release the unused cache storage and never take ownership of dropping the torrent.
+			// Never remove cacheDir on a non-new torrent: another owner may be using it.
 			_ = store.Close()
-			_ = os.RemoveAll(cacheDir)
 			store = nil
+			ownsCacheDir = false
 			cacheDir = ""
 		}
 		if err := waitExternalGotInfo(ctx, ctx, t); err != nil {
 			if ownsTorrent {
-				t.Drop()
-				if store != nil {
-					_ = store.Close()
-				}
-				if cacheDir != "" {
-					_ = os.RemoveAll(cacheDir)
-				}
+				cleanupOwned(true)
 			}
 			return nil, err
 		}
@@ -513,13 +583,7 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 	files := t.Files()
 	if fileIndex < 0 || fileIndex >= len(files) || isPaddingFile(files[fileIndex]) {
 		if ownsTorrent {
-			t.Drop()
-			if store != nil {
-				_ = store.Close()
-			}
-			if cacheDir != "" {
-				_ = os.RemoveAll(cacheDir)
-			}
+			cleanupOwned(true)
 		}
 		return nil, fmt.Errorf("%w: file_index %d out of range [0, %d)", ErrInvalidFileIndex, fileIndex, len(files))
 	}
@@ -543,26 +607,14 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 	if e.closed {
 		e.mu.Unlock()
 		if ownsTorrent {
-			t.Drop()
-			if store != nil {
-				_ = store.Close()
-			}
-			if cacheDir != "" {
-				_ = os.RemoveAll(cacheDir)
-			}
+			cleanupOwned(true)
 		}
 		return nil, errors.New("open external public stream: swarm engine closed")
 	}
 	if e.externalClosingLocked(canonHash, parsed.requestedHash, parsed.shortHash.HexString()) {
 		e.mu.Unlock()
 		if ownsTorrent {
-			t.Drop()
-			if store != nil {
-				_ = store.Close()
-			}
-			if cacheDir != "" {
-				_ = os.RemoveAll(cacheDir)
-			}
+			cleanupOwned(true)
 		}
 		return nil, ErrExternalStreamClosing
 	}
@@ -570,13 +622,13 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 		if prev.closing {
 			e.mu.Unlock()
 			if prev.torrent != t && ownsTorrent {
-				t.Drop()
-				if store != nil {
-					_ = store.Close()
-				}
-				if cacheDir != "" {
-					_ = os.RemoveAll(cacheDir)
-				}
+				// Never remove cacheDir here: the existing swarm may own the same directory.
+				ownsCacheDir = false
+				cleanupOwned(true)
+			} else if store != nil {
+				ownsCacheDir = false
+				_ = store.Close()
+				store = nil
 			}
 			return nil, ErrExternalStreamClosing
 		}
@@ -584,13 +636,13 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 		recordSelectiveAllowlistLocked(prev, fileIndex, req.AllowedFileIndices)
 		e.mu.Unlock()
 		if prev.torrent != t && ownsTorrent {
-			t.Drop()
-			if store != nil {
-				_ = store.Close()
-			}
-			if cacheDir != "" {
-				_ = os.RemoveAll(cacheDir)
-			}
+			// Never remove cacheDir here: the existing swarm may own the same directory.
+			ownsCacheDir = false
+			cleanupOwned(true)
+		} else if store != nil {
+			ownsCacheDir = false
+			_ = store.Close()
+			store = nil
 		}
 		_ = prev.torrent.MergeSpec(mergeOnlyPeersAndTrackers(parsed.spec))
 		return e.prepareExternalStreamInfo(ctx, prev, fileIndex, false)
@@ -600,7 +652,13 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 		e.externalAliases[a] = canonHash
 	}
 	e.cacheExternalInfoLocked(t)
+	call.swarm = candidate
+	if e.openingExternal[openKey] == call {
+		delete(e.openingExternal, openKey)
+	}
 	e.mu.Unlock()
+	callClosed = true
+	close(call.ready)
 
 	return e.prepareExternalStreamInfo(ctx, candidate, fileIndex, hasCachedInfo, parsed.spec)
 }

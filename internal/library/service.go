@@ -1,6 +1,7 @@
 package library
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -26,6 +27,10 @@ type Service struct {
 	// writeMu serializes curation writers (metadata edit, artwork, merge, import)
 	// inside one daemon. Scans stay lock-free; they only touch size/state.
 	writeMu sync.Mutex
+	// stageMu guards expected staged sizes recorded by StageReserve for the
+	// duration of a transfer (Core M43).
+	stageMu       sync.Mutex
+	stageExpected map[string]int64
 }
 
 // New validates and claims the library root and returns a ready service.
@@ -280,12 +285,40 @@ func (s *Service) StageReserve(_ context.Context, hint StageHint) (Stage, error)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return Stage{}, fmt.Errorf("library stage: create %q: %w", dir, err)
 	}
+	s.stageMu.Lock()
+	if hint.SizeBytes > 0 {
+		if s.stageExpected == nil {
+			s.stageExpected = make(map[string]int64)
+		}
+		s.stageExpected[id] = hint.SizeBytes
+	} else if s.stageExpected != nil {
+		delete(s.stageExpected, id)
+	}
+	s.stageMu.Unlock()
 	return Stage{TransferID: id, Dir: dir, CreatedAt: s.now().Unix()}, nil
+}
+
+func (s *Service) expectedStageSize(transferID string) int64 {
+	s.stageMu.Lock()
+	defer s.stageMu.Unlock()
+	if s.stageExpected == nil {
+		return 0
+	}
+	return s.stageExpected[transferID]
+}
+
+func (s *Service) clearStageHint(transferID string) {
+	s.stageMu.Lock()
+	if s.stageExpected != nil {
+		delete(s.stageExpected, transferID)
+	}
+	s.stageMu.Unlock()
 }
 
 // Promote verifies a staged file, dedupes by content identity, and atomically renames
 // it to its canonical library path.
 func (s *Service) Promote(ctx context.Context, transferID string, meta TrackMeta, src Source) (*Item, error) {
+	defer s.clearStageHint(transferID)
 	stage, err := s.stageDir(transferID)
 	if err != nil {
 		return nil, err
@@ -294,10 +327,25 @@ func (s *Service) Promote(ctx context.Context, transferID string, meta TrackMeta
 	if err != nil {
 		return nil, err
 	}
-	contentID, size, err := IdentityFile(stagedPath)
+	computeMerkle := len(src.PiecesRoot) == sha256.Size
+	contentID, size, piecesRoot, err := IdentityAndPiecesRoot(stagedPath, computeMerkle)
 	if err != nil {
 		return nil, err
 	}
+	if computeMerkle && !bytes.Equal(piecesRoot[:], src.PiecesRoot) {
+		s.discardStaged(stagedPath)
+		return nil, fmt.Errorf("%w: staged root %x does not match declared %x",
+			ErrPiecesRootMismatch, piecesRoot[:], src.PiecesRoot)
+	}
+	if expected := s.expectedStageSize(transferID); expected > 0 && size != expected {
+		s.discardStaged(stagedPath)
+		return nil, fmt.Errorf("%w: staged %d bytes, expected %d", ErrSizeMismatch, size, expected)
+	}
+	if err := ValidateStagedAudioContainer(stagedPath, meta.MIME, src.RelPath); err != nil {
+		s.discardStaged(stagedPath)
+		return nil, err
+	}
+	probed := indexer.ExtractMediaMetadata(stagedPath)
 	now := s.now().Unix()
 
 	// Dedupe point 2: the same bytes may already be indexed (or already exist at a
@@ -331,7 +379,6 @@ func (s *Service) Promote(ctx context.Context, transferID string, meta TrackMeta
 		return nil, err
 	}
 
-	probed := indexer.ExtractMediaMetadata(dest)
 	if itMIMEType := strings.TrimSpace(meta.MIME); itMIMEType == "" && probed.MimeType != "" {
 		meta.MIME = probed.MimeType
 	}
@@ -694,6 +741,7 @@ func (s *Service) Sweep(ctx context.Context, dryRun bool) (SweepReport, error) {
 			if rerr := os.RemoveAll(dir); rerr != nil {
 				return rep, fmt.Errorf("library sweep: remove staging %q: %w", dir, rerr)
 			}
+			s.clearStageHint(entry.Name())
 		}
 	}
 	// Clean orphaned .peerpolis-promote-*.tmp files older than StagingTTL across the
