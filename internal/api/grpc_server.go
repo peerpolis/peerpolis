@@ -752,6 +752,7 @@ func (s *GRPCServer) OpenExternalPublicStream(ctx context.Context, req *pbv1.Ope
 		InfoHash:           req.GetInfoHash(),
 		Trackers:           req.GetTrackers(),
 		AllowedFileIndices: allowed,
+		Provenance:         libraryProvenanceHintFromProto(req.GetProvenance()),
 	}, int(req.GetFileIndex()))
 	if err != nil {
 		return nil, mapExternalSwarmGRPCError("open external public stream", err)
@@ -2018,6 +2019,7 @@ func (s *GRPCServer) OpenDebridPublicStream(ctx context.Context, req *pbv1.OpenD
 		HTTPSURL:    req.GetHttpsUrl(),
 		MimeType:    req.GetMimeType(),
 		HTTPHeaders: req.GetHttpHeaders(),
+		Provenance:  libraryProvenanceHintFromProto(req.GetProvenance()),
 	})
 	if err != nil {
 		return nil, mapDebridGRPCError("open debrid public stream", err)

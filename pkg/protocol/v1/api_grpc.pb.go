@@ -126,6 +126,7 @@ const (
 	DaemonService_ResolveLibraryPath_FullMethodName             = "/peerpolis.v1.DaemonService/ResolveLibraryPath"
 	DaemonService_ScanLibraryRoot_FullMethodName                = "/peerpolis.v1.DaemonService/ScanLibraryRoot"
 	DaemonService_GetLibraryStats_FullMethodName                = "/peerpolis.v1.DaemonService/GetLibraryStats"
+	DaemonService_GetLibrarySourceStats_FullMethodName          = "/peerpolis.v1.DaemonService/GetLibrarySourceStats"
 	DaemonService_ImportLibraryLegacy_FullMethodName            = "/peerpolis.v1.DaemonService/ImportLibraryLegacy"
 	DaemonService_ConsolidateLibrary_FullMethodName             = "/peerpolis.v1.DaemonService/ConsolidateLibrary"
 	DaemonService_VerifyLibraryRefs_FullMethodName              = "/peerpolis.v1.DaemonService/VerifyLibraryRefs"
@@ -314,6 +315,8 @@ type DaemonServiceClient interface {
 	ResolveLibraryPath(ctx context.Context, in *ResolveLibraryPathRequest, opts ...grpc.CallOption) (*ResolveLibraryPathResponse, error)
 	ScanLibraryRoot(ctx context.Context, in *ScanLibraryRootRequest, opts ...grpc.CallOption) (*ScanLibraryRootResponse, error)
 	GetLibraryStats(ctx context.Context, in *GetLibraryStatsRequest, opts ...grpc.CallOption) (*GetLibraryStatsResponse, error)
+	// Core M44: read-only per-source library quality and reciprocal seeding stats.
+	GetLibrarySourceStats(ctx context.Context, in *GetLibrarySourceStatsRequest, opts ...grpc.CallOption) (*GetLibrarySourceStatsResponse, error)
 	// Client-driven one-time migration of the legacy flat offline directory.
 	ImportLibraryLegacy(ctx context.Context, in *ImportLibraryLegacyRequest, opts ...grpc.CallOption) (*ImportLibraryLegacyResponse, error)
 	// Maintenance surfaces backing `peerpolis-cli library consolidate|verify-refs`.
@@ -1481,6 +1484,16 @@ func (c *daemonServiceClient) GetLibraryStats(ctx context.Context, in *GetLibrar
 	return out, nil
 }
 
+func (c *daemonServiceClient) GetLibrarySourceStats(ctx context.Context, in *GetLibrarySourceStatsRequest, opts ...grpc.CallOption) (*GetLibrarySourceStatsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetLibrarySourceStatsResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetLibrarySourceStats_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *daemonServiceClient) ImportLibraryLegacy(ctx context.Context, in *ImportLibraryLegacyRequest, opts ...grpc.CallOption) (*ImportLibraryLegacyResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ImportLibraryLegacyResponse)
@@ -2027,6 +2040,8 @@ type DaemonServiceServer interface {
 	ResolveLibraryPath(context.Context, *ResolveLibraryPathRequest) (*ResolveLibraryPathResponse, error)
 	ScanLibraryRoot(context.Context, *ScanLibraryRootRequest) (*ScanLibraryRootResponse, error)
 	GetLibraryStats(context.Context, *GetLibraryStatsRequest) (*GetLibraryStatsResponse, error)
+	// Core M44: read-only per-source library quality and reciprocal seeding stats.
+	GetLibrarySourceStats(context.Context, *GetLibrarySourceStatsRequest) (*GetLibrarySourceStatsResponse, error)
 	// Client-driven one-time migration of the legacy flat offline directory.
 	ImportLibraryLegacy(context.Context, *ImportLibraryLegacyRequest) (*ImportLibraryLegacyResponse, error)
 	// Maintenance surfaces backing `peerpolis-cli library consolidate|verify-refs`.
@@ -2405,6 +2420,9 @@ func (UnimplementedDaemonServiceServer) ScanLibraryRoot(context.Context, *ScanLi
 }
 func (UnimplementedDaemonServiceServer) GetLibraryStats(context.Context, *GetLibraryStatsRequest) (*GetLibraryStatsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetLibraryStats not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetLibrarySourceStats(context.Context, *GetLibrarySourceStatsRequest) (*GetLibrarySourceStatsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetLibrarySourceStats not implemented")
 }
 func (UnimplementedDaemonServiceServer) ImportLibraryLegacy(context.Context, *ImportLibraryLegacyRequest) (*ImportLibraryLegacyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ImportLibraryLegacy not implemented")
@@ -4428,6 +4446,24 @@ func _DaemonService_GetLibraryStats_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_GetLibrarySourceStats_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetLibrarySourceStatsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetLibrarySourceStats(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetLibrarySourceStats_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetLibrarySourceStats(ctx, req.(*GetLibrarySourceStatsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _DaemonService_ImportLibraryLegacy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ImportLibraryLegacyRequest)
 	if err := dec(in); err != nil {
@@ -5512,6 +5548,10 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetLibraryStats",
 			Handler:    _DaemonService_GetLibraryStats_Handler,
+		},
+		{
+			MethodName: "GetLibrarySourceStats",
+			Handler:    _DaemonService_GetLibrarySourceStats_Handler,
 		},
 		{
 			MethodName: "ImportLibraryLegacy",

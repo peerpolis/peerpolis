@@ -31,6 +31,10 @@ type Service struct {
 	// duration of a transfer (Core M43).
 	stageMu       sync.Mutex
 	stageExpected map[string]int64
+	// seedActivityMu guards the runtime-only reciprocal seeding activity hook
+	// installed by the data plane (Core M44).
+	seedActivityMu sync.RWMutex
+	seedActivity   func(infoHash string) bool
 }
 
 // New validates and claims the library root and returns a ready service.
@@ -114,6 +118,9 @@ func (s *Service) Resolve(ctx context.Context, key Key) (*Item, string, bool, er
 	}
 	if it == nil {
 		return nil, "", false, nil
+	}
+	if err := s.attachRuntime(ctx, it); err != nil {
+		return nil, "", false, err
 	}
 
 	abs, err := JoinRoot(s.root, it.RelPath)
@@ -263,6 +270,9 @@ func (s *Service) ListPins(ctx context.Context, kind PinKind, cursor string, lim
 	for i := range pins {
 		it, ierr := s.store.GetItemByContentID(ctx, pins[i].ContentID)
 		if ierr == nil {
+			if aerr := s.attachRuntime(ctx, it); aerr != nil {
+				return nil, "", aerr
+			}
 			pins[i].Item = it
 		} else if !errors.Is(ierr, ErrItemNotFound) {
 			return nil, "", ierr

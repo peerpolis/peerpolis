@@ -121,8 +121,12 @@ type SwarmEngineConfig struct {
 	// FillPromotionActivePath reports whether a canonical path is currently served, so
 	// auto-cache eviction never unpins content under an open reader. Optional.
 	FillPromotionActivePath func(absPath string) bool
-	Clock                   func() time.Time
-	Logger                  *slog.Logger
+	// Core M44: maximum concurrently mounted library-backed public seed torrents
+	// (default 32) and counter flush interval (default 60s).
+	LibrarySeedMaxActive     int
+	LibrarySeedFlushInterval time.Duration
+	Clock                    func() time.Time
+	Logger                   *slog.Logger
 
 	// PublicClient network knobs (NoUpload is ALWAYS false and intentionally not configurable).
 	PublicListenAddr     string // e.g. ":0" or "127.0.0.1:0" in hermetic tests
@@ -285,8 +289,17 @@ type SwarmEngine struct {
 	// content when a fill was deduped.
 	fillPromotion           *fillPromotionService
 	fillPromotionActivePath func(absPath string) bool
+	fillSink                FillPromotionSink
 	promotionMetrics        *library.PromotionMetrics
 	libraryHits             map[string]libraryHit // key: lowercase info_hash hex + "|" + file_index
+
+	// Core M44: zero-copy library-backed reciprocal seeding mounts.
+	librarySeedMu            sync.Mutex
+	librarySeedMounts        map[string]*librarySeedMount
+	librarySeedMaxActive     int
+	librarySeedFlushInterval time.Duration
+	librarySeedLastFlush     time.Time
+	librarySeedWG            sync.WaitGroup
 
 	// Core M33 seed goals (session-scoped; no persistence by design).
 	seedGoalMu        sync.RWMutex
@@ -492,57 +505,68 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 	}
 
 	engine = &SwarmEngine{
-		identity:                cfg.Identity,
-		manifestsDir:            cfg.ManifestsDir,
-		streamCacheDir:          streamCacheDir,
-		dedupStore:              cfg.DedupStore,
-		auth:                    cfg.Auth,
-		groups:                  cfg.Groups,
-		streamCatalog:           cfg.StreamCatalog,
-		library:                 cfg.Library,
-		clock:                   clock,
-		logger:                  logger,
-		privateClient:           privateClient,
-		publicClient:            publicClient,
-		publicBTTrace:           publicBTTrace,
-		publicNoUpload:          pubCfg.NoUpload,
-		extraTrackers:           normalizedExtraTrackers,
-		publishPEX:              cfg.PublishPEX,
-		swarms:                  make(map[string]*activeSwarm),
-		pendingPeers:            make(map[string][]PeerEndpoint),
-		externalSwarms:          make(map[string]*externalSwarm),
-		externalAliases:         make(map[string]string),
-		externalInspects:        make(map[metainfo.Hash]*externalInspect),
-		openingExternal:         make(map[string]*externalOpenCall),
-		externalInfoCache:       make(map[metainfo.Hash]cachedExternalInfo),
-		trackerStatus:           trackerStatus,
-		externalClosing:         make(map[string]struct{}),
-		debridClosing:           make(map[string]struct{}),
-		rateSamples:             make(map[string]swarmRateSample),
-		debridSwarms:            make(map[string]*debridSwarm),
-		debridInflight:          make(map[string]*debridOpenCall),
-		transferBindings:        make(map[string]*transferBinding),
-		transfers:               NewTransferTracker(0, clock, logger),
-		transferCloseGate:       make(chan struct{}, 1),
-		debridHTTPClient:        debridHTTPClient,
-		debridDownloadLimiter:   cfg.DownloadRateLimiter,
-		openQueueMaxWait:        cfg.OpenQueueMaxWait,
-		openQueueMaxDepth:       cfg.OpenQueueMaxDepth,
-		proxy:                   cfg.Proxy,
-		ipFilter:                cfg.IPFilter,
-		networkLimits:           cfg.NetworkLimits,
-		netCounters:             cfg.NetCounters,
-		allowLoopbackDebridHTTP: cfg.AllowLoopbackDebridHTTP,
-		telemetryInterval:       telemetryInterval,
-		rootCtx:                 rootCtx,
-		rootCancel:              rootCancel,
-		sourceRetention:         make(map[string]time.Time),
-		fillPromotionActivePath: cfg.FillPromotionActivePath,
-		promotionMetrics:        library.NewPromotionMetrics(),
-		libraryHits:             make(map[string]libraryHit),
-		seedGoalOverrides:       make(map[string]SeedGoalPolicy),
-		seedGoalHits:            &atomic.Uint64{},
+		identity:                 cfg.Identity,
+		manifestsDir:             cfg.ManifestsDir,
+		streamCacheDir:           streamCacheDir,
+		dedupStore:               cfg.DedupStore,
+		auth:                     cfg.Auth,
+		groups:                   cfg.Groups,
+		streamCatalog:            cfg.StreamCatalog,
+		library:                  cfg.Library,
+		clock:                    clock,
+		logger:                   logger,
+		privateClient:            privateClient,
+		publicClient:             publicClient,
+		publicBTTrace:            publicBTTrace,
+		publicNoUpload:           pubCfg.NoUpload,
+		extraTrackers:            normalizedExtraTrackers,
+		publishPEX:               cfg.PublishPEX,
+		swarms:                   make(map[string]*activeSwarm),
+		pendingPeers:             make(map[string][]PeerEndpoint),
+		externalSwarms:           make(map[string]*externalSwarm),
+		externalAliases:          make(map[string]string),
+		externalInspects:         make(map[metainfo.Hash]*externalInspect),
+		openingExternal:          make(map[string]*externalOpenCall),
+		externalInfoCache:        make(map[metainfo.Hash]cachedExternalInfo),
+		trackerStatus:            trackerStatus,
+		externalClosing:          make(map[string]struct{}),
+		debridClosing:            make(map[string]struct{}),
+		rateSamples:              make(map[string]swarmRateSample),
+		debridSwarms:             make(map[string]*debridSwarm),
+		debridInflight:           make(map[string]*debridOpenCall),
+		transferBindings:         make(map[string]*transferBinding),
+		transfers:                NewTransferTracker(0, clock, logger),
+		transferCloseGate:        make(chan struct{}, 1),
+		debridHTTPClient:         debridHTTPClient,
+		debridDownloadLimiter:    cfg.DownloadRateLimiter,
+		openQueueMaxWait:         cfg.OpenQueueMaxWait,
+		openQueueMaxDepth:        cfg.OpenQueueMaxDepth,
+		proxy:                    cfg.Proxy,
+		ipFilter:                 cfg.IPFilter,
+		networkLimits:            cfg.NetworkLimits,
+		netCounters:              cfg.NetCounters,
+		allowLoopbackDebridHTTP:  cfg.AllowLoopbackDebridHTTP,
+		telemetryInterval:        telemetryInterval,
+		rootCtx:                  rootCtx,
+		rootCancel:               rootCancel,
+		sourceRetention:          make(map[string]time.Time),
+		fillPromotionActivePath:  cfg.FillPromotionActivePath,
+		fillSink:                 cfg.FillPromotionSink,
+		promotionMetrics:         library.NewPromotionMetrics(),
+		libraryHits:              make(map[string]libraryHit),
+		librarySeedMounts:        make(map[string]*librarySeedMount),
+		librarySeedMaxActive:     cfg.LibrarySeedMaxActive,
+		librarySeedFlushInterval: cfg.LibrarySeedFlushInterval,
+		seedGoalOverrides:        make(map[string]SeedGoalPolicy),
+		seedGoalHits:             &atomic.Uint64{},
 	}
+	if engine.librarySeedMaxActive <= 0 {
+		engine.librarySeedMaxActive = defaultLibrarySeedMaxActive
+	}
+	if engine.librarySeedFlushInterval <= 0 {
+		engine.librarySeedFlushInterval = defaultLibrarySeedFlushInterval
+	}
+	engine.librarySeedLastFlush = clock()
 	// Core M33: inbound public connections are gated (kill switch + CIDR filter)
 	// and paced (per-peer cap) before anacrolix reads a single BitTorrent byte.
 	publicBTTrace.SetGate(func(ip netip.Addr) bool {
@@ -575,6 +599,10 @@ func NewSwarmEngine(cfg SwarmEngineConfig) (*SwarmEngine, error) {
 		engine.fillPromotion = newFillPromotionService(rootCtx, *cfg.FillPromotion, cfg.FillPromotionSink, logger, clock)
 		engine.fillPromotion.activePath = cfg.FillPromotionActivePath
 		engine.fillPromotion.metrics = engine.promotionMetrics
+		engine.fillPromotion.persistMetaInfo = func(hash string, raw []byte) error {
+			return engine.saveVerifiedMetaInfoAliases(hash, raw)
+		}
+		engine.fillPromotion.onPromoted = engine.triggerLibrarySeedReconcile
 		engine.fillPromotion.start()
 	}
 	return engine, nil
@@ -1719,6 +1747,11 @@ func (e *SwarmEngine) Close() error {
 	e.debridInflight = make(map[string]*debridOpenCall)
 	e.transferBindings = make(map[string]*transferBinding)
 	e.mu.Unlock()
+
+	// Core M44: persist session seed counters and drop library-backed seed
+	// torrents while the library database is still open.
+	e.closeLibrarySeeds(context.Background())
+	e.librarySeedWG.Wait()
 
 	if e.rootCancel != nil {
 		e.rootCancel()

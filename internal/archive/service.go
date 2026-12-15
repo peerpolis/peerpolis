@@ -848,6 +848,20 @@ func (s *Service) persistSeedRecords(ctx context.Context, job *Job, item Item, s
 		if err := s.store.UpsertSeedFile(ctx, rec); err != nil {
 			s.logger.Warn("archive seed registry upsert failed", "job_id", job.JobID, "file", jf.FileName, "err", err)
 		}
+		if s.library != nil && rec.ContentID != "" && rec.InfoHash != "" && rec.TorrentPath != "" &&
+			rec.FileIndex >= 0 && rec.SizeBytes > 0 && (state == "seeding" || state == "mapped") {
+			if lerr := s.library.UpsertSeedLink(ctx, library.SeedLink{
+				ContentID:      rec.ContentID,
+				InfoHash:       strings.ToLower(strings.TrimSpace(rec.InfoHash)),
+				FileIndex:      rec.FileIndex,
+				TorrentRelPath: rec.TorrentPath,
+				FileSize:       rec.SizeBytes,
+				Origin:         "archive",
+				Enabled:        true,
+			}); lerr != nil {
+				s.logger.Debug("archive library seed link upsert failed", "content_id", rec.ContentID, "err", lerr)
+			}
+		}
 	}
 }
 
@@ -1223,6 +1237,10 @@ func (s *Service) Config() config.ArchiveConfig {
 func (s *Service) importOne(ctx context.Context, job *Job, item Item, stageDir string, f File, rel string) error {
 	report, err := s.library.IngestStaged(ctx, library.IngestRequest{
 		TransferID: job.JobID, Origin: library.OriginArchiveOrg, OriginRef: item.Identifier,
+		Provenance: library.ProvenanceHint{
+			ProviderKind: "archive_org", ProviderName: "Internet Archive",
+			Delivery: "archive", ReleaseTitle: item.Title,
+		},
 		Entries: []library.IngestEntry{{
 			RelPath: rel, Meta: trackMetaForArchive(f), SourceKind: string(job.Transport),
 			SourceID: item.Identifier, SourcePath: f.Name, Quality: f.Format,
@@ -1289,7 +1307,12 @@ func (s *Service) importExtracted(ctx context.Context, job *Job, item Item, stag
 	job.UpdatedAt = s.now()
 	_ = s.store.UpdateJob(ctx, *job)
 	report, err := s.library.IngestStaged(ctx, library.IngestRequest{
-		TransferID: job.JobID, Origin: library.OriginArchiveOrg, OriginRef: item.Identifier, Entries: entries,
+		TransferID: job.JobID, Origin: library.OriginArchiveOrg, OriginRef: item.Identifier,
+		Provenance: library.ProvenanceHint{
+			ProviderKind: "archive_org", ProviderName: "Internet Archive",
+			Delivery: "archive", ReleaseTitle: item.Title,
+		},
+		Entries: entries,
 	})
 	if err != nil {
 		return err

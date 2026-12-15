@@ -762,6 +762,7 @@ func (e *SwarmEngine) teardownExternalSwarm(ctx context.Context, es *externalSwa
 			}
 		}
 	}
+	e.triggerLibrarySeedReconcile()
 	return reclaimed, warnings, errors.Join(errs...)
 }
 

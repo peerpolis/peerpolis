@@ -164,6 +164,12 @@ type Item struct {
 	// Core M34 persists it so DIDL-Lite res@duration and Subsonic song.duration do
 	// not need to re-probe the file on every request.
 	DurationMS int64
+	// Core M44: sanitized download source provenance and live reciprocal seeding
+	// state attached by the library service when populating item views.
+	Provenance     *Provenance
+	SeedingActive  bool
+	UploadedBytes  uint64
+	SeedLinksCount uint32
 }
 
 // Pin is one durable retention record.

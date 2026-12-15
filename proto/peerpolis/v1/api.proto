@@ -173,6 +173,8 @@ service DaemonService {
   rpc ResolveLibraryPath(ResolveLibraryPathRequest) returns (ResolveLibraryPathResponse);
   rpc ScanLibraryRoot(ScanLibraryRootRequest) returns (ScanLibraryRootResponse);
   rpc GetLibraryStats(GetLibraryStatsRequest) returns (GetLibraryStatsResponse);
+  // Core M44: read-only per-source library quality and reciprocal seeding stats.
+  rpc GetLibrarySourceStats(GetLibrarySourceStatsRequest) returns (GetLibrarySourceStatsResponse);
   // Client-driven one-time migration of the legacy flat offline directory.
   rpc ImportLibraryLegacy(ImportLibraryLegacyRequest) returns (ImportLibraryLegacyResponse);
   // Maintenance surfaces backing `peerpolis-cli library consolidate|verify-refs`.
@@ -774,6 +776,8 @@ message OpenExternalPublicStreamRequest {
   // pieces outside the union of file_index and allowed_file_indices stay at
   // PiecePriorityNone.
   repeated int32 allowed_file_indices = 5;
+  // Core M44: sanitized display-only download source hints.
+  LibraryProvenanceHint provenance = 6;
 }
 
 message OpenExternalPublicStreamResponse {
@@ -1797,6 +1801,8 @@ message OpenDebridPublicStreamRequest {
   // 0 = never wait (the M28.3 immediate RESOURCE_EXHAUSTED behaviour);
   // N > 0 = wait at most min(N, daemon max) milliseconds.
   optional uint32 wait_for_slot_ms = 10;
+  // Core M44: sanitized display-only download source hints.
+  LibraryProvenanceHint provenance = 11;
 }
 
 message OpenDebridPublicStreamResponse {
@@ -2063,6 +2069,44 @@ message SetStorageConfigResponse {
 // Milestone 19: Unified Content Library
 // ---------------------------------------------------------------------------
 
+// Core M44: sanitized display-only download source provenance. Never carries
+// URLs, file paths, magnets, passkeys, tokens, or raw trackers.
+message LibraryProvenanceHint {
+  string provider_kind = 1;
+  string provider_name = 2;
+  string delivery = 3;
+  string debrid_provider = 4;
+  string release_title = 5;
+}
+
+message GetLibrarySourceStatsRequest {}
+
+message LibrarySourceStatEntry {
+  string provider_kind = 1;
+  string provider_name = 2;
+  string delivery = 3;
+  string debrid_provider = 4;
+  uint64 track_count = 5;
+  uint64 total_bytes = 6;
+  uint64 lossless_tracks = 7;
+  uint64 lossy_tracks = 8;
+  uint64 hi_res_tracks = 9;
+  uint32 avg_bitrate_kbps = 10;
+  string dominant_codec = 11;
+  uint64 seeding_tracks = 12;
+  uint64 uploaded_bytes = 13;
+}
+
+message GetLibrarySourceStatsResponse {
+  uint64 total_tracks = 1;
+  uint64 total_bytes = 2;
+  uint64 known_provenance_tracks = 3;
+  uint64 unknown_provenance_tracks = 4;
+  uint64 total_seeding_tracks = 5;
+  uint64 total_uploaded_bytes = 6;
+  repeated LibrarySourceStatEntry sources = 7;
+}
+
 message LibraryItemInfo {
   string item_id = 1;
   string content_id = 2;             // "sha256:<hex>"
@@ -2087,6 +2131,11 @@ message LibraryItemInfo {
   uint32 sample_rate_hz = 21;
   uint32 bit_depth = 22;
   uint32 channels = 23;
+  // Core M44: sanitized download source provenance and reciprocal seeding state.
+  LibraryProvenanceHint provenance = 24;
+  bool seeding_active = 25;
+  uint64 uploaded_bytes = 26;
+  uint32 seed_links_count = 27;
 }
 
 message LibraryKey {
@@ -2113,6 +2162,8 @@ message PinLibraryItemsRequest {
   string scope_type = 3;
   string scope_id = 4;
   int64 expires_at = 5;
+  // Core M44: sanitized display-only download source hints.
+  LibraryProvenanceHint provenance = 6;
 }
 
 message PinLibraryItem {

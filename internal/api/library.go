@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/peerpolis/peerpolis/internal/config"
+	"github.com/peerpolis/peerpolis/internal/data"
 	"github.com/peerpolis/peerpolis/internal/library"
 	"github.com/peerpolis/peerpolis/internal/storage"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
@@ -319,9 +320,10 @@ func (s *GRPCServer) PinLibraryItems(ctx context.Context, req *pbv1.PinLibraryIt
 		return nil, status.Error(codes.InvalidArgument, "pin library items: scope_type and scope_id must be set together")
 	}
 
+	provenanceHint := libraryProvenanceHintFromProto(req.GetProvenance())
 	results := make([]*pbv1.PinLibraryItem, 0, len(req.GetKeys()))
 	for _, key := range req.GetKeys() {
-		res, err := s.pinLibraryItem(ctx, key, pinKind, scopeType, scopeID, req.GetExpiresAt())
+		res, err := s.pinLibraryItem(ctx, key, provenanceHint, pinKind, scopeType, scopeID, req.GetExpiresAt())
 		if err != nil {
 			return nil, err
 		}
@@ -336,6 +338,7 @@ func (s *GRPCServer) PinLibraryItems(ctx context.Context, req *pbv1.PinLibraryIt
 func (s *GRPCServer) pinLibraryItem(
 	ctx context.Context,
 	key *pbv1.LibraryKey,
+	hint library.ProvenanceHint,
 	kind library.PinKind,
 	scopeType, scopeID string,
 	expiresAt int64,
@@ -365,6 +368,9 @@ func (s *GRPCServer) pinLibraryItem(
 		if strings.TrimSpace(key.GetInfoHash()) == "" {
 			return nil, status.Error(codes.InvalidArgument, "pin library items: each key requires content_id, pieces_root, or info_hash")
 		}
+		if res, handled, err := s.pinExternalHashTarget(ctx, key, hint, kind, scopeType, scopeID, expiresAt); handled || err != nil {
+			return res, err
+		}
 		gid, m, f, err := s.resolveManifestFile(ctx, key)
 		if err != nil {
 			return nil, mapLibraryLookupError("pin library items", err)
@@ -378,6 +384,12 @@ func (s *GRPCServer) pinLibraryItem(
 		return nil, mapLibraryLookupError("pin library items", err)
 	}
 	if item != nil && ok {
+		if aerr := s.library.UpsertProvenance(ctx, item.ContentID, library.ResolveProvenanceHint(hint, item.Origin)); aerr != nil {
+			slog.Default().Warn("pin library items: persist provenance failed", "content_id", item.ContentID, "err", aerr)
+		}
+		if refreshed, rabs, rok, rerr := s.library.Resolve(ctx, target); rerr == nil && refreshed != nil {
+			item, abs, ok = refreshed, rabs, rok
+		}
 		pins, perr := s.library.Pin(ctx, []library.PinRequest{{
 			Key:       target,
 			PinKind:   kind,
@@ -436,7 +448,7 @@ func (s *GRPCServer) pinLibraryItem(
 	if manifest == nil || file == nil {
 		return &pbv1.PinLibraryItem{Ok: false, Error: "content not present in library"}, nil
 	}
-	return s.downloadAndPinLibraryItem(ctx, key, groupID, manifest, file, kind, scopeType, scopeID, expiresAt)
+	return s.downloadAndPinLibraryItem(ctx, key, groupID, manifest, file, hint, kind, scopeType, scopeID, expiresAt)
 }
 
 // downloadAndPinLibraryItem pulls one catalog file through the data plane into staging,
@@ -447,6 +459,7 @@ func (s *GRPCServer) downloadAndPinLibraryItem(
 	groupID string,
 	manifest *pbv1.ContentManifest,
 	file *pbv1.FileEntry,
+	hint library.ProvenanceHint,
 	kind library.PinKind,
 	scopeType, scopeID string,
 	expiresAt int64,
@@ -505,6 +518,9 @@ func (s *GRPCServer) downloadAndPinLibraryItem(
 		return &pbv1.PinLibraryItem{Ok: false, Error: "promote content: library returned no item"}, nil
 	}
 
+	if aerr := s.library.UpsertProvenance(ctx, item.ContentID, library.ResolveProvenanceHint(hint, library.OriginTorrent)); aerr != nil {
+		slog.Default().Warn("pin library items: persist provenance failed", "content_id", item.ContentID, "err", aerr)
+	}
 	// Pin the promoted item by its content identity: Promote may have deduplicated onto an
 	// existing item whose pieces_root is unknown, and the content id is always authoritative.
 	pinTarget := library.Key{ContentID: item.ContentID}
@@ -624,6 +640,7 @@ func (s *GRPCServer) UnpinLibraryItems(ctx context.Context, req *pbv1.UnpinLibra
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "unpin library items: load stats: %v", err)
 	}
+	s.reconcileLibrarySeedsAsync(ctx)
 	remaining := stats.PinsDeliberate + stats.PinsAutoCache + stats.PinsPrefetch + stats.PinsPoolSeed
 	return &pbv1.UnpinLibraryItemsResponse{
 		Removed:       uint32(removedByPin + removedByContent),
@@ -1011,7 +1028,7 @@ func libraryItemToProto(item *library.Item) *pbv1.LibraryItemInfo {
 	if item == nil {
 		return nil
 	}
-	return &pbv1.LibraryItemInfo{
+	out := &pbv1.LibraryItemInfo{
 		ItemId:         item.ItemID,
 		ContentId:      item.ContentID,
 		PiecesRoot:     append([]byte(nil), item.PiecesRoot...),
@@ -1035,7 +1052,204 @@ func libraryItemToProto(item *library.Item) *pbv1.LibraryItemInfo {
 		SampleRateHz:   item.SampleRateHz,
 		BitDepth:       item.BitDepth,
 		Channels:       item.Channels,
+		SeedingActive:  item.SeedingActive,
+		UploadedBytes:  item.UploadedBytes,
+		SeedLinksCount: item.SeedLinksCount,
 	}
+	if item.Provenance != nil {
+		out.Provenance = &pbv1.LibraryProvenanceHint{
+			ProviderKind:   item.Provenance.ProviderKind,
+			ProviderName:   item.Provenance.ProviderName,
+			Delivery:       item.Provenance.Delivery,
+			DebridProvider: item.Provenance.DebridProvider,
+			ReleaseTitle:   item.Provenance.ReleaseTitle,
+		}
+	}
+	return out
+}
+
+func libraryProvenanceHintFromProto(in *pbv1.LibraryProvenanceHint) library.ProvenanceHint {
+	if in == nil {
+		return library.ProvenanceHint{}
+	}
+	return library.ProvenanceHint{
+		ProviderKind:   in.GetProviderKind(),
+		ProviderName:   in.GetProviderName(),
+		Delivery:       in.GetDelivery(),
+		DebridProvider: in.GetDebridProvider(),
+		ReleaseTitle:   in.GetReleaseTitle(),
+	}
+}
+
+// pinExternalHashTarget resolves a 40-char v1 or 64-char v2 info_hash + file_index
+// against durable library_seed_links first and then an active external/debrid
+// swarm through the M43 verified promotion path.
+func (s *GRPCServer) pinExternalHashTarget(
+	ctx context.Context,
+	key *pbv1.LibraryKey,
+	hint library.ProvenanceHint,
+	kind library.PinKind,
+	scopeType, scopeID string,
+	expiresAt int64,
+) (*pbv1.PinLibraryItem, bool, error) {
+	hash := strings.ToLower(strings.TrimSpace(key.GetInfoHash()))
+	if len(hash) != 40 && len(hash) != 64 {
+		return nil, false, nil
+	}
+	if _, err := hex.DecodeString(hash); err != nil {
+		return nil, false, nil
+	}
+	index := int(key.GetFileIndex())
+	if index < 0 {
+		return nil, true, status.Error(codes.InvalidArgument, "pin library items: file_index must not be negative")
+	}
+	link, item, abs, ok, err := s.library.FindSeedLink(ctx, hash, index)
+	if err != nil {
+		return nil, true, mapLibraryLookupError("pin library items", err)
+	}
+	if !ok && len(hash) == 40 && s.swarm != nil {
+		if canonical := s.swarm.ResolveSeedLinkInfoHash(hash); canonical != "" && canonical != hash {
+			link, item, abs, ok, err = s.library.FindSeedLink(ctx, canonical, index)
+			if err != nil {
+				return nil, true, mapLibraryLookupError("pin library items", err)
+			}
+		}
+	}
+	if ok && item != nil {
+		return s.pinResolvedLibraryItem(ctx, item, abs, hint, kind, scopeType, scopeID, expiresAt, "existing")
+	}
+	if link != nil && item != nil && !ok {
+		return &pbv1.PinLibraryItem{
+			Ok: false, Item: libraryItemToProto(item), AbsPath: abs,
+			Error: "content is missing",
+		}, true, nil
+	}
+	if s.swarm != nil {
+		res, perr := s.swarm.PromoteActiveExternalForLibrary(ctx, hash, index, hint, kind)
+		if perr == nil && res.Promoted() && res.ContentID != "" {
+			refreshed, rabs, rok, rerr := s.library.Resolve(ctx, library.Key{ContentID: res.ContentID})
+			if rerr == nil && refreshed != nil && rok {
+				if aerr := s.library.UpsertProvenance(ctx, refreshed.ContentID, library.ResolveProvenanceHint(hint, refreshed.Origin)); aerr != nil {
+					slog.Default().Warn("pin library items: persist provenance failed", "content_id", refreshed.ContentID, "err", aerr)
+				}
+				if again, abs2, _, rerr2 := s.library.Resolve(ctx, library.Key{ContentID: res.ContentID}); rerr2 == nil && again != nil {
+					refreshed, rabs = again, abs2
+				}
+				return s.pinResolvedLibraryItem(ctx, refreshed, rabs, hint, kind, scopeType, scopeID, expiresAt, "downloaded")
+			}
+		}
+		if perr != nil && !errors.Is(perr, data.ErrExternalStreamNotFound) && !errors.Is(perr, data.ErrInvalidExternalTorrent) {
+			return &pbv1.PinLibraryItem{Ok: false, Error: fmt.Sprintf("promote external content: %v", perr)}, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+func (s *GRPCServer) pinResolvedLibraryItem(
+	ctx context.Context,
+	item *library.Item,
+	abs string,
+	hint library.ProvenanceHint,
+	kind library.PinKind,
+	scopeType, scopeID string,
+	expiresAt int64,
+	action string,
+) (*pbv1.PinLibraryItem, bool, error) {
+	if item == nil {
+		return nil, true, status.Error(codes.NotFound, "pin library items: content not found")
+	}
+	if aerr := s.library.UpsertProvenance(ctx, item.ContentID, library.ResolveProvenanceHint(hint, item.Origin)); aerr != nil {
+		slog.Default().Warn("pin library items: persist provenance failed", "content_id", item.ContentID, "err", aerr)
+	}
+	target := library.Key{ContentID: item.ContentID}
+	if refreshed, rabs, rok, rerr := s.library.Resolve(ctx, target); rerr == nil && refreshed != nil && rok {
+		item, abs = refreshed, rabs
+	}
+	pins, perr := s.library.Pin(ctx, []library.PinRequest{{
+		Key:       target,
+		PinKind:   kind,
+		ScopeType: scopeType,
+		ScopeID:   scopeID,
+		ExpiresAt: expiresAt,
+	}})
+	if perr != nil {
+		return &pbv1.PinLibraryItem{
+			Ok: false, Item: libraryItemToProto(item), AbsPath: abs,
+			Error: fmt.Sprintf("pin content: %v", perr),
+		}, true, nil
+	}
+	if len(pins) != 1 {
+		return &pbv1.PinLibraryItem{
+			Ok: false, Item: libraryItemToProto(item), AbsPath: abs,
+			Error: "pin content: library returned no pin result",
+		}, true, nil
+	}
+	res := pins[0]
+	out := &pbv1.PinLibraryItem{
+		Ok:      res.OK,
+		PinId:   res.PinID,
+		AbsPath: abs,
+		Action:  action,
+		Error:   res.Error,
+	}
+	if res.Item != nil {
+		out.Item = libraryItemToProto(res.Item)
+	} else {
+		out.Item = libraryItemToProto(item)
+	}
+	s.reconcileLibrarySeedsAsync(ctx)
+	return out, true, nil
+}
+
+func (s *GRPCServer) reconcileLibrarySeedsAsync(ctx context.Context) {
+	if s.swarm == nil {
+		return
+	}
+	base := context.WithoutCancel(ctx)
+	go func() {
+		rctx, cancel := context.WithTimeout(base, 30*time.Second)
+		defer cancel()
+		if err := s.swarm.ReconcileLibraryExternalSeeds(rctx); err != nil && !errors.Is(err, context.Canceled) {
+			slog.Default().Debug("library pin: seed reconcile failed", "err", err)
+		}
+	}()
+}
+
+// GetLibrarySourceStats reports redacted per-source library and seeding stats.
+func (s *GRPCServer) GetLibrarySourceStats(ctx context.Context, _ *pbv1.GetLibrarySourceStatsRequest) (*pbv1.GetLibrarySourceStatsResponse, error) {
+	if err := s.requireLibrary(); err != nil {
+		return nil, err
+	}
+	stats, err := s.library.GetSourceStats(ctx)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get library source stats: %v", err)
+	}
+	resp := &pbv1.GetLibrarySourceStatsResponse{
+		TotalTracks:             stats.TotalTracks,
+		TotalBytes:              stats.TotalBytes,
+		KnownProvenanceTracks:   stats.KnownProvenanceTracks,
+		UnknownProvenanceTracks: stats.UnknownProvenanceTracks,
+		TotalSeedingTracks:      stats.TotalSeedingTracks,
+		TotalUploadedBytes:      stats.TotalUploadedBytes,
+	}
+	for _, src := range stats.Sources {
+		resp.Sources = append(resp.Sources, &pbv1.LibrarySourceStatEntry{
+			ProviderKind:   src.ProviderKind,
+			ProviderName:   src.ProviderName,
+			Delivery:       src.Delivery,
+			DebridProvider: src.DebridProvider,
+			TrackCount:     src.TrackCount,
+			TotalBytes:     src.TotalBytes,
+			LosslessTracks: src.LosslessTracks,
+			LossyTracks:    src.LossyTracks,
+			HiResTracks:    src.HiResTracks,
+			AvgBitrateKbps: src.AvgBitrateKbps,
+			DominantCodec:  src.DominantCodec,
+			SeedingTracks:  src.SeedingTracks,
+			UploadedBytes:  src.UploadedBytes,
+		})
+	}
+	return resp, nil
 }
 
 // libraryPinTransferID builds a staging-safe deterministic transfer identifier.

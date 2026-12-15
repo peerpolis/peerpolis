@@ -108,6 +108,8 @@ type DebridStreamRequest struct {
 	// nil = use the engine policy; 0 = never wait (the M28.3 immediate refusal);
 	// N > 0 = wait at most min(N, engine max) milliseconds.
 	WaitForSlotMS *uint32
+	// Provenance is the optional sanitized download source hint (Core M44).
+	Provenance library.ProvenanceHint
 }
 
 // DebridStreamInfo summarizes an opened Debrid stream ready for loopback HTTP Range delivery.
@@ -209,6 +211,8 @@ type debridStream struct {
 
 	v2HashesOnce  sync.Once
 	v2PieceHashes map[int][sha256.Size]byte
+	// Core M44: sanitized download source hint propagated to promotion.
+	provenance library.ProvenanceHint
 }
 
 // OpenDebridPublicStream joins a torrent exclusively on publicClient (NoUpload:false permanently
@@ -287,6 +291,16 @@ func (e *SwarmEngine) OpenDebridPublicStream(ctx context.Context, req DebridStre
 			LibraryPath:       hit.AbsPath,
 		}, nil
 	}
+
+	// Core M44: suspend any library-backed seeder currently owning this torrent.
+	suspendHashes := []string{parsed.requestedHash, parsed.shortHash.HexString()}
+	if parsed.hasV1 {
+		suspendHashes = append(suspendHashes, parsed.v1Hash.HexString())
+	}
+	if parsed.hasV2 {
+		suspendHashes = append(suspendHashes, parsed.v2Hash.HexString())
+	}
+	e.suspendLibrarySeedMount(ctx, suspendHashes...)
 
 	// M28.3 fast path: an existing swarm already at its cap refuses before the probe,
 	// so a caller enumerating thousands of files cannot generate thousands of HEADs.
@@ -473,6 +487,7 @@ func (e *SwarmEngine) createDebridStream(
 		headers:    headers,
 		cacheDir:   cacheDir,
 		lastAccess: e.clock().UTC(),
+		provenance: req.Provenance,
 	}
 	// Core M33: the per-transfer download cap for this file, composed with the
 	// global bucket. The global limiter is applied in series in fetchBlock, so the
@@ -1331,17 +1346,40 @@ func (e *SwarmEngine) debridPromotionCandidate(s *debridStream) (FillPromotionCa
 	if releaseKey == "" {
 		releaseKey = strings.TrimSpace(t.Info().BestName())
 	}
+	canonicalHash, _ := canonicalExternalHashes(t)
+	linkHash := strings.ToLower(strings.TrimSpace(canonicalHash))
+	if linkHash == "" {
+		linkHash = strings.ToLower(strings.TrimSpace(infoHash))
+	}
+	if linkHash == "" && len(infoHashV2) == sha256.Size {
+		linkHash = hex.EncodeToString(infoHashV2)
+	}
+	rawMeta := torrentMetainfoBytes(t)
+	e.persistSeedMetainfoForTorrent(t, linkHash)
+	s.mu.Lock()
+	provenance := s.provenance
+	fileIndex := s.fileIndex
+	s.mu.Unlock()
+	torrentRelPath := ""
+	if fileIndex >= 0 && fileIndex < len(files) && files[fileIndex] != nil {
+		torrentRelPath = externalFileDisplayPath(files[fileIndex])
+	}
 	return FillPromotionCandidate{
-		TransferID:  transferID,
-		Origin:      library.OriginDebrid,
-		StagingPath: stagingPath,
-		RelPath:     filePath,
-		TorrentName: t.Info().BestName(),
-		MIME:        mimeType,
-		SizeBytes:   size,
-		PiecesRoot:  piecesRoot,
-		InfoHashV2:  infoHashV2,
-		ReleaseKey:  releaseKey,
+		TransferID:     transferID,
+		Origin:         library.OriginDebrid,
+		StagingPath:    stagingPath,
+		RelPath:        filePath,
+		TorrentName:    t.Info().BestName(),
+		MIME:           mimeType,
+		SizeBytes:      size,
+		PiecesRoot:     piecesRoot,
+		InfoHashV2:     infoHashV2,
+		ReleaseKey:     releaseKey,
+		InfoHash:       linkHash,
+		FileIndex:      fileIndex,
+		TorrentRelPath: torrentRelPath,
+		Metainfo:       rawMeta,
+		Provenance:     provenance,
 	}, true
 }
 
@@ -2056,8 +2094,7 @@ func (e *SwarmEngine) watchDebridSwarm(swarm *debridSwarm) {
 	var buf bytes.Buffer
 	if err := mi.Write(&buf); err == nil && buf.Len() > 0 {
 		raw := buf.Bytes()
-		v2 := infohash_v2.HashBytes(raw)
-		_ = e.saveMetaInfoFile(v2, raw)
+		_ = e.saveVerifiedMetaInfoAliases(canonHash, raw)
 	}
 
 	swarm.mu.Lock()
@@ -2982,6 +3019,7 @@ func (e *SwarmEngine) RunTransferTelemetry(ctx context.Context) error {
 		case <-ticker.C:
 			e.sampleTransferBindings()
 			e.evaluateSeedGoals()
+			e.maybeFlushLibrarySeedCounters(ctx)
 		}
 	}
 }
@@ -3327,6 +3365,9 @@ func (e *SwarmEngine) dropDebridStream(ctx context.Context, transferID string, m
 				}
 			}
 		}
+	}
+	if res.streamFound {
+		e.triggerLibrarySeedReconcile()
 	}
 	return res, nil
 }

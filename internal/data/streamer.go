@@ -766,6 +766,9 @@ func (e *SwarmEngine) CleanStreamCache(ctx context.Context, maxAge time.Duration
 		evictedSwarms++
 	}
 
+	if evictedSwarms > 0 {
+		e.triggerLibrarySeedReconcile()
+	}
 	return reclaimedBytes, evictedSwarms, errors.Join(errs...)
 }
 

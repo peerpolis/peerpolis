@@ -258,6 +258,7 @@ func TestSearchAndDownloadRejectFlagInjectionAndPathEscape(t *testing.T) {
 
 func TestSearchMatchingTolerancesAndShortlistHydration(t *testing.T) {
 	f := newFixture(t, false)
+	f.cfg.UseYouTubeMusicAPI = false
 	ctx := context.Background()
 
 	// Flat search omits duration -> triggers Stage-2 ExtractInfo hydration.

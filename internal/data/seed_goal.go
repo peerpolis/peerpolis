@@ -79,7 +79,7 @@ func (p SeedGoalPolicy) Validate() error {
 // downloaded bytes has an undefined ratio and never meets a ratio goal (a single
 // uploaded byte must not read as infinity).
 func (p SeedGoalPolicy) ratioReached(uploaded, downloaded int64) (reached bool, defined bool) {
-	if downloaded <= 0 {
+	if p.Ratio <= 0 || downloaded <= 0 {
 		return false, false
 	}
 	return float64(uploaded)/float64(downloaded) >= p.Ratio, true
@@ -238,6 +238,7 @@ func (e *SwarmEngine) evaluateSeedGoals() {
 	for _, as := range active {
 		e.evaluateSwarmSeedGoal(as, readers[as], now)
 	}
+	e.evaluateLibrarySeedGoals()
 }
 
 // evaluateSwarmSeedGoal applies the goal state machine to one swarm.
@@ -304,14 +305,29 @@ func (e *SwarmEngine) evaluateSwarmSeedGoal(as *activeSwarm, streamReaders int, 
 }
 
 func seedGoalPauseReason(p SeedGoalPolicy, uploaded, downloaded, seedingSeconds int64) string {
-	ratioHit, _ := p.Normalize().ratioReached(uploaded, downloaded)
-	timeHit := p.TimeSeconds > 0 && seedingSeconds >= int64(p.TimeSeconds)
-	switch {
-	case ratioHit && timeHit:
-		return "ratio_goal"
-	case timeHit:
+	n := p.Normalize()
+	ratioHit, _ := n.ratioReached(uploaded, downloaded)
+	timeHit := n.TimeSeconds > 0 && seedingSeconds >= int64(n.TimeSeconds)
+	switch n.Mode {
+	case SeedGoalTime:
 		return "time_goal"
+	case SeedGoalRatio:
+		return "ratio_goal"
+	case SeedGoalBoth:
+		if ratioHit && timeHit {
+			return "ratio_goal"
+		}
+		if timeHit {
+			return "time_goal"
+		}
+		return "ratio_goal"
 	default:
+		if ratioHit && timeHit {
+			return "ratio_goal"
+		}
+		if timeHit {
+			return "time_goal"
+		}
 		return "ratio_goal"
 	}
 }

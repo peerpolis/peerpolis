@@ -505,6 +505,9 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		return nil, fmt.Errorf("start swarm engine: %w", err)
 	}
 	n.swarmEngine = swarmEngine
+	if n.library != nil {
+		n.library.SetSeedActivityProvider(swarmEngine.LibrarySeedActive)
+	}
 	// Core M33: install the configured seed goals and bounded open queue, then
 	// evaluate once so a goal already met at startup pauses before seeding begins.
 	if err := swarmEngine.SetSeedGoalPolicy(seedGoalPolicy(fileCfg.Transfer.SeedGoals)); err != nil {
@@ -1230,6 +1233,14 @@ func (n *Node) Start(ctx context.Context) error {
 	eg.Go(func() error {
 		return n.swarmEngine.RunTransferTelemetry(gctx)
 	})
+	eg.Go(func() error {
+		rctx, cancel := context.WithTimeout(gctx, 30*time.Second)
+		defer cancel()
+		if err := n.swarmEngine.ReconcileLibraryExternalSeeds(rctx); err != nil && !errors.Is(err, context.Canceled) {
+			n.logger.Debug("startup library seed reconcile failed", "err", err)
+		}
+		return nil
+	})
 	if n.bandwidthGov != nil {
 		eg.Go(func() error {
 			return n.bandwidthGov.Run(gctx)
@@ -1280,6 +1291,11 @@ func (n *Node) Start(ctx context.Context) error {
 				if _, _, cerr := n.swarmEngine.CleanStreamCache(gctx, ttl, n.cfg.Storage.StreamCacheMaxBytes); cerr != nil && !errors.Is(cerr, context.Canceled) {
 					n.logger.Warn("stream cache cleanup failed", "err", cerr)
 				}
+				rctx, cancel := context.WithTimeout(gctx, 30*time.Second)
+				if rerr := n.swarmEngine.ReconcileLibraryExternalSeeds(rctx); rerr != nil && !errors.Is(rerr, context.Canceled) {
+					n.logger.Debug("periodic library seed reconcile failed", "err", rerr)
+				}
+				cancel()
 			}
 		}
 	})
@@ -1462,6 +1478,12 @@ func (n *Node) closeResources(ctx context.Context) error {
 		n.debridSource = nil
 	}
 	if n.swarmEngine != nil {
+		// Core M44: persist accumulated reciprocal seed counters before teardown.
+		flushCtx, flushCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if ferr := n.swarmEngine.FlushLibrarySeedCounters(flushCtx); ferr != nil && !errors.Is(ferr, context.Canceled) {
+			errs = append(errs, fmt.Errorf("flush library seed counters: %w", ferr))
+		}
+		flushCancel()
 		// SwarmEngine.Close also closes AuthTransport cleanly.
 		if err := n.swarmEngine.Close(); err != nil {
 			errs = append(errs, fmt.Errorf("close swarm engine: %w", err))

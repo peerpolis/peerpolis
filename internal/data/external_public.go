@@ -20,6 +20,7 @@ import (
 	torrentstorage "github.com/anacrolix/torrent/storage"
 	infohash_v2 "github.com/anacrolix/torrent/types/infohash-v2"
 	"github.com/peerpolis/peerpolis/internal/indexer"
+	"github.com/peerpolis/peerpolis/internal/library"
 	pbv1 "github.com/peerpolis/peerpolis/pkg/protocol/v1"
 )
 
@@ -57,6 +58,8 @@ type ExternalTorrentRequest struct {
 	// AllowedFileIndices (Milestone 27) restricts active torrent pieces strictly to
 	// the union of opened file_index and allowed_file_indices on selective streams.
 	AllowedFileIndices []int
+	// Provenance is the optional sanitized download source hint (Core M44).
+	Provenance library.ProvenanceHint
 }
 
 // ExternalTorrentFile describes a single addressable file inside an external public torrent.
@@ -122,6 +125,8 @@ type externalSwarm struct {
 	promotedFiles map[int]string
 	// Milestone 27: selective discography allowlist when opened selectively.
 	allowedFiles map[int]bool
+	// Core M44: sanitized download source hint propagated to promotion.
+	provenance library.ProvenanceHint
 }
 
 type externalInspect struct {
@@ -333,7 +338,7 @@ func (e *SwarmEngine) inspectExternalTorrentFromMetainfo(req ExternalTorrentRequ
 	if closed {
 		return nil, errors.New("inspect external torrent: swarm engine closed")
 	}
-	if err := e.saveVerifiedMetaInfo(verified.InfoHash, req.Metainfo); err != nil {
+	if err := e.saveVerifiedMetaInfoAliases(verified.InfoHash, req.Metainfo); err != nil {
 		e.logger.Warn("persist verified inspect metainfo failed", "info_hash", verified.InfoHash, "err", err)
 	}
 	rawFiles := make([]ExternalTorrentFile, 0, len(verified.Files))
@@ -410,6 +415,17 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 		}, nil
 	}
 
+	// Core M44: a library-backed seeder may already own this torrent on publicClient.
+	// Suspend it first so the ephemeral streaming swarm can create its writable cache.
+	suspendHashes := []string{parsed.requestedHash, parsed.shortHash.HexString()}
+	if parsed.hasV1 {
+		suspendHashes = append(suspendHashes, parsed.v1Hash.HexString())
+	}
+	if parsed.hasV2 {
+		suspendHashes = append(suspendHashes, parsed.v2Hash.HexString())
+	}
+	e.suspendLibrarySeedMount(ctx, suspendHashes...)
+
 	openKey := strings.ToLower(strings.TrimSpace(parsed.requestedHash))
 	if openKey == "" {
 		openKey = parsed.shortHash.HexString()
@@ -431,6 +447,9 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 			return nil, ErrExternalStreamClosing
 		}
 		existing.lastStreamAccess = e.clock().UTC()
+		if req.Provenance != (library.ProvenanceHint{}) {
+			existing.provenance = req.Provenance
+		}
 		recordSelectiveAllowlistLocked(existing, fileIndex, req.AllowedFileIndices)
 		e.mu.Unlock()
 		_ = existing.torrent.MergeSpec(mergeOnlyPeersAndTrackers(parsed.spec))
@@ -463,6 +482,9 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 			return nil, ErrExternalStreamClosing
 		}
 		es.lastStreamAccess = e.clock().UTC()
+		if req.Provenance != (library.ProvenanceHint{}) {
+			es.provenance = req.Provenance
+		}
 		recordSelectiveAllowlistLocked(es, fileIndex, req.AllowedFileIndices)
 		e.mu.Unlock()
 		_ = es.torrent.MergeSpec(mergeOnlyPeersAndTrackers(parsed.spec))
@@ -600,6 +622,7 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 		storage:          store,
 		promotedFiles:    make(map[int]string),
 		allowedFiles:     make(map[int]bool),
+		provenance:       req.Provenance,
 	}
 	recordSelectiveAllowlistLocked(candidate, fileIndex, req.AllowedFileIndices)
 
@@ -633,6 +656,9 @@ func (e *SwarmEngine) OpenExternalPublicStream(
 			return nil, ErrExternalStreamClosing
 		}
 		prev.lastStreamAccess = now
+		if req.Provenance != (library.ProvenanceHint{}) {
+			prev.provenance = req.Provenance
+		}
 		recordSelectiveAllowlistLocked(prev, fileIndex, req.AllowedFileIndices)
 		e.mu.Unlock()
 		if prev.torrent != t && ownsTorrent {

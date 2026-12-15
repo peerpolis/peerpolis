@@ -5,6 +5,70 @@ All notable changes to PeerPolis Core are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.66.0] - 2026-12-15
+
+### Milestone
+
+- [Core M44 — Download Source Provenance, Zero-Copy External Reciprocal Seeding & Library Source Stats](SPEC.md#milestone-44-core-repo-download-source-provenance-zero-copy-external-reciprocal-seeding--library-source-stats)
+
+### Added
+
+- Append-only migration `017_library_provenance_seeding.sql` with
+  `library_item_provenance` and `library_seed_links` (both `ON DELETE CASCADE`
+  on `library_items(content_id)`), plus strict provenance sanitization/normalization
+  and upgrade-only semantics in `internal/library/provenance.go`.
+- Additive proto contract: `LibraryProvenanceHint`, optional `provenance` on
+  `OpenExternalPublicStreamRequest` (6), `OpenDebridPublicStreamRequest` (11)
+  and `PinLibraryItemsRequest` (6), `LibraryItemInfo` fields 24–27
+  (`provenance`, `seeding_active`, `uploaded_bytes`, `seed_links_count`), and
+  read-only `GetLibrarySourceStats` RPC with redacted per-source quality and
+  reciprocal seeding aggregates.
+- Zero-copy read-only `libraryBackedSeedStorage` over canonical library files
+  (BitTorrent v1, v2 and hybrid, boundary-piece safety, lazy read-only file
+  opens, read-only writes rejected) and `ReconcileLibraryExternalSeeds` lifecycle
+  controller with configurable active cap (default 32), conflict handoff,
+  `SeedGoalPolicy` integration, periodic 60 s counter flush, and graceful
+  shutdown flush.
+- Durable verified metainfo retention under `manifests/` plus `library_seed_links`
+  recording from external/Debrid fill promotion, archive ingest/seeding and
+  `PinLibraryItems`; 40-char v1 external `info_hash` + `file_index` pinning now
+  resolves durable links or promotes an active verified external/Debrid file on
+  demand through the M43 verification path.
+
+### Changed
+
+- `LibraryItemInfo` responses include persisted provenance and live reciprocal
+  seeding state; unpin/GC cascade removes dead seed links and reconciler drops
+  the mounted seeder cleanly.
+- `SeedGoalPolicy` ratio helpers treat a non-positive ratio as undefined and
+  report mode-appropriate pause reasons for time/ratio/either/both goals.
+- Archive ingestion records sanitized `archive_org` / `Internet Archive`
+  provenance and durable `archive` seed links for seedable library files.
+
+### Fixed
+
+- Made the existing M29 YouTube search hydration test hermetic by disabling
+  live InnerTube network access in its fixture.
+- External/debrid/archive fills no longer lose reciprocal seeding when
+  `CleanStreamCache` evicts `stream_cache` or when the daemon restarts; canonical
+  library files are never copied or hardlinked into `stream_cache` for
+  persistent seeding.
+- Partial multi-file v1 torrents keep pieces overlapping unheld sibling files
+  incomplete and never advertise or download them (`DisallowDataDownload: true`,
+  `DisallowDataUpload: false`).
+
+### Verification
+
+- `TestM44LibraryProvenancePersistedAndSanitized`,
+  `TestM44ExternalV1AndV2LibrarySeedLinksSurviveRestartAndCacheClean`,
+  `TestM44PersistedSeedCountersAndGoalEnforcement`,
+  `TestM44PinLibraryItemsAcceptsExternalV1Hash`,
+  `TestM44LibrarySeedStorageBoundaryPiecesAreNotAdvertised`,
+  `TestM44PureV2LibrarySeedMountVerifiesPieceLayers`,
+  `TestM44NodeStartupReconcileAndShutdownFlush`, full package regressions,
+  `CGO_ENABLED=0`, `-race`, `make proto-check`, `make version-check`,
+  `make verify`.
+
 ## [0.65.0] - 2026-12-15
 
 ### Milestone

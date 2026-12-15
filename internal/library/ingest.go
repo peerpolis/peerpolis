@@ -31,6 +31,8 @@ type IngestEntry struct {
 	ScopeID   string
 	// PiecesRoot is the BEP 52 file root when known, stored for cross-swarm reuse.
 	PiecesRoot []byte
+	// Provenance is the optional sanitized download source hint for this entry.
+	Provenance ProvenanceHint
 }
 
 // IngestRequest is one batch of staged files produced by an external source engine.
@@ -44,6 +46,9 @@ type IngestRequest struct {
 	// OriginRef is the external origin reference (for archive.org, the identifier). It
 	// is recorded through the existing origin_ref bookkeeping.
 	OriginRef string
+	// Provenance is the optional sanitized download source hint shared by entries
+	// that do not carry their own hint.
+	Provenance ProvenanceHint
 	// Entries are the staged files to promote and pin.
 	Entries []IngestEntry
 }
@@ -85,13 +90,17 @@ func (s *Service) IngestStaged(ctx context.Context, req IngestRequest) (IngestRe
 	}
 	report := IngestReport{Results: make([]IngestResult, 0, len(req.Entries))}
 	for _, entry := range req.Entries {
-		report.Results = append(report.Results, s.ingestStagedEntry(ctx, req.TransferID, stage, origin, req.OriginRef, entry))
+		hint := entry.Provenance
+		if hint == (ProvenanceHint{}) {
+			hint = req.Provenance
+		}
+		report.Results = append(report.Results, s.ingestStagedEntry(ctx, req.TransferID, stage, origin, req.OriginRef, hint, entry))
 	}
 	return report, nil
 }
 
 // ingestStagedEntry promotes and pins exactly one staged entry.
-func (s *Service) ingestStagedEntry(ctx context.Context, transferID, stage string, origin Origin, originRef string, entry IngestEntry) IngestResult {
+func (s *Service) ingestStagedEntry(ctx context.Context, transferID, stage string, origin Origin, originRef string, provenance ProvenanceHint, entry IngestEntry) IngestResult {
 	res := IngestResult{RelPath: entry.RelPath}
 
 	stagedPath, err := stagedEntryPath(stage, entry.RelPath)
@@ -175,6 +184,9 @@ func (s *Service) ingestStagedEntry(ctx context.Context, transferID, stage strin
 		return res
 	}
 	res.PinID = pins[0].PinID
+	if err := s.UpsertProvenance(ctx, it.ContentID, ResolveProvenanceHint(provenance, origin)); err != nil {
+		s.logger.Warn("library: provenance persist failed", "content_id", it.ContentID, "err", err)
+	}
 
 	if duplicate {
 		res.Status = "duplicate"

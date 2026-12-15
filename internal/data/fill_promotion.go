@@ -134,6 +134,12 @@ type FillPromotionCandidate struct {
 	// MediaTags optionally supplies already-extracted tags; otherwise the worker
 	// extracts them from the staged file.
 	MediaTags map[string]string
+	// Core M44: durable external/debrid/archive seed link and provenance metadata.
+	InfoHash       string
+	FileIndex      int
+	TorrentRelPath string
+	Metainfo       []byte
+	Provenance     library.ProvenanceHint
 }
 
 // FillPromotionResult reports one promotion attempt.
@@ -152,6 +158,9 @@ func (r FillPromotionResult) promoted() bool {
 	return r.Status == "imported" || r.Status == "duplicate"
 }
 
+// Promoted reports whether the fill became canonical content.
+func (r FillPromotionResult) Promoted() bool { return r.promoted() }
+
 // fillPromotionService runs verified-fill promotion on a bounded background worker.
 type fillPromotionService struct {
 	policyMu  sync.RWMutex
@@ -163,8 +172,10 @@ type fillPromotionService struct {
 	linkFile  func(oldname, newname string) error
 	// activePath reports whether a canonical path is currently being served; used to
 	// skip evicting auto-cache pins under an open reader.
-	activePath func(absPath string) bool
-	metrics    *library.PromotionMetrics
+	activePath      func(absPath string) bool
+	metrics         *library.PromotionMetrics
+	persistMetaInfo func(hash string, raw []byte) error
+	onPromoted      func()
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -551,6 +562,7 @@ func (s *fillPromotionService) promote(ctx context.Context, cand FillPromotionCa
 		} else {
 			s.metrics.RecordDuplicate()
 		}
+		s.recordPromotionProvenanceAndSeedLink(ctx, cand, entry.ContentID)
 		res := FillPromotionResult{
 			Status:    entry.Status,
 			ContentID: entry.ContentID,
@@ -561,6 +573,9 @@ func (s *fillPromotionService) promote(ctx context.Context, cand FillPromotionCa
 			"plane", string(cand.Origin), "transfer_id", cand.TransferID,
 			"status", entry.Status, "content_id", entry.ContentID,
 			"bytes", size, "info_hash", hexOrEmpty(cand.InfoHashV2))
+		if s.onPromoted != nil {
+			s.onPromoted()
+		}
 		return res
 	default:
 		if entry.Error != "" {
@@ -570,6 +585,73 @@ func (s *fillPromotionService) promote(ctx context.Context, cand FillPromotionCa
 		}
 		s.metrics.RecordFailure("library_rejected")
 		return FillPromotionResult{Status: "failed", Reason: "library_rejected", Detail: entry.Error}
+	}
+}
+
+func (s *fillPromotionService) recordPromotionProvenanceAndSeedLink(ctx context.Context, cand FillPromotionCandidate, contentID string) {
+	if s == nil || s.sink == nil || strings.TrimSpace(contentID) == "" {
+		return
+	}
+	if len(cand.Metainfo) > 0 && s.persistMetaInfo != nil {
+		hash := strings.ToLower(strings.TrimSpace(cand.InfoHash))
+		if hash == "" {
+			if len(cand.InfoHashV2) == sha256.Size {
+				hash = hex.EncodeToString(cand.InfoHashV2)
+			}
+		}
+		if hash != "" {
+			if err := s.persistMetaInfo(hash, cand.Metainfo); err != nil && s.logger != nil {
+				s.logger.Warn("persist promoted fill metainfo failed", "info_hash", hash, "err", err)
+			}
+		}
+	}
+	if provSink, ok := s.sink.(interface {
+		UpsertProvenance(ctx context.Context, contentID string, hint library.ProvenanceHint) error
+	}); ok {
+		hint := library.ResolveProvenanceHint(cand.Provenance, cand.Origin)
+		if err := provSink.UpsertProvenance(ctx, contentID, hint); err != nil && s.logger != nil {
+			s.logger.Warn("persist promoted fill provenance failed", "content_id", contentID, "err", err)
+		}
+	}
+	hash := strings.ToLower(strings.TrimSpace(cand.InfoHash))
+	if hash == "" && len(cand.InfoHashV2) == sha256.Size {
+		hash = hex.EncodeToString(cand.InfoHashV2)
+	}
+	if len(hash) != 40 && len(hash) != 64 {
+		return
+	}
+	if _, err := hex.DecodeString(hash); err != nil {
+		return
+	}
+	relSource := cand.TorrentRelPath
+	if strings.TrimSpace(relSource) == "" {
+		relSource = cand.RelPath
+	}
+	rel, err := normalizeTorrentRelPOSIX(relSource)
+	if err != nil || cand.SizeBytes <= 0 || cand.FileIndex < 0 {
+		return
+	}
+	origin := "external"
+	switch cand.Origin {
+	case library.OriginDebrid:
+		origin = "debrid"
+	case library.OriginArchiveOrg:
+		origin = "archive"
+	}
+	if linkSink, ok := s.sink.(interface {
+		UpsertSeedLink(ctx context.Context, link library.SeedLink) error
+	}); ok {
+		if err := linkSink.UpsertSeedLink(ctx, library.SeedLink{
+			ContentID:      contentID,
+			InfoHash:       hash,
+			FileIndex:      cand.FileIndex,
+			TorrentRelPath: rel,
+			FileSize:       cand.SizeBytes,
+			Origin:         origin,
+			Enabled:        true,
+		}); err != nil && s.logger != nil {
+			s.logger.Warn("persist library seed link failed", "content_id", contentID, "info_hash", hash, "err", err)
+		}
 	}
 }
 
@@ -1188,17 +1270,30 @@ func (e *SwarmEngine) externalPromotionCandidate(es *externalSwarm, fileIndex in
 	if releaseKey == "" {
 		releaseKey = torrentName
 	}
+	infoHash := strings.ToLower(strings.TrimSpace(es.canonicalHash))
+	if canonical, _ := canonicalExternalHashes(es.torrent); canonical != "" {
+		if infoHash == "" {
+			infoHash = canonical
+		}
+	}
+	rawMeta := torrentMetainfoBytes(es.torrent)
+	e.persistSeedMetainfoForTorrent(es.torrent, infoHash)
 	return FillPromotionCandidate{
-		TransferID:  "external:" + es.canonicalHash + ":" + strconv.Itoa(fileIndex),
-		Origin:      library.OriginExternal,
-		StagingPath: staging,
-		RelPath:     relPath,
-		TorrentName: torrentName,
-		MIME:        indexer.DetectMimeType(path.Base(relPath)),
-		SizeBytes:   tf.Length(),
-		PiecesRoot:  piecesRoot,
-		InfoHashV2:  infoHashV2,
-		ReleaseKey:  releaseKey,
+		TransferID:     "external:" + es.canonicalHash + ":" + strconv.Itoa(fileIndex),
+		Origin:         library.OriginExternal,
+		StagingPath:    staging,
+		RelPath:        relPath,
+		TorrentName:    torrentName,
+		MIME:           indexer.DetectMimeType(path.Base(relPath)),
+		SizeBytes:      tf.Length(),
+		PiecesRoot:     piecesRoot,
+		InfoHashV2:     infoHashV2,
+		ReleaseKey:     releaseKey,
+		InfoHash:       infoHash,
+		FileIndex:      fileIndex,
+		TorrentRelPath: relPath,
+		Metainfo:       rawMeta,
+		Provenance:     es.provenance,
 	}, true
 }
 
@@ -1416,6 +1511,9 @@ func (e *SwarmEngine) EnableFillPromotion(policy FillPromotionPolicy, sink FillP
 		e.promotionMetrics = library.NewPromotionMetrics()
 	}
 	fp.metrics = e.promotionMetrics
+	fp.persistMetaInfo = func(hash string, raw []byte) error { return e.saveVerifiedMetaInfoAliases(hash, raw) }
+	fp.onPromoted = e.triggerLibrarySeedReconcile
+	e.fillSink = sink
 	e.fillPromotion = fp
 	e.fillPromotion.start()
 	return nil
@@ -1453,11 +1551,15 @@ func (e *SwarmEngine) UpdateFillPromotionPolicy(policy FillPromotionPolicy, sink
 		fp = newFillPromotionService(e.rootCtx, policy, sink, e.logger, e.clock)
 		fp.activePath = e.fillPromotionActivePath
 		fp.metrics = e.promotionMetrics
+		fp.persistMetaInfo = func(hash string, raw []byte) error { return e.saveVerifiedMetaInfoAliases(hash, raw) }
+		fp.onPromoted = e.triggerLibrarySeedReconcile
+		e.fillSink = sink
 		e.fillPromotion = fp
 		fp.start()
 		e.mu.Unlock()
 		return nil
 	}
+	e.fillSink = sink
 	e.mu.Unlock()
 	fp.setPolicy(policy)
 	return nil
