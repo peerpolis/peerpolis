@@ -658,3 +658,28 @@ func (s *GRPCServer) ResolveYouTubePlaylist(ctx context.Context, req *pbv1.Resol
 		Truncated:  page.Truncated,
 	}, nil
 }
+
+// GetYouTubeAutomix resolves the YouTube Music RDAMVM automix/radio queue for
+// a seed video (Core M45). Read-only: never enqueues downloads or streams.
+func (s *GRPCServer) GetYouTubeAutomix(ctx context.Context, req *pbv1.GetYouTubeAutomixRequest) (*pbv1.GetYouTubeAutomixResponse, error) {
+	svc, err := s.youtubeService()
+	if err != nil {
+		return nil, err
+	}
+	res, err := svc.GetAutomix(ctx, youtubesource.AutomixRequest{
+		VideoID: req.GetVideoId(),
+		Limit:   int(req.GetLimit()),
+	})
+	if err != nil {
+		return nil, mapYouTubeError("get youtube automix", err)
+	}
+	tracks := make([]*pbv1.YouTubeCandidate, 0, len(res.Tracks))
+	for _, c := range res.Tracks {
+		tracks = append(tracks, youtubeCandidateToProto(c))
+	}
+	return &pbv1.GetYouTubeAutomixResponse{
+		Tracks:     tracks,
+		PlaylistId: res.PlaylistID,
+		Warning:    res.Warning,
+	}, nil
+}

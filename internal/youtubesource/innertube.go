@@ -102,7 +102,14 @@ func (s *Service) postYTM(ctx context.Context, endpoint string, payload map[stri
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("youtube music http status %d", resp.StatusCode)
+		switch {
+		case resp.StatusCode == http.StatusTooManyRequests:
+			return nil, fmt.Errorf("%w: youtube music http status %d", ErrRateLimited, resp.StatusCode)
+		case resp.StatusCode >= http.StatusInternalServerError:
+			return nil, fmt.Errorf("%w: youtube music http status %d", ErrUpstream, resp.StatusCode)
+		default:
+			return nil, fmt.Errorf("youtube music http status %d", resp.StatusCode)
+		}
 	}
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxYTMResponseBytes))

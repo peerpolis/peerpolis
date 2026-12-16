@@ -165,6 +165,7 @@ const (
 	DaemonService_SetYouTubeConfig_FullMethodName               = "/peerpolis.v1.DaemonService/SetYouTubeConfig"
 	DaemonService_GetYouTubeSession_FullMethodName              = "/peerpolis.v1.DaemonService/GetYouTubeSession"
 	DaemonService_ResolveYouTubePlaylist_FullMethodName         = "/peerpolis.v1.DaemonService/ResolveYouTubePlaylist"
+	DaemonService_GetYouTubeAutomix_FullMethodName              = "/peerpolis.v1.DaemonService/GetYouTubeAutomix"
 )
 
 // DaemonServiceClient is the client API for DaemonService service.
@@ -365,6 +366,8 @@ type DaemonServiceClient interface {
 	GetYouTubeSession(ctx context.Context, in *GetYouTubeSessionRequest, opts ...grpc.CallOption) (*GetYouTubeSessionResponse, error)
 	// Core M29: resolve a public YouTube Music playlist into ordered items, read-only.
 	ResolveYouTubePlaylist(ctx context.Context, in *ResolveYouTubePlaylistRequest, opts ...grpc.CallOption) (*ResolveYouTubePlaylistResponse, error)
+	// Core M45: resolve the YouTube Music RDAMVM automix radio queue for a seed video, read-only.
+	GetYouTubeAutomix(ctx context.Context, in *GetYouTubeAutomixRequest, opts ...grpc.CallOption) (*GetYouTubeAutomixResponse, error)
 }
 
 type daemonServiceClient struct {
@@ -1892,6 +1895,16 @@ func (c *daemonServiceClient) ResolveYouTubePlaylist(ctx context.Context, in *Re
 	return out, nil
 }
 
+func (c *daemonServiceClient) GetYouTubeAutomix(ctx context.Context, in *GetYouTubeAutomixRequest, opts ...grpc.CallOption) (*GetYouTubeAutomixResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetYouTubeAutomixResponse)
+	err := c.cc.Invoke(ctx, DaemonService_GetYouTubeAutomix_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DaemonServiceServer is the server API for DaemonService service.
 // All implementations must embed UnimplementedDaemonServiceServer
 // for forward compatibility.
@@ -2090,6 +2103,8 @@ type DaemonServiceServer interface {
 	GetYouTubeSession(context.Context, *GetYouTubeSessionRequest) (*GetYouTubeSessionResponse, error)
 	// Core M29: resolve a public YouTube Music playlist into ordered items, read-only.
 	ResolveYouTubePlaylist(context.Context, *ResolveYouTubePlaylistRequest) (*ResolveYouTubePlaylistResponse, error)
+	// Core M45: resolve the YouTube Music RDAMVM automix radio queue for a seed video, read-only.
+	GetYouTubeAutomix(context.Context, *GetYouTubeAutomixRequest) (*GetYouTubeAutomixResponse, error)
 	mustEmbedUnimplementedDaemonServiceServer()
 }
 
@@ -2537,6 +2552,9 @@ func (UnimplementedDaemonServiceServer) GetYouTubeSession(context.Context, *GetY
 }
 func (UnimplementedDaemonServiceServer) ResolveYouTubePlaylist(context.Context, *ResolveYouTubePlaylistRequest) (*ResolveYouTubePlaylistResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveYouTubePlaylist not implemented")
+}
+func (UnimplementedDaemonServiceServer) GetYouTubeAutomix(context.Context, *GetYouTubeAutomixRequest) (*GetYouTubeAutomixResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetYouTubeAutomix not implemented")
 }
 func (UnimplementedDaemonServiceServer) mustEmbedUnimplementedDaemonServiceServer() {}
 func (UnimplementedDaemonServiceServer) testEmbeddedByValue()                       {}
@@ -5134,6 +5152,24 @@ func _DaemonService_ResolveYouTubePlaylist_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaemonService_GetYouTubeAutomix_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetYouTubeAutomixRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServiceServer).GetYouTubeAutomix(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaemonService_GetYouTubeAutomix_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServiceServer).GetYouTubeAutomix(ctx, req.(*GetYouTubeAutomixRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DaemonService_ServiceDesc is the grpc.ServiceDesc for DaemonService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -5696,6 +5732,10 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ResolveYouTubePlaylist",
 			Handler:    _DaemonService_ResolveYouTubePlaylist_Handler,
+		},
+		{
+			MethodName: "GetYouTubeAutomix",
+			Handler:    _DaemonService_GetYouTubeAutomix_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

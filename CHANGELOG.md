@@ -5,6 +5,37 @@ All notable changes to PeerPolis Core are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.67.0] - 2026-12-16
+
+### Milestone
+
+- [Core M45 — YouTube Music Automix Radio (RDAMVM) RPC](SPEC.md#milestone-45-core-repo-youtube-music-automix-radio-rdamvm-rpc)
+
+### Added
+
+- Additive `GetYouTubeAutomix(GetYouTubeAutomixRequest) -> GetYouTubeAutomixResponse`
+  gRPC RPC with `video_id`, `limit` (default 25, max 100), ordered
+  `YouTubeCandidate` tracks, `playlist_id` (`RDAMVM<video_id>`) and a sanitized
+  `warning`.
+- Pure-Go InnerTube `WEB_REMIX` `/youtubei/v1/next` automix parser
+  (`internal/youtubesource/automix.go`) gated only by `YouTubeConfig.Enabled`
+  (no `yt-dlp` binary requirement, no downloads, no stream URLs), filtering the
+  seed video id, malformed/control-character entries and duplicates while
+  preserving queue order.
+- `peerpolis-cli youtube automix <video_id> [--limit N]` read-only parity
+  command.
+- HTTP 429/5xx responses from the InnerTube client now wrap `ErrRateLimited` /
+  `ErrUpstream` so gRPC callers receive `ResourceExhausted` / `Unavailable`.
+
+### Verification
+
+- `TestM45YouTubeAutomixParsesRadioPanelAndFiltersSeed`,
+  `TestM45YouTubeAutomixCapsLimitAndRejectsInvalidVideoID`,
+  `TestM45YouTubeAutomixDisabledAndHTTPErrorMapping`,
+  `TestM45YouTubeAutomixEmptyPanelReturnsWarningWithoutLeak`,
+  `TestM45YouTubeAutomixGRPCContract`, `CGO_ENABLED=0`, `-race`,
+  `make proto-check`, `make version-check`, `make verify`.
+
 ## [0.66.0] - 2026-12-15
 
 ### Milestone

@@ -226,6 +226,8 @@ service DaemonService {
   rpc GetYouTubeSession(GetYouTubeSessionRequest) returns (GetYouTubeSessionResponse);
   // Core M29: resolve a public YouTube Music playlist into ordered items, read-only.
   rpc ResolveYouTubePlaylist(ResolveYouTubePlaylistRequest) returns (ResolveYouTubePlaylistResponse);
+  // Core M45: resolve the YouTube Music RDAMVM automix radio queue for a seed video, read-only.
+  rpc GetYouTubeAutomix(GetYouTubeAutomixRequest) returns (GetYouTubeAutomixResponse);
 }
 
 message PingRequest {}
@@ -3160,6 +3162,18 @@ message ResolveYouTubePlaylistResponse {
   string next_cursor = 5;
   uint32 total = 6;
   bool truncated = 7;
+}
+
+// Core M45: additive YouTube Music automix/radio queue resolution.
+message GetYouTubeAutomixRequest {
+  string video_id = 1; // seed YouTube video id
+  uint32 limit = 2;    // default 25, max 100
+}
+
+message GetYouTubeAutomixResponse {
+  repeated YouTubeCandidate tracks = 1; // ordered radio queue; excludes seed video id
+  string playlist_id = 2;               // "RDAMVM" + video_id
+  string warning = 3;                   // sanitized warning when radio panel missing/partial
 }
 
 message InstallYouTubeBinaryRequest {

@@ -39,6 +39,18 @@ func (f *fakeM203YouTubeClient) SearchYouTube(_ context.Context, _ *pbv1.SearchY
 	}, nil
 }
 
+func (f *fakeM203YouTubeClient) GetYouTubeAutomix(_ context.Context, req *pbv1.GetYouTubeAutomixRequest, _ ...grpc.CallOption) (*pbv1.GetYouTubeAutomixResponse, error) {
+	return &pbv1.GetYouTubeAutomixResponse{
+		PlaylistId: "RDAMVM" + req.GetVideoId(),
+		Tracks: []*pbv1.YouTubeCandidate{{
+			VideoId:    "ATVOffic001",
+			Title:      "Midnight City",
+			Artist:     "M83",
+			DurationMs: 243_000,
+		}},
+	}, nil
+}
+
 func (f *fakeM203YouTubeClient) StartYouTubeDownload(_ context.Context, req *pbv1.StartYouTubeDownloadRequest, _ ...grpc.CallOption) (*pbv1.StartYouTubeDownloadResponse, error) {
 	return &pbv1.StartYouTubeDownloadResponse{
 		JobId: "yt-cli-1",
@@ -84,6 +96,14 @@ func TestM203CLIYouTubeCommands(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "dQw4w9WgXcQ") {
 		t.Fatalf("unexpected search output: %s", out.String())
+	}
+
+	out.Reset()
+	if err := runYouTubeCommand(context.Background(), client, []string{"automix", "dQw4w9WgXcQ", "--limit", "5"}, false, &out); err != nil {
+		t.Fatalf("youtube automix: %v", err)
+	}
+	if !strings.Contains(out.String(), "playlist=RDAMVMdQw4w9WgXcQ") || !strings.Contains(out.String(), "ATVOffic001") {
+		t.Fatalf("unexpected automix output: %s", out.String())
 	}
 
 	out.Reset()

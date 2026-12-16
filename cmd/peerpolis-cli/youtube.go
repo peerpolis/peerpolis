@@ -13,7 +13,7 @@ import (
 
 func runYouTubeCommand(ctx context.Context, client pbv1.DaemonServiceClient, args []string, asJSON bool, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: peerpolis-cli youtube <probe|session|install|search|album|playlist|download|jobs|job|cancel|retry|remove|config> [flags]")
+		return errors.New("usage: peerpolis-cli youtube <probe|session|install|search|album|playlist|automix|download|jobs|job|cancel|retry|remove|config> [flags]")
 	}
 	switch args[0] {
 	case "probe":
@@ -306,6 +306,35 @@ func runYouTubeCommand(ctx context.Context, client pbv1.DaemonServiceClient, arg
 		}
 		if resp.GetNextCursor() != "" {
 			_, _ = fmt.Fprintf(out, "next_cursor=%s\n", resp.GetNextCursor())
+		}
+		return nil
+
+	case "automix":
+		fs := flag.NewFlagSet("youtube automix", flag.ContinueOnError)
+		limit := fs.Uint("limit", 25, "max tracks (1..100)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		rest := fs.Args()
+		if len(rest) == 0 {
+			return errors.New("usage: peerpolis-cli youtube automix <video_id> [--limit N]")
+		}
+		resp, err := client.GetYouTubeAutomix(ctx, &pbv1.GetYouTubeAutomixRequest{
+			VideoId: rest[0], Limit: uint32(*limit),
+		})
+		if err != nil {
+			return fmt.Errorf("youtube automix: %w", err)
+		}
+		if asJSON {
+			return writeJSON(out, resp)
+		}
+		_, _ = fmt.Fprintf(out, "playlist=%s tracks=%d\n", resp.GetPlaylistId(), len(resp.GetTracks()))
+		for i, t := range resp.GetTracks() {
+			_, _ = fmt.Fprintf(out, "%4d  %s  %8.1fs  %s — %s\n",
+				i+1, t.GetVideoId(), float64(t.GetDurationMs())/1000.0, t.GetArtist(), t.GetTitle())
+		}
+		if resp.GetWarning() != "" {
+			_, _ = fmt.Fprintf(out, "warning=%s\n", resp.GetWarning())
 		}
 		return nil
 
